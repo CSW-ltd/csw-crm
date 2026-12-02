@@ -186,9 +186,11 @@ async def main() -> None:
             await asyncio.wait_for(stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
-    await live_task
-    await cov_task
-    await tex_task
+    await asyncio.gather(live_task, cov_task, tex_task, return_exceptions=True)
+    # Baza ulanishlari sikl yopilishidan OLDIN yopiladi — aks holda to'xtashda «Event loop is closed» traceback chiqadi
+    from app.db.session import engine
+    await engine.dispose()
+    log.info("gps-worker to'xtadi")
 
 
 if __name__ == "__main__":
