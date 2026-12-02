@@ -52,7 +52,8 @@ const EDGE = { borderRight: 1, borderRightColor: "divider" } as const;
 type Pop = { el: HTMLElement; vid: number; kind: "mfy" | GpsObjectKind };
 
 /**
- * Kunlik ish jadvali (bitta tuman) — v3 wireframe «Jadval»: T/r · Davlat raqami · Haydovchi · Mahallalar · МСП · Konteynerlar · Holat.
+ * Kunlik ish jadvali (bitta tuman) — v3 wireframe «Jadval»: T/r · Davlat raqami · Holat · Haydovchi · Mahallalar · МСП · Konteynerlar
+ * (Holat raqamdan keyin — kichik ekranda ham surmasdan ko'rinadi).
  * Mahallalar, МСП va konteynerlar chip'lar va qidiruvli oyna bilan; oynada guruhlar: mahalla — GPS xodimi tuzgan to'plamlar,
  * konteyner — SmartGPS guruhlari («N ta · hammasi»). Bitta mahalla / obyekt bir nechta mashinada bo'lishi mumkin.
  * O'zgargan qator sariq; «Saqlash» faqat o'zgarish bo'lsa yonadi.
@@ -203,9 +204,9 @@ export function ScheduleSection({ district, title }: { district: number; title?:
               backgroundImage: (th) => `linear-gradient(${th.palette.action.hover}, ${th.palette.action.hover})` } }}>
               <TableCell sx={{ width: 44, ...STICK(0) }}>{t("sch_col_n")}</TableCell>
               <TableCell sx={{ width: 120, ...STICK(44), ...EDGE }}>{t("sch_col_plate")}</TableCell>
+              <TableCell sx={{ width: 160 }}>{t("sch_col_status")}</TableCell>
               <TableCell sx={{ width: 180 }}>{t("live_driver")}</TableCell><TableCell sx={{ minWidth: 200 }}>{t("sch_col_mahallas")}</TableCell>
               <TableCell sx={{ width: 190 }}>{t("sch_col_msp")}</TableCell><TableCell sx={{ width: 220 }}>{t("sch_col_kon")}</TableCell>
-              <TableCell sx={{ width: 160 }}>{t("sch_col_status")}</TableCell>
             </TableRow></TableHead>
             <TableBody>
               {lines.map((l, n) => {
@@ -218,6 +219,16 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                       opacity: l.mode === "off" ? 0.7 : 1 }}>
                     <TableCell sx={{ color: "text.secondary", ...STICK(0) }}>{n + 1}</TableCell>
                     <TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap", ...STICK(44), ...EDGE }}>{l.plate}</TableCell>
+                    <TableCell>
+                      <Select size="small" fullWidth value={l.mode} onChange={(e) => setMode(l.vehicle_id, e.target.value as Mode)} data-mode={l.mode}
+                        renderValue={() => <Stack direction="row" spacing={1} alignItems="center">
+                          <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: st.color, flexShrink: 0 }} />
+                          <Typography variant="body2" sx={{ color: st.color, fontWeight: 600 }} noWrap>{st.label}</Typography></Stack>}>
+                        <MenuItem value="individual">{t("sch_mode_individual")}</MenuItem>
+                        <MenuItem value="legal">{t("sch_mode_legal")}</MenuItem>
+                        <MenuItem value="off">{t("sch_mode_off")}</MenuItem>
+                      </Select>
+                    </TableCell>
                     <TableCell>
                       <Select size="small" fullWidth displayEmpty value={l.driver_id ?? ""} disabled={l.mode === "off"}
                         onChange={(e) => set(l.vehicle_id, { driver_id: e.target.value === "" ? null : Number(e.target.value) })}>
@@ -244,16 +255,6 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                     </TableCell>
                     <TableCell>{objCell(l, "msp")}</TableCell>
                     <TableCell>{objCell(l, "kon")}</TableCell>
-                    <TableCell>
-                      <Select size="small" fullWidth value={l.mode} onChange={(e) => setMode(l.vehicle_id, e.target.value as Mode)} data-mode={l.mode}
-                        renderValue={() => <Stack direction="row" spacing={1} alignItems="center">
-                          <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: st.color, flexShrink: 0 }} />
-                          <Typography variant="body2" sx={{ color: st.color, fontWeight: 600 }} noWrap>{st.label}</Typography></Stack>}>
-                        <MenuItem value="individual">{t("sch_mode_individual")}</MenuItem>
-                        <MenuItem value="legal">{t("sch_mode_legal")}</MenuItem>
-                        <MenuItem value="off">{t("sch_mode_off")}</MenuItem>
-                      </Select>
-                    </TableCell>
                   </TableRow>
                 );
               })}
