@@ -1,118 +1,219 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, IconButton, MenuItem, Paper, Select, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField,
+import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
+  InputAdornment, MenuItem, Paper, Popover, Select, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
   Typography } from "@mui/material";
-import AddIcon from "@mui/icons-material/Add";
-import DeleteIcon from "@mui/icons-material/DeleteOutline";
+import { alpha } from "@mui/material/styles";
+import CopyIcon from "@mui/icons-material/ContentCopy";
+import SearchIcon from "@mui/icons-material/Search";
 import UploadIcon from "@mui/icons-material/UploadFile";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
-import type { ScheduleDay, ScheduleRow, SvodkaPreview } from "@/types";
+import type { ScheduleDay, ScheduleRow, Service, SvodkaPreview } from "@/types";
 
-const localDay = (offset = 0) => { const d = new Date(Date.now() + 5 * 3600_000 + offset * 86_400_000); return d.toISOString().slice(0, 10); };
+const localDay = (offset = 0, from?: string) => {
+  const base = from ? Date.parse(from + "T12:00:00Z") : Date.now() + 5 * 3600_000;
+  return new Date(base + offset * 86_400_000).toISOString().slice(0, 10);
+};
+const dmy = (iso: string) => iso.split("-").reverse().join(".");
+
+/** Qator holati: jismoniy (mahallalar bilan) / yuridik (korxonalar) / bugun chiqmaydi. */
+type Mode = Service | "off";
+interface Line { vehicle_id: number; plate: string; driver_id: number | null; mode: Mode; mahalla_ids: number[]; note: string | null }
+const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, [...l.mahalla_ids].sort(), l.note]);
+
+/** Tumanning barcha faol mashinalari — qator; jadvalda yo'q mashina «Chiqmaydi». Ishlaydiganlar tepada (jadval tartibida). */
+function toLines(d: ScheduleDay): Line[] {
+  const by = new Map(d.rows.map((r) => [r.vehicle_id, r]));
+  const on = d.rows.filter((r) => d.vehicles.some((v) => v.id === r.vehicle_id)).map((r) => r.vehicle_id);
+  const order = [...on, ...d.vehicles.map((v) => v.id).filter((id) => !by.has(id))];
+  return order.map((id) => {
+    const r = by.get(id), v = d.vehicles.find((x) => x.id === id)!;
+    return { vehicle_id: id, plate: v.plate, driver_id: r?.driver_id ?? null, mode: r ? r.service : "off",
+      mahalla_ids: r?.mahalla_ids ?? [], note: r?.mahallas ?? null };
+  });
+}
+
+const MODE_COLOR: Record<Mode, string> = { individual: "#2e7d32", legal: "#1d4f9a", off: "#9e9e9e" };
 
 /**
- * Kunlik ish jadvali (bitta tuman): mashina → haydovchi → xizmat turi → mahallalar (ro'yxatdan, faqat jismoniy xizmatda).
- * Mahalla bir nechta mashinaga biriktirilishi mumkin. Izoh — ro'yxatda topilmagan nomlar (ТЕХ СВОДКА importi / eski matn).
+ * Kunlik ish jadvali (bitta tuman) — v3 wireframe «Jadval» ko'rinishida: T/r · Davlat raqami · Haydovchi · Mahallalar · Holat.
+ * Mahallalar chip'lar va «+ MFY» qidiruvli oynasi bilan (bitta mahalla bir nechta mashinada bo'lishi mumkin); Holat — xizmat turi.
+ * O'zgargan qator sariq; «Saqlash» faqat o'zgarish bo'lsa yonadi. МСП va konteyner ustunlari — PR-E'da.
  */
 export function ScheduleSection({ district, title }: { district: number; title?: string }) {
   const { t, tErr } = useI18n();
   const [day, setDay] = useState(localDay());
   const [data, setData] = useState<ScheduleDay | null>(null);
-  const [rows, setRows] = useState<ScheduleRow[]>([]);
+  const [lines, setLines] = useState<Line[]>([]);
+  const [orig, setOrig] = useState<Map<number, string>>(new Map());
   const [busy, setBusy] = useState(false);
-  const [showFree, setShowFree] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [pop, setPop] = useState<{ el: HTMLElement; vid: number } | null>(null);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
+  const reset = (d: ScheduleDay) => { const ls = toLines(d); setData(d); setLines(ls); setOrig(new Map(ls.map((l) => [l.vehicle_id, snap(l)]))); };
   const load = useCallback(async () => {
-    try { const d = await gpsApi.schedule(day, district); setData(d); setRows(d.rows); } catch (e) { fail(e); }
+    try { reset(await gpsApi.schedule(day, district)); } catch (e) { fail(e); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, district]);
   useEffect(() => { load(); }, [load]);
 
-  const mahallas = data?.mahallas ?? [];
+  const mahallas = useMemo(() => data?.mahallas ?? [], [data]);
   const mName = useMemo(() => new Map(mahallas.map((m) => [m.id, m.name])), [mahallas]);
-  const set = (i: number, patch: Partial<ScheduleRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const used = new Set(rows.map((r) => r.vehicle_id));
-  const free = data?.vehicles.filter((v) => !used.has(v.id)) ?? [];
-  const covered = new Set(rows.filter((r) => r.service === "individual").flatMap((r) => r.mahalla_ids));
-  const unassigned = mahallas.filter((m) => !covered.has(m.id));
-  const add = () => free[0] && setRows((rs) => [...rs, { vehicle_id: free[0].id, driver_id: null, service: "individual", mahallas: null, mahalla_ids: [] }]);
+  const owners = useMemo(() => {  // mahalla → shu kuni biriktirilgan mashinalar
+    const o = new Map<number, string[]>();
+    lines.filter((l) => l.mode === "individual").forEach((l) => l.mahalla_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), l.plate])));
+    return o;
+  }, [lines]);
+  const unassigned = mahallas.filter((m) => !owners.has(m.id));
+  const changed = (l: Line) => orig.get(l.vehicle_id) !== snap(l);
+  const dirty = lines.some(changed);
+  const set = (vid: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.vehicle_id === vid ? { ...l, ...patch } : l)));
+  const setMode = (vid: number, mode: Mode) => set(vid, mode === "individual" ? { mode } : { mode, mahalla_ids: [] });
+  const drivers = data?.drivers ?? [];
+  const phone = (id: number | null) => drivers.find((d) => d.id === id)?.phone ?? null;
+
   const save = async () => {
     setBusy(true);
-    try { setRows(await gpsApi.saveSchedule(rows, day, district)); toast(t("saved")); } catch (e) { fail(e); } finally { setBusy(false); }
+    try {
+      const rows: ScheduleRow[] = lines.filter((l) => l.mode !== "off").map((l) => ({ vehicle_id: l.vehicle_id, driver_id: l.driver_id,
+        service: l.mode as Service, mahalla_ids: l.mode === "individual" ? l.mahalla_ids : [], mahallas: l.note }));
+      await gpsApi.saveSchedule(rows, day, district);
+      await load(); toast(t("saved"));
+    } catch (e) { fail(e); } finally { setBusy(false); }
   };
+  /** Kechagi biriktirishlar — saqlanmagan o'zgarish sifatida (keyin «Saqlash»). */
   const copy = async () => {
     setBusy(true);
-    try { setRows(await gpsApi.copySchedule(localDay(-1), district)); toast(t("sch_copied")); } catch (e) { fail(e); } finally { setBusy(false); }
+    try {
+      const y = await gpsApi.schedule(localDay(-1, day), district);
+      if (!y.rows.length) { toast(t("sch_copy_none"), "warning"); return; }
+      const prev = new Map(toLines(y).map((l) => [l.vehicle_id, l]));
+      const ok = new Set(mahallas.map((m) => m.id));
+      setLines((ls) => ls.map((l) => { const p = prev.get(l.vehicle_id);
+        return p ? { ...l, driver_id: p.driver_id, mode: p.mode, mahalla_ids: p.mahalla_ids.filter((id) => ok.has(id)), note: p.note } : l; }));
+      toast(t("sch_copied_unsaved", { d: dmy(localDay(-1, day)) }));
+    } catch (e) { fail(e); } finally { setBusy(false); }
   };
+
+  const status = (l: Line) => l.mode === "off" ? { label: t("sch_st_off"), color: MODE_COLOR.off }
+    : l.mode === "legal" ? { label: t("sch_st_legal"), color: MODE_COLOR.legal }
+    : l.mahalla_ids.length ? { label: t("sch_st_assigned"), color: MODE_COLOR.individual } : { label: t("sch_st_unassigned"), color: "#c62828" };
+  const popLine = lines.find((l) => l.vehicle_id === pop?.vid) ?? null;
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }} id={`schedule-${district}`} data-schedule>
-      {title && <Typography variant="h6" sx={{ mb: 1.5 }}>{title}</Typography>}
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }} sx={{ mb: 2 }}>
-        <TextField size="small" type="date" label={t("sch_day")} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} />
-        <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>{t("sch_hint")}</Typography>
-        <Button startIcon={<UploadIcon />} onClick={() => setImporting(true)} data-svodka-import>{t("svk_import")}</Button>
-        {day === localDay() && <Button id={`sch-copy-${district}`} onClick={copy} disabled={busy}>{t("sch_copy_yesterday")}</Button>}
+      <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
+        <Typography variant="h6">{title ? `${title} — ` : ""}{t("gps_tab_schedule")} — {dmy(day)}</Typography>
+        <TextField size="small" type="date" value={day} onChange={(e) => setDay(e.target.value || localDay())} sx={{ width: 160 }}
+          inputProps={{ "aria-label": t("sch_day") }} />
+        <Box sx={{ flex: 1 }} />
+        <Button variant="outlined" startIcon={<CopyIcon />} onClick={copy} disabled={busy} id={`sch-copy-${district}`}>{t("sch_copy_yesterday")}</Button>
+        <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => setImporting(true)} data-svodka-import>{t("svk_import_btn")}</Button>
+        <Button variant="contained" disableElevation onClick={save} disabled={busy || !dirty} id={`sch-save-${district}`}>{t("save")}</Button>
       </Stack>
-      {data && mahallas.length > 0 && <Box sx={{ mb: 1.5 }}>
-        <Chip size="small" clickable data-unassigned={unassigned.length} onClick={() => setShowFree((v) => !v)}
-          color={unassigned.length ? "warning" : "success"} variant="outlined"
-          label={unassigned.length ? t("sch_unassigned", { n: unassigned.length, total: mahallas.length }) : t("sch_all_assigned")} />
-        <Collapse in={showFree && unassigned.length > 0}>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{unassigned.map((m) => m.name).join(", ")}</Typography>
-        </Collapse>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_v3")}</Typography>
+      {data && mahallas.length > 0 && unassigned.length > 0 && <Box data-unassigned={unassigned.length}
+        sx={{ mb: 1.5, p: 1.25, borderRadius: 1, bgcolor: "#fff8e1", border: "1px solid #ffe08a", fontSize: 14 }}>
+        {t("sch_unassigned_lead")} <b>{unassigned.map((m) => m.name).join(", ")}</b>
       </Box>}
       {data && mahallas.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>{t("sch_no_mahalla_list")}</Alert>}
-      {!data ? <CircularProgress size={24} /> : <Stack spacing={1}>
-        {rows.length === 0 && <Alert severity="info">{t("sch_empty")}</Alert>}
-        {rows.map((r, i) => (
-          <Box key={i} data-sch-row={i} sx={{ display: "grid", gap: 1, alignItems: "start",
-            gridTemplateColumns: { xs: "1fr 1fr", md: "150px 200px 130px 1fr 40px" } }}>
-            <Select size="small" value={r.vehicle_id} onChange={(e) => set(i, { vehicle_id: Number(e.target.value) })}>
-              {data.vehicles.filter((v) => v.id === r.vehicle_id || !used.has(v.id)).map((v) =>
-                <MenuItem key={v.id} value={v.id}>{v.plate}</MenuItem>)}
-            </Select>
-            <Select size="small" displayEmpty value={r.driver_id ?? ""} onChange={(e) => set(i, { driver_id: e.target.value === "" ? null : Number(e.target.value) })}>
-              <MenuItem value="">{t("sch_no_driver")}</MenuItem>
-              {data.drivers.map((d) => <MenuItem key={d.id} value={d.id}
-                disabled={rows.some((x, j) => j !== i && x.driver_id === d.id)}>{d.full_name}</MenuItem>)}
-            </Select>
-            <Select size="small" value={r.service} onChange={(e) => {
-              const service = e.target.value as ScheduleRow["service"];
-              set(i, service === "legal" ? { service, mahalla_ids: [] } : { service });  // yuridik mashinaga mahalla biriktirilmaydi
-            }}>
-              <MenuItem value="legal">{t("svc_legal")}</MenuItem>
-              <MenuItem value="individual">{t("svc_individual")}</MenuItem>
-            </Select>
-            <Box sx={{ gridColumn: { xs: "1 / -1", md: "auto" }, minWidth: 0 }}>
-              {r.service === "individual" ? <Autocomplete multiple size="small" disableCloseOnSelect options={mahallas.map((m) => m.id)}
-                value={r.mahalla_ids} onChange={(_, v) => set(i, { mahalla_ids: v })} getOptionLabel={(id) => mName.get(id) ?? `#${id}`}
-                noOptionsText={t("sch_no_mahalla_list")} data-mahallas
-                renderOption={(props, id, { selected }) => { const { key, ...rest } = props as typeof props & { key: string };
-                  return <li key={key} {...rest}><Checkbox size="small" checked={selected} sx={{ mr: 1 }} />{mName.get(id)}
-                    {!covered.has(id) || r.mahalla_ids.includes(id) ? null
-                      : <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>{t("sch_also_other")}</Typography>}</li>; }}
-                renderInput={(p) => <TextField {...p} placeholder={r.mahalla_ids.length ? "" : t("sch_pick_mahallas")} />} />
-                : <Typography variant="body2" color="text.secondary" sx={{ pt: 1 }}>{t("sch_legal_no_mahalla")}</Typography>}
-              {r.mahallas && <Chip size="small" color="warning" variant="outlined" sx={{ mt: 0.5, maxWidth: "100%" }} data-note
-                label={t("sch_note", { text: r.mahallas })} onDelete={() => set(i, { mahallas: null })} />}
-            </Box>
-            <IconButton aria-label={t("delete")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}><DeleteIcon /></IconButton>
-          </Box>
-        ))}
-        <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
-          <Button startIcon={<AddIcon />} onClick={add} disabled={!free.length}>{t("sch_add")}</Button>
-          <Box sx={{ flex: 1 }} />
-          <Button id={`sch-save-${district}`} variant="contained" disableElevation onClick={save} disabled={busy}>{t("save")}</Button>
-        </Stack>
-      </Stack>}
+      {!data ? <CircularProgress size={24} /> : lines.length === 0 ? <Alert severity="info">{t("sch_no_vehicles")}</Alert> : <>
+        <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+          <Table size="small" sx={{ minWidth: 860 }}>
+            <TableHead><TableRow sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
+              <TableCell sx={{ width: 44 }}>{t("sch_col_n")}</TableCell><TableCell sx={{ width: 130 }}>{t("sch_col_plate")}</TableCell>
+              <TableCell sx={{ width: 210 }}>{t("live_driver")}</TableCell><TableCell>{t("sch_col_mahallas")}</TableCell>
+              <TableCell sx={{ width: 190 }}>{t("sch_col_status")}</TableCell>
+            </TableRow></TableHead>
+            <TableBody>
+              {lines.map((l, n) => {
+                const st = status(l);
+                return (
+                  <TableRow key={l.vehicle_id} data-sch-row={l.plate} data-changed={changed(l) || undefined}
+                    sx={{ "& td": { verticalAlign: "top", bgcolor: changed(l) ? "#fffbea" : undefined }, opacity: l.mode === "off" ? 0.7 : 1 }}>
+                    <TableCell sx={{ color: "text.secondary" }}>{n + 1}</TableCell>
+                    <TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap" }}>{l.plate}</TableCell>
+                    <TableCell>
+                      <Select size="small" fullWidth displayEmpty value={l.driver_id ?? ""} disabled={l.mode === "off"}
+                        onChange={(e) => set(l.vehicle_id, { driver_id: e.target.value === "" ? null : Number(e.target.value) })}>
+                        <MenuItem value="">{t("sch_no_driver")}</MenuItem>
+                        {drivers.map((d) => <MenuItem key={d.id} value={d.id}
+                          disabled={lines.some((x) => x.vehicle_id !== l.vehicle_id && x.mode !== "off" && x.driver_id === d.id)}>{d.full_name}</MenuItem>)}
+                      </Select>
+                      {phone(l.driver_id) && <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "ui-monospace, monospace" }}>
+                        {phone(l.driver_id)}</Typography>}
+                    </TableCell>
+                    <TableCell>
+                      {l.mode === "individual" ? <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" alignItems="center" data-mahallas>
+                        {l.mahalla_ids.map((id) => <Chip key={id} size="small" label={mName.get(id) ?? `#${id}`}
+                          onDelete={() => set(l.vehicle_id, { mahalla_ids: l.mahalla_ids.filter((x) => x !== id) })}
+                          sx={{ bgcolor: (th) => alpha(th.palette.primary.main, 0.12), color: "primary.main", fontWeight: 600,
+                            "& .MuiChip-deleteIcon": { color: "primary.main" } }} />)}
+                        <Chip size="small" variant="outlined" clickable label={t("sch_add_mfy")} data-add-mfy
+                          onClick={(e) => setPop({ el: e.currentTarget, vid: l.vehicle_id })} disabled={!mahallas.length} />
+                      </Stack>
+                        : <Typography variant="body2" color="text.secondary" sx={{ pt: 0.5 }}>
+                          {l.mode === "legal" ? t("sch_legal_no_mahalla") : "—"}</Typography>}
+                      {l.note && <Chip size="small" color="warning" variant="outlined" sx={{ mt: 0.5, maxWidth: "100%" }} data-note
+                        label={t("sch_note", { text: l.note })} onDelete={() => set(l.vehicle_id, { note: null })} />}
+                    </TableCell>
+                    <TableCell>
+                      <Select size="small" fullWidth value={l.mode} onChange={(e) => setMode(l.vehicle_id, e.target.value as Mode)} data-mode={l.mode}
+                        renderValue={() => <Stack direction="row" spacing={1} alignItems="center">
+                          <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: st.color, flexShrink: 0 }} />
+                          <Typography variant="body2" sx={{ color: st.color, fontWeight: 600 }} noWrap>{st.label}</Typography></Stack>}>
+                        <MenuItem value="individual">{t("sch_mode_individual")}</MenuItem>
+                        <MenuItem value="legal">{t("sch_mode_legal")}</MenuItem>
+                        <MenuItem value="off">{t("sch_mode_off")}</MenuItem>
+                      </Select>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </TableContainer>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>{t("sch_changed_note")}</Typography>
+      </>}
+      {pop && popLine && <MahallaPicker anchor={pop.el} line={popLine} mahallas={mahallas} owners={owners} onClose={() => setPop(null)}
+        onToggle={(id, on) => set(popLine.vehicle_id, { mahalla_ids: on ? [...popLine.mahalla_ids, id] : popLine.mahalla_ids.filter((x) => x !== id) })} />}
       {importing && <SvodkaDialog district={district} title={title} onClose={() => setImporting(false)}
         onDone={(days) => { setImporting(false); if (days.includes(day)) load(); }} />}
     </Paper>
+  );
+}
+
+/** «+ MFY» oynasi: qidiruv va belgilash; o'ngda — shu kuni nechta mashinada («N ta» / «bo'sh»). */
+function MahallaPicker({ anchor, line, mahallas, owners, onToggle, onClose }: {
+  anchor: HTMLElement; line: Line; mahallas: { id: number; name: string }[]; owners: Map<number, string[]>;
+  onToggle: (id: number, on: boolean) => void; onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [q, setQ] = useState("");
+  const shown = mahallas.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <Popover open anchorEl={anchor} onClose={onClose} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+      slotProps={{ paper: { sx: { width: 300, p: 1 } } }}>
+      <TextField size="small" fullWidth autoFocus placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)}
+        InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
+      <Box sx={{ maxHeight: 280, overflow: "auto", mt: 0.5 }} id="mfy-picker">
+        {shown.map((m) => {
+          const on = line.mahalla_ids.includes(m.id);
+          const n = (owners.get(m.id) ?? []).length;
+          return (
+            <Box key={m.id} component="label" data-mfy={m.name} sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.5, borderRadius: 1, cursor: "pointer",
+              fontSize: 14, "&:hover": { bgcolor: "action.hover" } }}>
+              <Checkbox size="small" checked={on} onChange={(e) => onToggle(m.id, e.target.checked)} sx={{ p: 0.5 }} />
+              <span>{m.name}</span>
+              <Typography variant="caption" color="text.secondary" sx={{ ml: "auto" }}>{n ? t("sch_n_trucks", { n }) : t("sch_free")}</Typography>
+            </Box>
+          );
+        })}
+        {!shown.length && <Typography variant="body2" color="text.secondary" sx={{ p: 1 }}>—</Typography>}
+      </Box>
+    </Popover>
   );
 }
 
