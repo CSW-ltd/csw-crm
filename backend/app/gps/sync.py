@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import secretbox
 from app.db.base import utcnow
-from app.gps import tokens
+from app.gps import objects, tokens
 from app.gps.client import GpsError, WialonClient
 from app.models import Geozone, GeozoneGroup, GpsSource, GpsSyncLog
 from app.services import situation
@@ -63,10 +63,26 @@ async def _units(c: WialonClient, unit_group: str | None) -> tuple[dict[int, str
     return {i: n for i, n in units.items() if i in members}, True
 
 
-async def _fetch(c: WialonClient, unit_group: str | None) -> tuple[list, dict, dict, dict[int, str], bool]:
+async def _templates(c: WialonClient, resources: list[dict], want: dict[str, str]) -> dict[str, list | None]:
+    """МСП / konteyner shablonlari jadvallari: {tur: [(nom, guruhlar, geozonalar)] yoki None (shablon topilmadi)}."""
+    out: dict[str, list | None] = {}
+    for kind in objects.KINDS:
+        if not want.get(kind):
+            continue
+        ref = objects.find_template(resources, want[kind])
+        if ref is None:
+            out[kind] = None
+            continue
+        data = await c.call("report/get_report_data", {"itemId": ref[0], "col": [ref[1]], "flags": 0})
+        tpl = (data[0] if isinstance(data, list) and data else data) or {}
+        out[kind] = objects.parse_template(tpl if isinstance(tpl, dict) else {}, ref[0])
+    return out
+
+
+async def _fetch(c: WialonClient, unit_group: str | None, want: dict[str, str] | None = None) -> tuple:
     zones: dict[tuple[int, int], Zone] = {}
     groups: dict[tuple[int, int], tuple[str, list[int]]] = {}
-    resources = await c.search("avl_resource", F_BASE | F_ZONES | F_ZGROUPS)
+    resources = await c.search("avl_resource", F_BASE | F_ZONES | F_ZGROUPS | objects.F_REPORTS)
     for res in resources:
         rid = int(res["id"])
         ids = sorted(int(k) for k in (res.get("zl") or {}))
@@ -78,7 +94,8 @@ async def _fetch(c: WialonClient, unit_group: str | None) -> tuple[list, dict, d
             if g.get("id") is not None and g.get("n"):
                 groups[(rid, int(g["id"]))] = (str(g["n"]).strip(), sorted(int(x) for x in g.get("zns") or []))
     units, group_found = await _units(c, unit_group)
-    return resources, zones, groups, units, group_found
+    tpls = await _templates(c, resources, want or {})
+    return resources, zones, groups, units, group_found, tpls
 
 
 async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> GpsSyncLog:
@@ -102,7 +119,7 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                     user = await tokens.verify(c, token, tokens.account(src, slot))
                     tokens.set_slot(src, slot, status_="ok", **({"user": user} if user else {}))
                     authed = True
-                    fetched = await _fetch(c, src.unit_group)
+                    fetched = await _fetch(c, src.unit_group, objects.templates_of(src))
                 break
             except GpsError as e:  # tarmoq xatosida token o'zgarmaydi — keyingi safar qayta uriniladi
                 if authed or not e.auth:
@@ -110,18 +127,34 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                 tokens.mark_dead(src, slot, e)
                 if i == len(slots) - 1:
                     raise
-        resources, zones, groups, units, group_found = fetched
+        resources, zones, groups, units, group_found, tpls = fetched
         active = (await db.execute(select(func.count()).where(Geozone.source_id == src.id, Geozone.is_active.is_(True)))).scalar_one()
         if not zones and active:
             raise GpsError("SmartGPS'dan birorta geozona kelmadi — CRM'dagi geozonalar o'zgartirilmadi")
         zn, _ = await upsert_zones(db, src.id, zones)
         gn = await _upsert_groups(db, src.id, groups)
         linked = await link_vehicles(db, src.id, src.district_id, units) if src.district_id and group_found else 0
+        await db.flush()  # yangi geozonalar id oladi — obyektlar ularga bog'lanadi
+        sett = objects.settings_of(src)
+        sett["seen_templates"] = objects.seen_templates(resources)
+        src.settings = json.dumps(sett, ensure_ascii=False)
+        obj_stats, missing = {}, []
+        for kind, tables in tpls.items():
+            if tables is None:
+                missing.append(objects.templates_of(src)[kind])
+                continue
+            if src.district_id:
+                found = objects.resolve(tables, groups, objects.templates_of(src)[kind])
+                for k, v in (await objects.upsert(db, src, kind, found)).items():
+                    obj_stats[f"{kind}_{k}"] = v
         stats = {"resources": len(resources), "zones": len(zones), **{f"zones_{k}": v for k, v in zn.items()},
                  "groups": len(groups), **{f"groups_{k}": v for k, v in gn.items()}, "units": len(units),
-                 "vehicles_linked": linked, "unit_group_found": group_found}
+                 "vehicles_linked": linked, "unit_group_found": group_found, **obj_stats,
+                 **({"templates_missing": missing} if missing else {})}
         log.ok = True
-        src.last_error = None if group_found else f"Mashinalar guruhi «{src.unit_group}» SmartGPS'da topilmadi"
+        warn = [] if group_found else [f"Mashinalar guruhi «{src.unit_group}» SmartGPS'da topilmadi"]
+        warn += [f"Hisobot shabloni «{m}» SmartGPS'da topilmadi" for m in missing]
+        src.last_error = "; ".join(warn)[:500] or None
     except GpsError as e:  # bazaga yozish faqat barcha ma'lumot olingandan keyin — bu yerda yarim yozilgan narsa yo'q
         log.error = str(e)[:500]
         src.last_error = log.error

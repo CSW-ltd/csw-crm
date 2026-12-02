@@ -14,7 +14,7 @@ from app.models import User
 from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
-from app.services import access, assignment_service, locations, schedule
+from app.services import access, assignment_service, locations, mahalla_groups, schedule
 from app.services.gps import live_view, svodka
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -33,6 +33,7 @@ class ScheduleRowIn(BaseModel):
     service: str = Field("legal", pattern="^(legal|individual)$")
     mahallas: str | None = Field(None, max_length=500)  # izoh (topilmagan nomlar / erkin matn)
     mahalla_ids: list[int] = Field(default_factory=list, max_length=300)
+    object_ids: list[int] | None = Field(None, max_length=2000)  # МСП/konteyner; None — eski biriktirish saqlanadi
 
 
 class ScheduleIn(BaseModel):
@@ -50,6 +51,9 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
     names = await schedule.mahalla_map(db, d)
     return {"day": day, "district_id": d, "rows": [schedule.row_out(r, names) for r in await schedule.day_rows(db, d, day)],
             "mahallas": [{"id": i, "name": n} for i, n in names.items()],
+            "mahalla_groups": [mahalla_groups.out(g, names) for g in await mahalla_groups.list_(db, d)],
+            "objects": [{"id": o.id, "kind": o.kind, "name": o.name, "group": o.group_name, "mahalla_id": o.mahalla_id}
+                        for o in await schedule.object_list(db, d)],
             "vehicles": [{"id": v.id, "plate": v.plate, "model": v.model} for v in vehicles],
             "drivers": [{"id": u.id, "full_name": u.full_name, "phone": u.phone} for u in drivers]}
 
@@ -70,6 +74,30 @@ async def copy_schedule(from_day: date, day: date | None = None, district_id: in
     rows = await schedule.copy_day(db, user, d, day or schedule.today(), from_day)
     names = await schedule.mahalla_map(db, d)
     return [schedule.row_out(r, names) for r in rows]
+
+
+# --- mahalla guruhlari (PR-E1): GPS xodimi tuzgan to'plamlar ---
+class MahallaGroupIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    mahalla_ids: list[int] = Field(min_length=1, max_length=300)
+
+
+@router.post("/mahalla-groups")
+async def create_mahalla_group(body: MahallaGroupIn, district_id: int | None = Query(None), user: User = Gps,
+                               db: AsyncSession = DB) -> dict:
+    return mahalla_groups.out(await mahalla_groups.create(db, user, _district(user, district_id), body.name, body.mahalla_ids))
+
+
+@router.put("/mahalla-groups/{group_id}")
+async def update_mahalla_group(group_id: int, body: MahallaGroupIn, district_id: int | None = Query(None), user: User = Gps,
+                               db: AsyncSession = DB) -> dict:
+    return mahalla_groups.out(await mahalla_groups.update(db, _district(user, district_id), group_id, body.name, body.mahalla_ids))
+
+
+@router.delete("/mahalla-groups/{group_id}")
+async def delete_mahalla_group(group_id: int, district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB) -> dict:
+    await mahalla_groups.delete(db, _district(user, district_id), group_id)
+    return {"ok": True}
 
 
 # --- ТЕХ СВОДКА importi (o'tish davri): avval tekshirish, keyin tanlangan kunlarni yozish ---

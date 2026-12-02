@@ -12,7 +12,8 @@ from sqlalchemy.orm import selectinload
 
 from app.core.errors import conflict, invalid, not_found
 from app.db.base import utcnow
-from app.models import Customer, Mahalla, Request, User, Vehicle, VehiclePosition, WorkSchedule, WorkScheduleMahalla
+from app.models import (Customer, GpsObject, Mahalla, Request, User, Vehicle, VehiclePosition, WorkSchedule, WorkScheduleMahalla,
+                        WorkScheduleObject)
 from app.models.enums import Role
 from app.services import access
 from app.services.geo import distance_m, valid_coords
@@ -36,7 +37,7 @@ def row_out(r: WorkSchedule, names: dict[int, str] | None = None) -> dict:
     mahalla_names — tanlanganlar nomi (names berilsa), tashqi integratsiya va ko'rinish uchun."""
     out = {"id": r.id, "day": r.day, "district_id": r.district_id, "vehicle_id": r.vehicle_id, "plate": r.vehicle.plate,
            "model": r.vehicle.model, "driver_id": r.driver_id, "driver_name": r.driver.full_name if r.driver else None,
-           "service": r.service, "mahalla_ids": r.mahalla_ids, "mahallas": r.mahallas}
+           "service": r.service, "mahalla_ids": r.mahalla_ids, "mahallas": r.mahallas, "object_ids": r.object_ids}
     if names is not None:
         out["mahalla_names"] = [names[i] for i in r.mahalla_ids if i in names]
     return out
@@ -48,6 +49,13 @@ async def mahalla_map(db: AsyncSession, district_id: int, active_only: bool = Tr
     if active_only:
         q = q.where(Mahalla.is_active.is_(True))
     return {m.id: m.name for m in (await db.execute(q.order_by(Mahalla.name))).scalars()}
+
+
+async def object_list(db: AsyncSession, district_id: int) -> list[GpsObject]:
+    """Tumanning faol МСП va konteynerlari (PR-E1): turi, guruhi, nomi bo'yicha tartibda."""
+    q = (select(GpsObject).where(GpsObject.district_id == district_id, GpsObject.is_active.is_(True))
+         .order_by(GpsObject.kind.desc(), GpsObject.group_name, GpsObject.name))
+    return list((await db.execute(q)).scalars())
 
 
 def resolve_text(names: dict[int, str], text: str | None) -> tuple[list[int], str | None]:
@@ -68,7 +76,9 @@ def resolve_text(names: dict[int, str], text: str | None) -> tuple[list[int], st
 async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: date, rows: list[dict]) -> list[WorkSchedule]:
     """Kunning jadvalini to'liq almashtiradi. Har mashina va har haydovchi kuniga bir marta.
     Qator: mahalla_ids (faqat jismoniy xizmatda, shu tumanning faol mahallalari) va mahallas (izoh). Tashqi integratsiya
-    faqat matn yuborsa (mahalla_ids yo'q) — matn mahallalarga moslanadi, topilmagani izohda qoladi."""
+    faqat matn yuborsa (mahalla_ids yo'q) — matn mahallalarga moslanadi, topilmagani izohda qoladi.
+    object_ids — МСП/konteynerlar (har ikki xizmatda); berilmasa (ТЕХ СВОДКА, tashqi integratsiya) — shu mashinaning
+    shu kundagi eski biriktirishi saqlanadi."""
     vehicles = {v.id: v for v in (await db.execute(select(Vehicle).where(Vehicle.district_id == district_id))).scalars()}
     drivers = {u.id: u for u in (await db.execute(select(User).where(User.role == Role.driver, User.district_id == district_id))).scalars()}
     seen_v, seen_d = set(), set()
@@ -102,15 +112,28 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
         if ids and r.get("service", "legal") != "individual":
             raise invalid("mahalla_for_legal", "Mahalla faqat jismoniy xizmatdagi mashinaga biriktiriladi")
         prepared.append((r, ids, note))
-    old = list((await db.execute(select(WorkSchedule.id).where(WorkSchedule.district_id == district_id,
-                                                               WorkSchedule.day == day))).scalars())
+    old_rows = await day_rows(db, district_id, day)
+    old_objs = {w.vehicle_id: w.object_ids for w in old_rows}
+    objs = {o.id for o in await object_list(db, district_id)}
+    final = []
+    for r, ids, note in prepared:
+        oids = r.get("object_ids")
+        oids = [i for i in old_objs.get(r["vehicle_id"], []) if i in objs] if oids is None else list(dict.fromkeys(oids))
+        if any(i not in objs for i in oids):
+            raise invalid("bad_object", "МСП / konteyner shu tumanga tegishli emas yoki faol emas")
+        final.append((r, ids, note, oids))
+    old = [w.id for w in old_rows]
     if old:  # SQLite'da FK kaskad o'chiq bo'lishi mumkin — bog'lanishlar aniq o'chiriladi
         await db.execute(delete(WorkScheduleMahalla).where(WorkScheduleMahalla.work_schedule_id.in_(old)))
+        await db.execute(delete(WorkScheduleObject).where(WorkScheduleObject.work_schedule_id.in_(old)))
         await db.execute(delete(WorkSchedule).where(WorkSchedule.id.in_(old)))
-    for r, ids, note in prepared:
+        for w in old_rows:
+            db.expunge(w)
+    for r, ids, note, oids in final:
         db.add(WorkSchedule(day=day, district_id=district_id, vehicle_id=r["vehicle_id"], driver_id=r.get("driver_id"),
                             service=r.get("service", "legal"), mahallas=note, created_by_id=actor_id,
-                            mahalla_rows=[WorkScheduleMahalla(mahalla_id=i) for i in ids]))
+                            mahalla_rows=[WorkScheduleMahalla(mahalla_id=i) for i in ids],
+                            object_rows=[WorkScheduleObject(object_id=i) for i in oids]))
     await db.commit()
     return await day_rows(db, district_id, day)
 
@@ -119,10 +142,11 @@ async def copy_day(db: AsyncSession, actor: User, district_id: int, day: date, f
     src = await day_rows(db, district_id, from_day)
     if not src:
         raise not_found("schedule")
-    names = await mahalla_map(db, district_id)  # kechadan beri faolsizlangan mahalla ko'chirilmaydi
+    names = await mahalla_map(db, district_id)  # kechadan beri faolsizlangan mahalla / obyekt ko'chirilmaydi
+    objs = {o.id for o in await object_list(db, district_id)}
     return await save_day(db, actor, district_id, day, [
         {"vehicle_id": r.vehicle_id, "driver_id": r.driver_id, "service": r.service, "mahallas": r.mahallas,
-         "mahalla_ids": [i for i in r.mahalla_ids if i in names]}
+         "mahalla_ids": [i for i in r.mahalla_ids if i in names], "object_ids": [i for i in r.object_ids if i in objs]}
         for r in src if r.vehicle.is_active])
 
 

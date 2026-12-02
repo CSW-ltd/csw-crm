@@ -12,9 +12,9 @@ from app.core import secretbox
 from app.core.config import get_settings
 from app.core.errors import AppError, invalid, not_found
 from app.db.base import utcnow
-from app.gps import tokens
+from app.gps import objects, tokens
 from app.gps.client import login_url, valid_token
-from app.models import AppSetting, District, Geozone, GeozoneGroup, GpsSource, GpsSyncLog, User, VehicleLink
+from app.models import AppSetting, District, Geozone, GeozoneGroup, GpsObject, GpsSource, GpsSyncLog, User, VehicleLink
 from app.services import situation
 
 SYSTEMS = ("smartgps", "wialon")
@@ -65,6 +65,10 @@ async def overview(db: AsyncSession) -> dict:
     groups = dict((await db.execute(select(GeozoneGroup.source_id, func.count()).where(GeozoneGroup.is_active.is_(True))
                                     .group_by(GeozoneGroup.source_id))).all())
     links = dict((await db.execute(select(VehicleLink.source_id, func.count()).group_by(VehicleLink.source_id))).all())
+    objs: dict[int, dict] = {}
+    for sid, kind, n in (await db.execute(select(GpsObject.source_id, GpsObject.kind, func.count()).where(GpsObject.is_active.is_(True))
+                                          .group_by(GpsObject.source_id, GpsObject.kind))).all():
+        objs.setdefault(sid, {})[kind] = n
     districts = {d.id: d.name for d in (await db.execute(select(District))).scalars()}
     out = []
     for s in (await db.execute(select(GpsSource).order_by(GpsSource.id))).scalars():
@@ -78,6 +82,8 @@ async def overview(db: AsyncSession) -> dict:
                     "token_checked_at": _iso(s.token_checked_at), "alert_state": s.alert_state or "ok", "sync_requested": s.sync_requested_at is not None,
                     "last_sync_at": _iso(s.last_sync_at), "last_error": s.last_error, "zones": zones.get(s.id, 0),
                     "groups": groups.get(s.id, 0), "vehicles_linked": links.get(s.id, 0),
+                    "templates": objects.templates_of(s), "seen_templates": objects.settings_of(s).get("seen_templates") or [],
+                    "objects": {"msp": objs.get(s.id, {}).get("msp", 0), "kon": objs.get(s.id, {}).get("kon", 0)},
                     "last_stats": json.loads(last.stats) if last and last.stats else None})
     alive = bool(seen and utcnow() - seen < timedelta(seconds=WORKER_ALIVE_S))
     return {"worker": {"seen_at": _iso(seen), "alive": alive, "enabled": get_settings().gps_worker_enabled},
@@ -124,6 +130,22 @@ async def update(db: AsyncSession, source_id: int, data: dict) -> GpsSource:
                 src.backup_token_status = "pending"
     if "is_active" in data and data["is_active"] is not None:
         src.is_active = bool(data["is_active"])
+    if data.get("templates") is not None:  # shablon o'zgarsa — worker darhol qayta o'qiydi
+        sett = objects.settings_of(src)
+        cur = dict(sett.get("templates") or {})
+        for k, v in data["templates"].items():
+            if k not in objects.TEMPLATE_KEYS:
+                raise invalid("gps_bad_template", "Shablon turi: mahalla, msp, kon yoki texnika")
+            v = (v or "").strip()[:200]
+            if v:
+                cur[k] = v
+            else:
+                cur.pop(k, None)
+        if cur != (sett.get("templates") or {}):
+            sett["templates"] = cur
+            src.settings = json.dumps(sett, ensure_ascii=False)
+            if tokens.has_any(src):
+                src.sync_requested_at = utcnow()
     await db.commit()
     return src
 

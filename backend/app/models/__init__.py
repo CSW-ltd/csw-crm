@@ -455,12 +455,25 @@ class WorkSchedule(TimestampMixin, Base):
     def mahalla_ids(self) -> list[int]:
         return sorted(m.mahalla_id for m in self.mahalla_rows)
 
+    object_rows: Mapped[list["WorkScheduleObject"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+    @property
+    def object_ids(self) -> list[int]:
+        return sorted(o.object_id for o in self.object_rows)
+
 
 class WorkScheduleMahalla(Base):
     """Jadval qatori ↔ mahalla (ТЕХ СВОДКА o'rnida, PR-D). Bitta mahallaga bir nechta mashina biriktirilishi mumkin."""
     __tablename__ = "work_schedule_mahallas"
     work_schedule_id: Mapped[int] = mapped_column(ForeignKey("work_schedule.id", ondelete="CASCADE"), primary_key=True)
     mahalla_id: Mapped[int] = mapped_column(ForeignKey("mahallas.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class WorkScheduleObject(Base):
+    """Jadval qatori ↔ МСП / konteyner (PR-E1). Bitta obyekt bir nechta mashinada bo'lishi mumkin."""
+    __tablename__ = "work_schedule_objects"
+    work_schedule_id: Mapped[int] = mapped_column(ForeignKey("work_schedule.id", ondelete="CASCADE"), primary_key=True)
+    object_id: Mapped[int] = mapped_column(ForeignKey("gps_objects.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class VehiclePosition(Base):
@@ -593,6 +606,45 @@ class MahallaGeozone(Base):
     mahalla_id: Mapped[int] = mapped_column(ForeignKey("mahallas.id", ondelete="CASCADE"), primary_key=True)
     geozone_id: Mapped[int] = mapped_column(ForeignKey("geozones.id", ondelete="CASCADE"), primary_key=True, index=True)
     role: Mapped[str] = mapped_column(String(10), primary_key=True)
+
+
+class GpsObject(Base):
+    """МСП yoki konteyner (PR-E1): tumanning SmartGPS'dagi МСП / konteyner hisobot shablonidagi geozona. Worker kunlik
+    sinxronda yozadi; group_name — SmartGPS geozona guruhi (yoki shablon jadvali nomi); mahalla_id — markazi qaysi mahalla
+    chegarasi ichida. Shablondan yo'qolsa — is_active=False (o'chirilmaydi, eski jadvallar saqlanadi)."""
+    __tablename__ = "gps_objects"
+    __table_args__ = (UniqueConstraint("district_id", "kind", "geozone_id", name="uq_gps_objects_district_kind_zone"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("gps_sources.id"))
+    kind: Mapped[str] = mapped_column(String(10))  # msp | kon
+    geozone_id: Mapped[int] = mapped_column(ForeignKey("geozones.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(200))
+    group_name: Mapped[str] = mapped_column(String(200))
+    mahalla_id: Mapped[int | None] = mapped_column(ForeignKey("mahallas.id", ondelete="SET NULL"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class MahallaGroup(TimestampMixin, Base):
+    """GPS xodimi tuzgan mahallalar to'plami (masalan «1-marshrut»): «+ MFY» oynasida bitta belgi bilan qo'shiladi (PR-E1)."""
+    __tablename__ = "mahalla_groups"
+    __table_args__ = (UniqueConstraint("district_id", "name", name="uq_mahalla_groups_district_name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    items: Mapped[list["MahallaGroupItem"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+    @property
+    def mahalla_ids(self) -> list[int]:
+        return sorted(i.mahalla_id for i in self.items)
+
+
+class MahallaGroupItem(Base):
+    __tablename__ = "mahalla_group_items"
+    group_id: Mapped[int] = mapped_column(ForeignKey("mahalla_groups.id", ondelete="CASCADE"), primary_key=True)
+    mahalla_id: Mapped[int] = mapped_column(ForeignKey("mahallas.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class VehicleLink(Base):
@@ -787,7 +839,7 @@ class SituationRead(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
 ]
 
 

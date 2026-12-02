@@ -65,6 +65,8 @@ class SourcePatch(BaseModel):
     account: str | None = Field(default=None, max_length=100)
     backup_account: str | None = Field(default=None, max_length=100)
     is_active: bool | None = None
+    # PR-E1: tuman hisobot shablonlari nomi — {mahalla, msp, kon, texnika}; bo'sh qiymat — o'chiriladi
+    templates: dict[str, str | None] | None = None
 
 
 class TokenIn(BaseModel):

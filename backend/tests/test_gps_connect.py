@@ -76,14 +76,14 @@ async def test_connect_and_sync(world, client_factory, sessionmaker):
     assert s["worker"]["alive"] is True
     row = next(x for x in s["sources"] if x["id"] == sid)
     assert (row["token_status"], row["token_user"], row["last_error"]) == ("ok", mock_server.MOCK_USER, None)
-    assert (row["zones"], row["groups"], row["vehicles_linked"]) == (5, 2, 1)  # guruhda 60 101 AB bor, 60 102 AB yo'q
+    assert (row["zones"], row["groups"], row["vehicles_linked"]) == (8, 3, 1)  # guruhda 60 101 AB bor, 60 102 AB yo'q
     st = row["last_stats"]
-    assert (st["zones_new"], st["groups_new"], st["units"]) == (5, 2, 2)
+    assert (st["zones_new"], st["groups_new"], st["units"]) == (8, 3, 2)
     async with sessionmaker() as db:
         link = (await db.execute(select(VehicleLink).where(VehicleLink.source_id == sid))).scalar_one()
         assert link.vehicle_id == world["vehicles"]["v1"] and link.ext_unit_id == 9002
         g = (await db.execute(select(GeozoneGroup).where(GeozoneGroup.name == "Test МСП guruhi"))).scalar_one()
-        assert json.loads(g.zone_ids) == [4]
+        assert json.loads(g.zone_ids) == [4, 6]
 
     # Bugun sinxronlangan — qayta kerak emas; «Hozir sinxronlash» → o'zgarish 0
     assert await tick(sessionmaker, transport=T) == 0
@@ -107,7 +107,7 @@ async def test_connect_and_sync(world, client_factory, sessionmaker):
     await admin.post(f"/api/v1/dispatch/sources/{sid}/sync")
     await tick(sessionmaker, transport=T)
     row = await _src(admin, sid)
-    assert "geozona kelmadi" in row["last_error"] and row["zones"] == 4 and row["token_status"] == "ok"
+    assert "geozona kelmadi" in row["last_error"] and row["zones"] == 7 and row["token_status"] == "ok"
     log = (await admin.get(f"/api/v1/dispatch/sources/{sid}/log")).json()
     assert log[0]["ok"] is False and log[1]["ok"] is True
 
@@ -143,7 +143,7 @@ async def test_token_owner_and_rights(world, client_factory, sessionmaker):
     await admin.patch(f"/api/v1/dispatch/sources/{sid}", json={"account": mock_server.MOCK_USER, "unit_group": "Yo'q guruh"})
     await tick(sessionmaker, transport=T)
     row = await _src(admin, sid)
-    assert row["token_status"] == "ok" and row["zones"] == 5 and row["vehicles_linked"] == 0 and "Yo'q guruh" in row["last_error"]
+    assert row["token_status"] == "ok" and row["zones"] == 8 and row["vehicles_linked"] == 0 and "Yo'q guruh" in row["last_error"]
 
 
 async def test_client_is_read_only():

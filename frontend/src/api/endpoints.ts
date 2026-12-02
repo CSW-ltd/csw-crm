@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { GpsScope, LiveData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { GpsScope, LiveData, MahallaGroup, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
 export const locationsApi = {
@@ -22,9 +22,16 @@ export const gpsApi = {
   assign: (requestId: number, vehicle_id: number) => api.post<DriverTask>(`/gps/requests/${requestId}/assign`, { vehicle_id }).then((r) => r.data),
   schedule: (day?: string, district_id?: number) => api.get<ScheduleDay>("/gps/schedule", { params: { day, district_id } }).then((r) => r.data),
   saveSchedule: (rows: ScheduleRow[], day?: string, district_id?: number) => api.put<ScheduleRow[]>("/gps/schedule", {
-    rows: rows.map(({ vehicle_id, driver_id, service, mahallas, mahalla_ids }) => ({ vehicle_id, driver_id, service, mahallas,
-      mahalla_ids: service === "individual" ? mahalla_ids : [] })) }, { params: { day, district_id } })
+    rows: rows.map(({ vehicle_id, driver_id, service, mahallas, mahalla_ids, object_ids }) => ({ vehicle_id, driver_id, service, mahallas,
+      mahalla_ids: service === "individual" ? mahalla_ids : [], object_ids })) }, { params: { day, district_id } })
     .then((r) => r.data),
+  // mahalla guruhlari (PR-E1)
+  createMahallaGroup: (body: { name: string; mahalla_ids: number[] }, district_id: number) =>
+    api.post<MahallaGroup>("/gps/mahalla-groups", body, { params: { district_id } }).then((r) => r.data),
+  updateMahallaGroup: (id: number, body: { name: string; mahalla_ids: number[] }, district_id: number) =>
+    api.put<MahallaGroup>(`/gps/mahalla-groups/${id}`, body, { params: { district_id } }).then((r) => r.data),
+  deleteMahallaGroup: (id: number, district_id: number) =>
+    api.delete(`/gps/mahalla-groups/${id}`, { params: { district_id } }).then((r) => r.data),
   copySchedule: (from_day: string, district_id?: number) =>
     api.post<ScheduleRow[]>("/gps/schedule/copy", null, { params: { from_day, district_id } }).then((r) => r.data),
   // ТЕХ СВОДКА importi (PR-D): avval tekshirish, keyin tanlangan kunlar
@@ -337,7 +344,7 @@ export const dispatchApi = {
   createSource: (body: { system: string; server: string; account: string; district_id: number | null; unit_group: string | null }) =>
     api.post<{ id: number }>("/dispatch/sources", body).then((r) => r.data),
   updateSource: (id: number, body: { district_id?: number | null; unit_group?: string | null; account?: string; backup_account?: string | null;
-    is_active?: boolean }) =>
+    is_active?: boolean; templates?: Record<string, string | null> }) =>
     api.patch(`/dispatch/sources/${id}`, body).then((r) => r.data),
   connectUrl: (id: number, redirect: string) =>
     api.get<{ url: string }>(`/dispatch/sources/${id}/connect-url`, { params: { redirect } }).then((r) => r.data.url),

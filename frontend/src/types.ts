@@ -235,8 +235,13 @@ export type Service = "legal" | "individual";
 export interface ScheduleRow { id?: number; vehicle_id: number; plate?: string; model?: string | null; driver_id: number | null;
   driver_name?: string | null; service: Service;
   /** izoh: ro'yxatda topilmagan nomlar / erkin matn */ mahallas: string | null;
-  mahalla_ids: number[]; mahalla_names?: string[] }
+  mahalla_ids: number[]; mahalla_names?: string[];
+  /** МСП / konteynerlar (PR-E1) */ object_ids: number[] }
+export type GpsObjectKind = "msp" | "kon";
+export interface GpsObjectItem { id: number; kind: GpsObjectKind; name: string; group: string; mahalla_id: number | null }
+export interface MahallaGroup { id: number; name: string; mahalla_ids: number[] }
 export interface ScheduleDay { day: string; district_id: number; rows: ScheduleRow[]; mahallas: { id: number; name: string }[];
+  mahalla_groups: MahallaGroup[]; objects: GpsObjectItem[];
   vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[] }
 export interface VehicleOption { vehicle_id: number; plate: string; model: string | null; service: Service | null; driver_id: number | null;
   driver_name: string | null; distance_m: number | null; position_at: string | null; position_source: string | null; available: boolean }
@@ -369,11 +374,14 @@ export interface GpsImportSummary {
 export type GpsTokenStatus = "none" | "pending" | "ok" | "invalid";
 export interface GpsSyncStats { resources: number; zones: number; zones_new: number; zones_changed: number; zones_deactivated: number;
   groups: number; groups_new: number; groups_changed: number; groups_deactivated: number; units: number; vehicles_linked: number;
-  unit_group_found: boolean }
+  unit_group_found: boolean; msp_total?: number; msp_groups?: number; kon_total?: number; kon_groups?: number;
+  templates_missing?: string[] }
 export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; server: string; account: string; district_id: number | null;
   district: string | null; unit_group: string | null; is_active: boolean; token_status: GpsTokenStatus; token_user: string | null;
   token_set_at: string | null; sync_requested: boolean; last_sync_at: string | null; last_error: string | null; zones: number; groups: number;
   vehicles_linked: number; last_stats: GpsSyncStats | null;
+  /** PR-E1: tuman hisobot shablonlari va SmartGPS'dagi shablonlar ro'yxati; faol МСП / konteynerlar soni */
+  templates: Partial<Record<"mahalla" | "msp" | "kon" | "texnika", string>>; seen_templates: string[]; objects: { msp: number; kon: number };
   backup_account: string | null; backup_token_status: GpsTokenStatus; backup_token_user: string | null; backup_token_set_at: string | null;
   active_slot: GpsSlot; token_checked_at: string | null; alert_state: string }
 export type GpsSlot = "main" | "backup";

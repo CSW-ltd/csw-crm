@@ -3,7 +3,7 @@
     python -m app.gps.mock_server            # 0.0.0.0:8765
 
 Qo'llab-quvvatlaydi: login.html (token bilan redirect_uri'ga qaytaradi), token/login, token/list, core/search_items
-(avl_resource zl/zg bilan, avl_unit — 0x400 flagi bilan oxirgi pozitsiya, avl_unit_group), resource/get_zone_data, core/logout.
+(avl_resource zl/zg/rep bilan, avl_unit — 0x400 flagi bilan oxirgi pozitsiya, avl_unit_group), resource/get_zone_data, report/get_report_data, core/logout.
 Har qanday boshqa svc — xato 5. Pozitsiya: STATE["pos"]da berilgan bo'lsa — o'sha; aks holda mashina «Test MFY-1» chegarasi
 bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun).
 Production'da ishga tushmaydi."""
@@ -22,6 +22,21 @@ MOCK_TOKEN = "a1" * 36  # 72 belgi — soxta, faqat test uchun
 MOCK_USER = "test_akkaunt"
 RID = 501
 
+def _center() -> tuple[float, float]:
+    """Sun'iy mashinalar aylanadigan markaz: GPS_MOCK_CENTER="lat,lng" (test serverda — sinaladigan tuman markazi)."""
+    try:
+        lat, lng = (float(x) for x in os.environ.get("GPS_MOCK_CENTER", "").split(","))
+        return lat, lng
+    except ValueError:
+        return 40.51, 70.51  # «Test MFY-1» geozonasi markazi
+
+
+def _circle(n: str, dlat: float, dlng: float, r: int, c: int) -> dict:
+    """Markaz atrofidagi sun'iy МСП / konteyner doirasi (test server xaritasida tuman ichida ko'rinsin)."""
+    lat, lng = _center()
+    return {"n": n, "t": 3, "c": c, "p": [{"x": round(lng + dlng, 6), "y": round(lat + dlat, 6), "r": r}]}
+
+
 STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     "tokens": {MOCK_TOKEN: {"user": MOCK_USER, "at": 0x300}},
     "zones": {
@@ -31,23 +46,26 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
             "p": [{"x": 70.5, "y": 40.5}, {"x": 70.52, "y": 40.5}, {"x": 70.52, "y": 40.52}, {"x": 70.5, "y": 40.52}]},
         4: {"id": 4, "n": "Test МСП-1", "t": 3, "c": 0xFF0000, "p": [{"x": 70.51, "y": 40.51, "r": 25}]},
         5: {"id": 5, "n": "Test konteyner-1", "t": 3, "c": 0xFF8800, "p": [{"x": 70.512, "y": 40.512, "r": 15}]},
+        6: {"id": 6, **_circle("Test МСП-2", 0.004, -0.006, 25, 0xFF0000)},
+        7: {"id": 7, **_circle("Test konteyner-2", -0.003, 0.004, 15, 0xFF8800)},
+        8: {"id": 8, **_circle("Test konteyner-3", 0.006, 0.006, 15, 0xFF8800)},
     },
-    "zgroups": {1: {"id": 1, "n": "Test МСП guruhi", "zns": [4]}, 2: {"id": 2, "n": "Test konteynerlar", "zns": [5]}},
+    "zgroups": {1: {"id": 1, "n": "Test МСП guruhi", "zns": [4, 6]}, 2: {"id": 2, "n": "Test konteynerlar — 1-zona", "zns": [5, 7]},
+                3: {"id": 3, "n": "Test konteynerlar — 2-zona", "zns": [8]}},
+    # hisobot shablonlari (PR-E1): har tuman uchun alohida — mahalla / МСП / konteyner. tbl[].p.geozones — Wialon ko'rinishida
+    "reports": {
+        1: {"id": 1, "n": "Test MFY hisoboti", "tbl": [{"n": "unit_group_zones_pass", "l": "(1)Test MFY-1",
+                                                       "p": json.dumps({"geozones": f"gr{RID}_1"})}]},
+        2: {"id": 2, "n": "Test МСП hisoboti", "tbl": [{"n": "unit_group_zones_visit", "l": "МСП", "p": json.dumps({"geozones": f"gr{RID}_1"})}]},
+        3: {"id": 3, "n": "Test konteyner hisoboti", "tbl": [
+            {"n": "unit_group_zones_visit", "l": "Konteynerlar", "p": json.dumps({"geozones": f"gr{RID}_2,gr{RID}_3"})}]},
+    },
     "units": {9001: "01 001 AAA (test)", 9002: "60 101 AB", 9003: "99 999 ZZZ"},
     "pos": {},  # {unit_id: {"t", "x", "y", "s", "c"}} — testlar qat'iy pozitsiya beradi
     "unit_groups": {7001: {"id": 7001, "nm": "Test tumani mashinalari", "u": [9001, 9002]}},
     "calls": [],
     "sids": set(),  # ochiq sessiyalar; testlar tozalasa — sessiya eskirgan (xato 1)
 }
-
-
-def _center() -> tuple[float, float]:
-    """Sun'iy mashinalar aylanadigan markaz: GPS_MOCK_CENTER="lat,lng" (test serverda — sinaladigan tuman markazi)."""
-    try:
-        lat, lng = (float(x) for x in os.environ.get("GPS_MOCK_CENTER", "").split(","))
-        return lat, lng
-    except ValueError:
-        return 40.51, 70.51  # «Test MFY-1» geozonasi markazi
 
 
 def _pos(uid: int) -> dict:
@@ -64,7 +82,8 @@ def _pos(uid: int) -> dict:
 def _resource() -> dict:
     return {"id": RID, "nm": "Test resurs",
             "zl": {str(i): {"id": i, "n": z["n"], "t": z["t"]} for i, z in STATE["zones"].items()},
-            "zg": {str(i): g for i, g in STATE["zgroups"].items()}}
+            "zg": {str(i): g for i, g in STATE["zgroups"].items()},
+            "rep": {str(i): {"id": i, "n": r["n"], "ct": "avl_unit"} for i, r in STATE["reports"].items()}}
 
 
 async def ajax(request: Request):
@@ -97,6 +116,8 @@ async def ajax(request: Request):
         else:
             items = []
         return JSONResponse({"items": items, "totalItemsCount": len(items)})
+    if svc == "report/get_report_data":
+        return JSONResponse([STATE["reports"][i] for i in params.get("col") or [] if i in STATE["reports"]])
     if svc == "resource/get_zone_data":
         return JSONResponse([STATE["zones"][i] for i in params.get("col") or [] if i in STATE["zones"]])
     return JSONResponse({"error": 5, "reason": f"mock: {svc} qo'llab-quvvatlanmaydi"})

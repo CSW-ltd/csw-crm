@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Paper, Stack, Table, TableBody,
+import { Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Paper, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import EditIcon from "@mui/icons-material/EditOutlined";
@@ -15,8 +15,13 @@ import type { District, GpsSlot, GpsSourceRow, GpsSourcesOverview, GpsSyncLogRow
 
 const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent" }).slice(0, 17) : "—");
 const TOKEN_COLOR: Record<GpsTokenStatus, "default" | "warning" | "success" | "error"> = { none: "default", pending: "warning", ok: "success", invalid: "error" };
-type Form = { id?: number; system: string; server: string; account: string; backup_account: string; district_id: number | ""; unit_group: string };
-const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "" };
+/** Tuman hisobot shablonlari (PR-E1): Windows agentidagi kabi har tur alohida; nomlar bazada, repoda emas. */
+const TPL_KEYS = ["mahalla", "msp", "kon", "texnika"] as const;
+type Tpl = Record<(typeof TPL_KEYS)[number], string>;
+const NO_TPL: Tpl = { mahalla: "", msp: "", kon: "", texnika: "" };
+type Form = { id?: number; system: string; server: string; account: string; backup_account: string; district_id: number | ""; unit_group: string;
+  templates: Tpl; seen: string[] };
+const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "", templates: NO_TPL, seen: [] };
 
 /** Har ulanishda ikki token: asosiy va zaxira (boshqa akkauntdan bo'lishi mumkin). Worker har soatda tekshiradi, o'lsa o'zi zaxiraga
  *  o'tadi va adminlarga bildirishnoma yuboradi (qo'ng'iroqchadagi «Ulash» shu panelga olib keladi). */
@@ -47,12 +52,13 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
     if (!form) return;
     setBusy(true);
     try {
-      const body = { district_id: form.district_id === "" ? null : form.district_id, unit_group: form.unit_group.trim() || null };
+      const body = { district_id: form.district_id === "" ? null : form.district_id, unit_group: form.unit_group.trim() || null,
+        templates: Object.fromEntries(TPL_KEYS.map((k) => [k, form.templates[k].trim() || null])) };
       const backup_account = form.backup_account.trim() || null;
       if (form.id) await dispatchApi.updateSource(form.id, { ...body, account: form.account.trim(), backup_account });
       else {
-        const { id } = await dispatchApi.createSource({ ...body, system: form.system, server: form.server.trim(), account: form.account.trim() });
-        if (backup_account) await dispatchApi.updateSource(id, { backup_account });
+        const { id } = await dispatchApi.createSource({ district_id: body.district_id, unit_group: body.unit_group, system: form.system, server: form.server.trim(), account: form.account.trim() });
+        await dispatchApi.updateSource(id, { backup_account, templates: body.templates });
       }
       setForm(null);
       await load();
@@ -120,6 +126,8 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
               {s.last_stats && <Typography variant="caption" display="block" color="text.secondary">
                 {t("gpsc_stats", { z: s.zones, n: s.last_stats.zones_new, c: s.last_stats.zones_changed, d: s.last_stats.zones_deactivated,
                   g: s.groups, v: s.vehicles_linked })}</Typography>}
+              {(s.templates.msp || s.templates.kon) && <Typography variant="caption" display="block" color="text.secondary" data-objects>
+                {t("gpsc_objects", { m: s.objects.msp, k: s.objects.kon })}</Typography>}
               {s.last_error && <Typography variant="caption" display="block" color="error">{s.last_error}</Typography>}
             </TableCell>
             {/* Amallar: tez-tez kerakli tugmalar ko'rinadi, qolganlari «⋮» menyusida — jadval kengligiga sig'adi */}
@@ -130,7 +138,8 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                 <Tooltip title={t("gpsc_log")}><IconButton size="small" onClick={() => dispatchApi.log(s.id).then((rows) => setLog({ src: s, rows })).catch(fail)}>
                   <HistoryIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("edit")}><IconButton size="small" data-action="edit" onClick={() => setForm({ id: s.id, system: s.system, server: s.server, account: s.account,
-                  backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "" })}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                  backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "",
+                  templates: { ...NO_TPL, ...s.templates }, seen: s.seen_templates })}><EditIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("more")}><IconButton size="small" data-action="more" onClick={(e) => setMenu({ el: e.currentTarget, src: s })}>
                   <MoreIcon fontSize="small" /></IconButton></Tooltip>
               </Stack>
@@ -178,6 +187,12 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
             {districts.filter((d) => d.is_active).map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}</TextField>
           <TextField label={t("gpsc_unit_group")} value={form.unit_group} helperText={t("gpsc_unit_group_hint")}
             onChange={(e) => setForm({ ...form, unit_group: e.target.value })} />
+          <Typography variant="subtitle2" sx={{ pt: 1 }}>{t("gpsc_templates")}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ mt: "4px !important" }}>
+            {form.seen.length ? t("gpsc_templates_hint") : t("gpsc_templates_none")}</Typography>
+          {TPL_KEYS.map((k) => <Autocomplete key={k} freeSolo options={form.seen} value={form.templates[k]} size="small"
+            onInputChange={(_, v) => setForm((f) => f && { ...f, templates: { ...f.templates, [k]: v } })}
+            renderInput={(p) => <TextField {...p} label={t(`gpsc_tpl_${k}`)} id={`gpsc-tpl-${k}`} />} />)}
         </Stack></DialogContent>}
         <DialogActions><Button onClick={() => setForm(null)}>{t("cancel")}</Button>
           <Button variant="contained" disableElevation onClick={save} id="gpsc-save"
@@ -199,8 +214,12 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
           <TableHead><TableRow><TableCell>{t("gpsc_started")}</TableCell><TableCell>{t("gpsc_result")}</TableCell></TableRow></TableHead>
           <TableBody>{log?.rows.map((r) => <TableRow key={r.id}><TableCell sx={{ whiteSpace: "nowrap" }}>{when(r.started_at)}</TableCell>
             <TableCell>{r.ok && r.stats
-              ? t("gpsc_stats", { z: r.stats.zones, n: r.stats.zones_new, c: r.stats.zones_changed, d: r.stats.zones_deactivated, g: r.stats.groups,
-                v: r.stats.vehicles_linked })
+              ? <>{t("gpsc_stats", { z: r.stats.zones, n: r.stats.zones_new, c: r.stats.zones_changed, d: r.stats.zones_deactivated, g: r.stats.groups,
+                v: r.stats.vehicles_linked })}
+                {(r.stats.msp_total !== undefined || r.stats.kon_total !== undefined) && <Typography variant="caption" display="block" color="text.secondary">
+                  {t("gpsc_objects_log", { m: r.stats.msp_total ?? 0, mg: r.stats.msp_groups ?? 0, k: r.stats.kon_total ?? 0, kg: r.stats.kon_groups ?? 0 })}</Typography>}
+                {r.stats.templates_missing?.length ? <Typography variant="caption" display="block" color="warning.main">
+                  {t("gpsc_tpl_missing", { n: r.stats.templates_missing.join(", ") })}</Typography> : null}</>
               : <Typography variant="body2" color="error">{r.error}</Typography>}</TableCell></TableRow>)}
             {log && !log.rows.length && <TableRow><TableCell colSpan={2}>{t("gpsc_log_empty")}</TableCell></TableRow>}</TableBody>
         </Table></DialogContent>

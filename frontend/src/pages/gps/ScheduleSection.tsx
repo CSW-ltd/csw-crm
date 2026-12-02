@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
-  InputAdornment, MenuItem, Paper, Popover, Select, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
-  Typography } from "@mui/material";
+import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  FormControlLabel, IconButton, InputAdornment, MenuItem, Paper, Popover, Select, Stack, Table, TableBody, TableCell, TableContainer,
+  TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import CopyIcon from "@mui/icons-material/ContentCopy";
+import DeleteIcon from "@mui/icons-material/DeleteOutline";
+import EditIcon from "@mui/icons-material/EditOutlined";
+import GroupsIcon from "@mui/icons-material/Workspaces";
 import SearchIcon from "@mui/icons-material/Search";
 import UploadIcon from "@mui/icons-material/UploadFile";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
-import type { ScheduleDay, ScheduleRow, Service, SvodkaPreview } from "@/types";
+import type { GpsObjectKind, MahallaGroup, ScheduleDay, ScheduleRow, Service, SvodkaPreview } from "@/types";
 
 const localDay = (offset = 0, from?: string) => {
   const base = from ? Date.parse(from + "T12:00:00Z") : Date.now() + 5 * 3600_000;
@@ -20,8 +23,11 @@ const dmy = (iso: string) => iso.split("-").reverse().join(".");
 
 /** Qator holati: jismoniy (mahallalar bilan) / yuridik (korxonalar) / bugun chiqmaydi. */
 type Mode = Service | "off";
-interface Line { vehicle_id: number; plate: string; driver_id: number | null; mode: Mode; mahalla_ids: number[]; note: string | null }
-const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, [...l.mahalla_ids].sort(), l.note]);
+interface Line { vehicle_id: number; plate: string; driver_id: number | null; mode: Mode; mahalla_ids: number[]; object_ids: number[]; note: string | null }
+const sorted = (a: number[]) => [...a].sort((x, y) => x - y);
+const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, sorted(l.mahalla_ids), sorted(l.object_ids), l.note]);
+/** Shu sondan ko'p obyekt biriktirilsa — katakda bitta «N ta» chip (v3 kabi). */
+const MANY = 6;
 
 /** Tumanning barcha faol mashinalari — qator; jadvalda yo'q mashina «Chiqmaydi». Ishlaydiganlar tepada (jadval tartibida). */
 function toLines(d: ScheduleDay): Line[] {
@@ -31,17 +37,21 @@ function toLines(d: ScheduleDay): Line[] {
   return order.map((id) => {
     const r = by.get(id), v = d.vehicles.find((x) => x.id === id)!;
     return { vehicle_id: id, plate: v.plate, driver_id: r?.driver_id ?? null, mode: r ? r.service : "off",
-      mahalla_ids: r?.mahalla_ids ?? [], note: r?.mahallas ?? null };
+      mahalla_ids: r?.mahalla_ids ?? [], object_ids: r?.object_ids ?? [], note: r?.mahallas ?? null };
   });
 }
 
 // mavzu ranglari — yorug' va qorong'i mavzuda ham o'qiladi
 const MODE_COLOR: Record<Mode, string> = { individual: "success.main", legal: "info.main", off: "text.disabled" };
+const KIND_COLOR: Record<GpsObjectKind, "error" | "warning"> = { msp: "error", kon: "warning" };
+
+type Pop = { el: HTMLElement; vid: number; kind: "mfy" | GpsObjectKind };
 
 /**
- * Kunlik ish jadvali (bitta tuman) — v3 wireframe «Jadval» ko'rinishida: T/r · Davlat raqami · Haydovchi · Mahallalar · Holat.
- * Mahallalar chip'lar va «+ MFY» qidiruvli oynasi bilan (bitta mahalla bir nechta mashinada bo'lishi mumkin); Holat — xizmat turi.
- * O'zgargan qator sariq; «Saqlash» faqat o'zgarish bo'lsa yonadi. МСП va konteyner ustunlari — PR-E'da.
+ * Kunlik ish jadvali (bitta tuman) — v3 wireframe «Jadval»: T/r · Davlat raqami · Haydovchi · Mahallalar · МСП · Konteynerlar · Holat.
+ * Mahallalar, МСП va konteynerlar chip'lar va qidiruvli oyna bilan; oynada guruhlar: mahalla — GPS xodimi tuzgan to'plamlar,
+ * konteyner — SmartGPS guruhlari («N ta · hammasi»). Bitta mahalla / obyekt bir nechta mashinada bo'lishi mumkin.
+ * O'zgargan qator sariq; «Saqlash» faqat o'zgarish bo'lsa yonadi.
  */
 export function ScheduleSection({ district, title }: { district: number; title?: string }) {
   const { t, tErr } = useI18n();
@@ -51,7 +61,8 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const [orig, setOrig] = useState<Map<number, string>>(new Map());
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [pop, setPop] = useState<{ el: HTMLElement; vid: number } | null>(null);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const [pop, setPop] = useState<Pop | null>(null);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
   const reset = (d: ScheduleDay) => { const ls = toLines(d); setData(d); setLines(ls); setOrig(new Map(ls.map((l) => [l.vehicle_id, snap(l)]))); };
   const load = useCallback(async () => {
@@ -61,17 +72,28 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   useEffect(() => { load(); }, [load]);
 
   const mahallas = useMemo(() => data?.mahallas ?? [], [data]);
+  const mGroups = useMemo(() => data?.mahalla_groups ?? [], [data]);
+  const objects = useMemo(() => data?.objects ?? [], [data]);
   const mName = useMemo(() => new Map(mahallas.map((m) => [m.id, m.name])), [mahallas]);
+  const oById = useMemo(() => new Map(objects.map((o) => [o.id, o])), [objects]);
   const owners = useMemo(() => {  // mahalla → shu kuni biriktirilgan mashinalar
     const o = new Map<number, string[]>();
     lines.filter((l) => l.mode === "individual").forEach((l) => l.mahalla_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), l.plate])));
     return o;
   }, [lines]);
+  const objOwners = useMemo(() => {  // МСП / konteyner → mashinalar
+    const o = new Map<number, string[]>();
+    lines.filter((l) => l.mode !== "off").forEach((l) => l.object_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), l.plate])));
+    return o;
+  }, [lines]);
   const unassigned = mahallas.filter((m) => !owners.has(m.id));
+  const freeObj = (k: GpsObjectKind) => objects.filter((o) => o.kind === k && !objOwners.has(o.id)).length;
+  const hasKind = (k: GpsObjectKind) => objects.some((o) => o.kind === k);
   const changed = (l: Line) => orig.get(l.vehicle_id) !== snap(l);
   const dirty = lines.some(changed);
   const set = (vid: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.vehicle_id === vid ? { ...l, ...patch } : l)));
-  const setMode = (vid: number, mode: Mode) => set(vid, mode === "individual" ? { mode } : { mode, mahalla_ids: [] });
+  const setMode = (vid: number, mode: Mode) => set(vid, mode === "individual" ? { mode }
+    : mode === "legal" ? { mode, mahalla_ids: [] } : { mode, mahalla_ids: [], object_ids: [] });
   const drivers = data?.drivers ?? [];
   const phone = (id: number | null) => drivers.find((d) => d.id === id)?.phone ?? null;
 
@@ -79,7 +101,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
     setBusy(true);
     try {
       const rows: ScheduleRow[] = lines.filter((l) => l.mode !== "off").map((l) => ({ vehicle_id: l.vehicle_id, driver_id: l.driver_id,
-        service: l.mode as Service, mahalla_ids: l.mode === "individual" ? l.mahalla_ids : [], mahallas: l.note }));
+        service: l.mode as Service, mahalla_ids: l.mode === "individual" ? l.mahalla_ids : [], object_ids: l.object_ids, mahallas: l.note }));
       await gpsApi.saveSchedule(rows, day, district);
       await load(); toast(t("saved"));
     } catch (e) { fail(e); } finally { setBusy(false); }
@@ -93,7 +115,8 @@ export function ScheduleSection({ district, title }: { district: number; title?:
       const prev = new Map(toLines(y).map((l) => [l.vehicle_id, l]));
       const ok = new Set(mahallas.map((m) => m.id));
       setLines((ls) => ls.map((l) => { const p = prev.get(l.vehicle_id);
-        return p ? { ...l, driver_id: p.driver_id, mode: p.mode, mahalla_ids: p.mahalla_ids.filter((id) => ok.has(id)), note: p.note } : l; }));
+        return p ? { ...l, driver_id: p.driver_id, mode: p.mode, mahalla_ids: p.mahalla_ids.filter((id) => ok.has(id)),
+          object_ids: p.object_ids.filter((id) => oById.has(id)), note: p.note } : l; }));
       toast(t("sch_copied_unsaved", { d: dmy(localDay(-1, day)) }));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
@@ -102,6 +125,49 @@ export function ScheduleSection({ district, title }: { district: number; title?:
     : l.mode === "legal" ? { label: t("sch_st_legal"), color: MODE_COLOR.legal }
     : l.mahalla_ids.length ? { label: t("sch_st_assigned"), color: MODE_COLOR.individual } : { label: t("sch_st_unassigned"), color: "error.main" };
   const popLine = lines.find((l) => l.vehicle_id === pop?.vid) ?? null;
+  const open = (e: React.MouseEvent<HTMLElement>, vid: number, kind: Pop["kind"]) => setPop({ el: e.currentTarget, vid, kind });
+
+  /** МСП / konteyner katagi: ko'p bo'lsa — «N ta» chip va «Tahrirlash». */
+  const objCell = (l: Line, kind: GpsObjectKind) => {
+    const ids = l.object_ids.filter((id) => oById.get(id)?.kind === kind);
+    if (l.mode === "off") return <Typography variant="body2" color="text.secondary" sx={{ pt: 0.5 }}>—</Typography>;
+    const chipSx = { bgcolor: (th: import("@mui/material").Theme) => alpha(th.palette[KIND_COLOR[kind]].main, 0.14), fontWeight: 600 };
+    return (
+      <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" alignItems="center" data-objects={kind}>
+        {ids.length > MANY ? <Chip size="small" sx={chipSx} label={t(kind === "msp" ? "sch_n_msp" : "sch_n_kon", { n: ids.length })} />
+          : ids.map((id) => <Chip key={id} size="small" sx={chipSx} label={oById.get(id)?.name ?? `#${id}`}
+            onDelete={() => set(l.vehicle_id, { object_ids: l.object_ids.filter((x) => x !== id) })} />)}
+        <Chip size="small" variant="outlined" clickable disabled={!hasKind(kind)} data-add-obj={kind}
+          label={ids.length > MANY ? t("edit") : t(kind === "msp" ? "sch_add_msp" : "sch_add_kon")} onClick={(e) => open(e, l.vehicle_id, kind)} />
+      </Stack>
+    );
+  };
+
+  const pickerProps = (() => {
+    if (!pop || !popLine) return null;
+    const who = (plates: string[] | undefined) => {
+      const others = (plates ?? []).filter((p) => p !== popLine.plate);
+      return others.length ? others.join(", ") : t("sch_free");
+    };
+    if (pop.kind === "mfy") {
+      return { selected: popLine.mahalla_ids, grouped: false,
+        groups: mGroups.map((g) => ({ key: `g${g.id}`, label: g.name, ids: g.mahalla_ids.filter((id) => mName.has(id)) })).filter((g) => g.ids.length),
+        items: mahallas.map((m) => { const n = (owners.get(m.id) ?? []).length; return { id: m.id, label: m.name, sub: n ? t("sch_n_trucks", { n }) : t("sch_free") }; }),
+        onChange: (ids: number[]) => set(popLine.vehicle_id, { mahalla_ids: ids }) };
+    }
+    const kind = pop.kind;
+    const own = popLine.object_ids.filter((id) => oById.get(id)?.kind === kind);
+    const rest = popLine.object_ids.filter((id) => oById.get(id)?.kind !== kind);
+    const list = objects.filter((o) => o.kind === kind);
+    return { selected: own, grouped: kind === "kon",
+      groups: kind === "kon" ? [...new Set(list.map((o) => o.group))].map((g) => ({ key: g, label: g, ids: list.filter((o) => o.group === g).map((o) => o.id) })) : [],
+      items: list.map((o) => ({ id: o.id, label: o.mahalla_id && mName.get(o.mahalla_id) ? `${o.name} · ${mName.get(o.mahalla_id)}` : o.name,
+        sub: who(objOwners.get(o.id)), group: o.group })),
+      onChange: (ids: number[]) => set(popLine.vehicle_id, { object_ids: [...rest, ...ids] }) };
+  })();
+
+  const freeMsp = freeObj("msp"), freeKon = freeObj("kon");
+  const showFree = data && ((mahallas.length > 0 && unassigned.length > 0) || freeMsp > 0 || freeKon > 0);
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }} id={`schedule-${district}`} data-schedule>
@@ -110,23 +176,30 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         <TextField size="small" type="date" value={day} onChange={(e) => setDay(e.target.value || localDay())} sx={{ width: 160 }}
           inputProps={{ "aria-label": t("sch_day") }} />
         <Box sx={{ flex: 1 }} />
+        <Button variant="outlined" startIcon={<GroupsIcon />} onClick={() => setGroupsOpen(true)} disabled={!mahallas.length}
+          data-mahalla-groups>{t("mg_btn")}</Button>
         <Button variant="outlined" startIcon={<CopyIcon />} onClick={copy} disabled={busy} id={`sch-copy-${district}`}>{t("sch_copy_yesterday")}</Button>
         <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => setImporting(true)} data-svodka-import>{t("svk_import_btn")}</Button>
         <Button variant="contained" disableElevation onClick={save} disabled={busy || !dirty} id={`sch-save-${district}`}>{t("save")}</Button>
       </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_v3")}</Typography>
-      {data && mahallas.length > 0 && unassigned.length > 0 && <Box data-unassigned={unassigned.length}
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_e1")}</Typography>
+      {showFree && <Box data-unassigned={unassigned.length}
         sx={{ mb: 1.5, p: 1.25, borderRadius: 1, bgcolor: (th) => alpha(th.palette.warning.main, 0.12), border: 1, borderColor: "warning.main", fontSize: 14 }}>
-        {t("sch_unassigned_lead")} <b>{unassigned.map((m) => m.name).join(", ")}</b>
+        {t("sch_unassigned_head")}{" "}
+        {mahallas.length > 0 && unassigned.length > 0 && <>{t("sch_unassigned_mfy")} <b>{unassigned.map((m) => m.name).join(", ")}</b>; </>}
+        {hasKind("msp") && <>{t("sch_unassigned_msp")} <b data-free-msp>{freeMsp}</b>; </>}
+        {hasKind("kon") && <>{t("sch_unassigned_kon")} <b data-free-kon>{freeKon}</b></>}
       </Box>}
       {data && mahallas.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>{t("sch_no_mahalla_list")}</Alert>}
+      {data && objects.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }} data-no-objects>{t("sch_no_objects")}</Alert>}
       {!data ? <CircularProgress size={24} /> : lines.length === 0 ? <Alert severity="info">{t("sch_no_vehicles")}</Alert> : <>
         <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
-          <Table size="small" sx={{ minWidth: 860 }}>
+          <Table size="small" sx={{ minWidth: 1100 }}>
             <TableHead><TableRow sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
-              <TableCell sx={{ width: 44 }}>{t("sch_col_n")}</TableCell><TableCell sx={{ width: 130 }}>{t("sch_col_plate")}</TableCell>
-              <TableCell sx={{ width: 210 }}>{t("live_driver")}</TableCell><TableCell>{t("sch_col_mahallas")}</TableCell>
-              <TableCell sx={{ width: 190 }}>{t("sch_col_status")}</TableCell>
+              <TableCell sx={{ width: 44 }}>{t("sch_col_n")}</TableCell><TableCell sx={{ width: 120 }}>{t("sch_col_plate")}</TableCell>
+              <TableCell sx={{ width: 200 }}>{t("live_driver")}</TableCell><TableCell>{t("sch_col_mahallas")}</TableCell>
+              <TableCell sx={{ width: 170 }}>{t("sch_col_msp")}</TableCell><TableCell sx={{ width: 190 }}>{t("sch_col_kon")}</TableCell>
+              <TableCell sx={{ width: 180 }}>{t("sch_col_status")}</TableCell>
             </TableRow></TableHead>
             <TableBody>
               {lines.map((l, n) => {
@@ -155,13 +228,15 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                           sx={{ bgcolor: (th) => alpha(th.palette.primary.main, 0.12), color: "primary.main", fontWeight: 600,
                             "& .MuiChip-deleteIcon": { color: "primary.main" } }} />)}
                         <Chip size="small" variant="outlined" clickable label={t("sch_add_mfy")} data-add-mfy
-                          onClick={(e) => setPop({ el: e.currentTarget, vid: l.vehicle_id })} disabled={!mahallas.length} />
+                          onClick={(e) => open(e, l.vehicle_id, "mfy")} disabled={!mahallas.length} />
                       </Stack>
                         : <Typography variant="body2" color="text.secondary" sx={{ pt: 0.5 }}>
                           {l.mode === "legal" ? t("sch_legal_no_mahalla") : "—"}</Typography>}
                       {l.note && <Chip size="small" color="warning" variant="outlined" sx={{ mt: 0.5, maxWidth: "100%" }} data-note
                         label={t("sch_note", { text: l.note })} onDelete={() => set(l.vehicle_id, { note: null })} />}
                     </TableCell>
+                    <TableCell>{objCell(l, "msp")}</TableCell>
+                    <TableCell>{objCell(l, "kon")}</TableCell>
                     <TableCell>
                       <Select size="small" fullWidth value={l.mode} onChange={(e) => setMode(l.vehicle_id, e.target.value as Mode)} data-mode={l.mode}
                         renderValue={() => <Stack direction="row" spacing={1} alignItems="center">
@@ -180,45 +255,140 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         </TableContainer>
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>{t("sch_changed_note")}</Typography>
       </>}
-      {pop && popLine && <MahallaPicker anchor={pop.el} line={popLine} mahallas={mahallas} owners={owners} onClose={() => setPop(null)}
-        onToggle={(id, on) => set(popLine.vehicle_id, { mahalla_ids: on ? [...popLine.mahalla_ids, id] : popLine.mahalla_ids.filter((x) => x !== id) })} />}
+      {pop && popLine && pickerProps && <Picker anchor={pop.el} id={`picker-${pop.kind}`} onClose={() => setPop(null)}
+        right={pop.kind === "kon"} groupHint={pop.kind === "mfy" ? "mg" : "obj"} {...pickerProps} />}
+      {groupsOpen && <MahallaGroupsDialog district={district} mahallas={mahallas} groups={mGroups} onClose={() => setGroupsOpen(false)}
+        onChange={(gs) => setData((d) => d && { ...d, mahalla_groups: gs })} />}
       {importing && <SvodkaDialog district={district} title={title} onClose={() => setImporting(false)}
         onDone={(days) => { setImporting(false); if (days.includes(day)) load(); }} />}
     </Paper>
   );
 }
 
-/** «+ MFY» oynasi: qidiruv va belgilash; o'ngda — shu kuni nechta mashinada («N ta» / «bo'sh»). */
-function MahallaPicker({ anchor, line, mahallas, owners, onToggle, onClose }: {
-  anchor: HTMLElement; line: Line; mahallas: { id: number; name: string }[]; owners: Map<number, string[]>;
-  onToggle: (id: number, on: boolean) => void; onClose: () => void;
+interface PickItem { id: number; label: string; sub: string; group?: string }
+interface PickGroup { key: string; label: string; ids: number[] }
+
+/**
+ * Tanlash oynasi («+ MFY», «+ МСП», «+ Konteyner»): qidiruv, belgilash; guruh belgisi guruhning hammasini qo'shadi/olib tashlaydi.
+ * grouped=false — guruhlar ro'yxat tepasida (mahalla to'plamlari); grouped=true — obyektlar o'z guruhi ostida (konteynerlar).
+ */
+function Picker({ anchor, id, selected, items, groups, grouped, right, groupHint, onChange, onClose }: {
+  anchor: HTMLElement; id: string; selected: number[]; items: PickItem[]; groups: PickGroup[]; grouped: boolean; right?: boolean;
+  groupHint: "mg" | "obj"; onChange: (ids: number[]) => void; onClose: () => void;
 }) {
   const { t } = useI18n();
   const [q, setQ] = useState("");
-  const shown = mahallas.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const sel = new Set(selected);
+  const needle = q.trim().toLowerCase();
+  const hit = (s: string) => s.toLowerCase().includes(needle);
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const toggle = (ids: number[], on: boolean) => {
+    const next = new Set(sel);
+    ids.forEach((i) => (on ? next.add(i) : next.delete(i)));
+    onChange([...next]);
+  };
+  const row = (it: PickItem) => (
+    <Box key={it.id} component="label" data-pick={it.label} sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.5, pl: grouped ? 2.5 : 0.5,
+      borderRadius: 1, cursor: "pointer", fontSize: 14, "&:hover": { bgcolor: "action.hover" } }}>
+      <Checkbox size="small" checked={sel.has(it.id)} onChange={(e) => toggle([it.id], e.target.checked)} sx={{ p: 0.5 }} />
+      <span>{it.label}</span>
+      <Typography variant="caption" color="text.secondary" sx={{ ml: "auto", pl: 1, textAlign: "right" }}>{it.sub}</Typography>
+    </Box>
+  );
+  const groupRow = (g: PickGroup) => {
+    const n = g.ids.filter((i) => sel.has(i)).length;
+    return (
+      <Box key={`g-${g.key}`} component="label" data-pick-group={g.label} sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.5, borderRadius: 1,
+        cursor: "pointer", fontSize: 14, fontWeight: 700, bgcolor: "action.hover", mt: 0.5 }}>
+        <Checkbox size="small" checked={n === g.ids.length && n > 0} indeterminate={n > 0 && n < g.ids.length}
+          onChange={(e) => toggle(g.ids, e.target.checked)} sx={{ p: 0.5 }} />
+        <span>{g.label}</span>
+        <Typography variant="caption" color="text.secondary" sx={{ ml: "auto", pl: 1 }}>
+          {t(groupHint === "mg" ? "mg_n_mfy" : "sch_n_all", { n: g.ids.length })}</Typography>
+      </Box>
+    );
+  };
+  const shownGroups = groups.filter((g) => !needle || hit(g.label) || g.ids.some((i) => hit(byId.get(i)?.label ?? "")));
   return (
-    <Popover open anchorEl={anchor} onClose={onClose} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-      slotProps={{ paper: { sx: { width: 300, p: 1 } } }}>
+    <Popover open anchorEl={anchor} onClose={onClose} anchorOrigin={{ vertical: "bottom", horizontal: right ? "right" : "left" }}
+      transformOrigin={{ vertical: "top", horizontal: right ? "right" : "left" }} slotProps={{ paper: { sx: { width: 360, p: 1 } } }}>
       <TextField size="small" fullWidth autoFocus placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)}
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
-      <Box sx={{ maxHeight: 280, overflow: "auto", mt: 0.5 }} id="mfy-picker">
-        {shown.map((m) => {
-          const on = line.mahalla_ids.includes(m.id);
-          const n = (owners.get(m.id) ?? []).length;
-          return (
-            <Box key={m.id} component="label" data-mfy={m.name} sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.5, borderRadius: 1, cursor: "pointer",
-              fontSize: 14, "&:hover": { bgcolor: "action.hover" } }}>
-              <Checkbox size="small" checked={on} onChange={(e) => onToggle(m.id, e.target.checked)} sx={{ p: 0.5 }} />
-              <span>{m.name}</span>
-              <Typography variant="caption" color="text.secondary" sx={{ ml: "auto" }}>{n ? t("sch_n_trucks", { n }) : t("sch_free")}</Typography>
-            </Box>
-          );
-        })}
-        {!shown.length && <Typography variant="body2" color="text.secondary" sx={{ p: 1 }}>—</Typography>}
+      <Box sx={{ maxHeight: 340, overflow: "auto", mt: 0.5 }} id={id}>
+        {grouped
+          ? shownGroups.map((g) => [groupRow(g), ...g.ids.map((i) => byId.get(i)!).filter((it) => it && (!needle || hit(it.label) || hit(g.label))).map(row)])
+          : <>{shownGroups.map(groupRow)}
+            {shownGroups.length > 0 && <Box sx={{ borderBottom: 1, borderColor: "divider", my: 0.5 }} />}
+            {items.filter((it) => hit(it.label)).map(row)}</>}
+        {!items.some((it) => hit(it.label)) && !shownGroups.length && <Typography variant="body2" color="text.secondary" sx={{ p: 1 }}>—</Typography>}
       </Box>
     </Popover>
   );
 }
+
+/** Mahalla guruhlari (GPS xodimining to'plamlari): ro'yxat, qo'shish, tahrirlash, o'chirish. Jadvaldagi saqlanmagan o'zgarishlar saqlanib qoladi. */
+function MahallaGroupsDialog({ district, mahallas, groups, onChange, onClose }: {
+  district: number; mahallas: { id: number; name: string }[]; groups: MahallaGroup[]; onChange: (gs: MahallaGroup[]) => void; onClose: () => void;
+}) {
+  const { t, tErr } = useI18n();
+  const [edit, setEdit] = useState<{ id?: number; name: string; ids: number[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
+  const mName = new Map(mahallas.map((m) => [m.id, m.name]));
+  const byName = (a: MahallaGroup, b: MahallaGroup) => a.name.localeCompare(b.name);
+  const save = async () => {
+    if (!edit) return;
+    setBusy(true);
+    try {
+      const body = { name: edit.name.trim(), mahalla_ids: edit.ids };
+      const g = edit.id ? await gpsApi.updateMahallaGroup(edit.id, body, district) : await gpsApi.createMahallaGroup(body, district);
+      onChange([...groups.filter((x) => x.id !== g.id), g].sort(byName));
+      setEdit(null); toast(t("saved"));
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const remove = async (g: MahallaGroup) => {
+    if (!window.confirm(t("mg_delete_confirm", { name: g.name }))) return;
+    try { await gpsApi.deleteMahallaGroup(g.id, district); onChange(groups.filter((x) => x.id !== g.id)); } catch (e) { fail(e); }
+  };
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm" data-mg-dialog>
+      <DialogTitle>{t("mg_title")}</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("mg_hint")}</Typography>
+        {!edit && <>
+          {groups.map((g) => <Stack key={g.id} direction="row" spacing={1} alignItems="flex-start" data-mg={g.name}
+            sx={{ py: 0.75, borderBottom: 1, borderColor: "divider" }}>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="body2" sx={{ fontWeight: 700 }}>{g.name} <Typography component="span" variant="caption" color="text.secondary">
+                · {t("mg_n_mfy", { n: g.mahalla_ids.length })}</Typography></Typography>
+              <Typography variant="caption" color="text.secondary">{g.mahalla_ids.map((i) => mName.get(i) ?? `#${i}`).join(", ")}</Typography>
+            </Box>
+            <IconButton size="small" aria-label={t("edit")} onClick={() => setEdit({ id: g.id, name: g.name, ids: g.mahalla_ids })}><EditIcon fontSize="small" /></IconButton>
+            <IconButton size="small" aria-label={t("delete")} onClick={() => remove(g)}><DeleteIcon fontSize="small" /></IconButton>
+          </Stack>)}
+          {!groups.length && <Typography variant="body2" color="text.secondary">{t("mg_empty")}</Typography>}
+        </>}
+        {edit && <Stack spacing={2} sx={{ mt: 1 }}>
+          <TextField label={t("mg_name")} value={edit.name} autoFocus inputProps={{ maxLength: 100 }} id="mg-name"
+            onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+          <Autocomplete multiple disableCloseOnSelect options={mahallas.map((m) => m.id)} value={edit.ids}
+            getOptionLabel={(id) => mName.get(id) ?? `#${id}`} onChange={(_, v) => setEdit({ ...edit, ids: v })}
+            renderInput={(p) => <TextField {...p} label={t("sch_col_mahallas")} id="mg-mahallas" />} />
+        </Stack>}
+      </DialogContent>
+      <DialogActions>
+        {edit ? <>
+          <Button onClick={() => setEdit(null)}>{t("cancel")}</Button>
+          <Button variant="contained" disableElevation onClick={save} disabled={busy || !edit.name.trim() || !edit.ids.length}>{t("save")}</Button>
+        </> : <>
+          <Button onClick={onClose}>{t("close")}</Button>
+          <Button variant="contained" disableElevation onClick={() => setEdit({ name: "", ids: [] })} data-mg-add>{t("mg_add")}</Button>
+        </>}
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 
 /** ТЕХ СВОДКА importi: fayl → tekshirish (har kun: qatorlar, topilmaganlar) → kunlarni tanlash → import. */
 function SvodkaDialog({ district, title, onClose, onDone }: { district: number; title?: string; onClose: () => void; onDone: (days: string[]) => void }) {
