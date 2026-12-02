@@ -381,7 +381,7 @@ export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; serve
   token_set_at: string | null; sync_requested: boolean; last_sync_at: string | null; last_error: string | null; zones: number; groups: number;
   vehicles_linked: number; last_stats: GpsSyncStats | null;
   /** PR-E1: tuman hisobot shablonlari va SmartGPS'dagi shablonlar ro'yxati; faol МСП / konteynerlar soni */
-  templates: Partial<Record<"mahalla" | "msp" | "kon" | "texnika", string>>; seen_templates: string[]; objects: { msp: number; kon: number };
+  templates: Partial<Record<"mahalla" | "msp" | "kon" | "texnika" | "tezlik", string>>; seen_templates: string[]; objects: { msp: number; kon: number };
   backup_account: string | null; backup_token_status: GpsTokenStatus; backup_token_user: string | null; backup_token_set_at: string | null;
   active_slot: GpsSlot; token_checked_at: string | null; alert_state: string }
 export type GpsSlot = "main" | "backup";
@@ -488,4 +488,16 @@ export interface ObjectsStatusData { day: string; district_id: number; items: Ob
   kpi: { msp: { total: number; ok: number }; kon: { total: number; ok: number }; miss: number; none: number };
   rule: { vmax: number; min_s: number } }
 export interface CoverageSettings { vmax: number; checkpoints: string[]; workday: string; gap_s: number; obj_vmax: number; obj_min_s: number;
-  final_at: string }
+  final_at: string; tex_min_km: number; tex_hours: string }
+
+// --- GPS PR-F: texnika kunlik hisoboti ---
+export interface TexValues { boshi?: number | null; oxiri?: number | null; umumiy?: number | null; turish?: number | null; motor?: number | null;
+  harakat?: number | null; xolostoy?: number | null; gaz?: number | null; poligon?: number | null; probeg?: number | null; yoqilgi?: number | null;
+  toxtash_soni?: number | null; toxtash_vaqt?: number | null; tezlik_soni?: number | null; maxv?: number | null }
+export interface TexRow { vehicle_id: number; plate: string; model: string | null; computed: boolean; went: boolean; has_gps: boolean | null;
+  error: string | null; driver: string | null; mahallas: string[]; service: Service | null;
+  shift: { start: string | null; end: string | null; open: boolean } | null; v: TexValues; trip: { time: number; km: number; fuel: number } | null;
+  idle: { since: string | null; days: number | null; unknown: boolean; manual: boolean } | null }
+export interface TexReport { day: string; district_id: number; rows: TexRow[]; final: boolean; computed_at: string | null;
+  timeline: { vehicle_id: number; plate: string; segs: [number, number, "mv" | "st"][] }[];
+  kpi: { out: number; all: number; idle: number; idle_max: number; km: number; fuel: number; poligon: number; stop10: number; stop10_s: number; speed: number } }

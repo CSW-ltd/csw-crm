@@ -4,7 +4,8 @@
 
 Qo'llab-quvvatlaydi: login.html (token bilan redirect_uri'ga qaytaradi), token/login, token/list, core/search_items
 (avl_resource zl/zg/rep bilan, avl_unit — 0x400 flagi bilan oxirgi pozitsiya, avl_unit_group), resource/get_zone_data, report/get_report_data,
-messages/load_interval (+unload), core/logout.
+messages/load_interval (+unload), report/exec_report (+select_result_rows, cleanup_result), core/search_item,
+core/logout.
 Har qanday boshqa svc — xato 5. Pozitsiya: STATE["pos"]da berilgan bo'lsa — o'sha; aks holda mashina «Test MFY-1» chegarasi
 bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun).
 Production'da ishga tushmaydi."""
@@ -60,7 +61,10 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
         2: {"id": 2, "n": "Test МСП hisoboti", "tbl": [{"n": "unit_group_zones_visit", "l": "МСП", "p": json.dumps({"geozones": f"gr{RID}_1"})}]},
         3: {"id": 3, "n": "Test konteyner hisoboti", "tbl": [
             {"n": "unit_group_zones_visit", "l": "Konteynerlar", "p": json.dumps({"geozones": f"gr{RID}_2,gr{RID}_3"})}]},
+        4: {"id": 4, "n": "Test motochas hisoboti", "tbl": []},
+        5: {"id": 5, "n": "Test tezlik hisoboti", "tbl": []},
     },
+    "report_result": None,  # oxirgi exec_report natijasi (select_result_rows uchun)
     "units": {9001: "01 001 AAA (test)", 9002: "60 101 AB", 9003: "99 999 ZZZ"},
     "pos": {},  # {unit_id: {"t", "x", "y", "s", "c"}} — testlar qat'iy pozitsiya beradi
     "unit_groups": {7001: {"id": 7001, "nm": "Test tumani mashinalari", "u": [9001, 9002]}},
@@ -138,11 +142,50 @@ async def ajax(request: Request):
         return JSONResponse({"count": len(msgs), "messages": msgs})
     if svc == "messages/unload":
         return JSONResponse({})
+    if svc == "report/exec_report":
+        STATE["report_result"] = _exec_report(int(params.get("reportTemplateId") or 0), params.get("interval") or {})
+        return JSONResponse({"reportResult": {"tables": [{k: t[k] for k in ("label", "header", "total", "rows")}
+                                                         for t in STATE["report_result"]]}})
+    if svc == "report/select_result_rows":
+        t = (STATE["report_result"] or [])[int(params.get("tableIndex") or 0)]
+        return JSONResponse([{"c": t["total"]}])
+    if svc in ("report/cleanup_result", "render/set_locale"):
+        STATE["report_result"] = None if svc == "report/cleanup_result" else STATE["report_result"]
+        return JSONResponse({})
+    if svc == "core/search_item":
+        uid = int(params.get("id") or 0)
+        ms = STATE["messages"].get(uid) or []
+        return JSONResponse({"item": {"id": uid, "lmsg": {"t": ms[-1]["t"]} if ms else None}})
     if svc == "report/get_report_data":
         return JSONResponse([STATE["reports"][i] for i in params.get("col") or [] if i in STATE["reports"]])
     if svc == "resource/get_zone_data":
         return JSONResponse([STATE["zones"][i] for i in params.get("col") or [] if i in STATE["zones"]])
     return JSONResponse({"error": 5, "reason": f"mock: {svc} qo'llab-quvvatlanmaydi"})
+
+
+def _exec_report(tpl: int, interval: dict) -> list[dict]:
+    """Sun'iy hisobot natijasi (ruscha sarlavhalar — haqiqiy SmartGPS kabi). Qiymatlar STATE["report_values"] dan."""
+    from datetime import datetime, timedelta, timezone
+    tz = timezone(timedelta(hours=5))
+    f = lambda t: datetime.fromtimestamp(int(t), tz).strftime("%d.%m.%Y %H:%M:%S")  # noqa: E731
+    v = STATE.get("report_values") or {}
+    if tpl == 4:
+        return [
+            {"label": "Моточасы", "rows": 1, "header": ["№", "Начало", "Конец", "Общее время", "Длительность стоянки", "Моточасы",
+                                                        "В движении", "Холостой ход"],
+             "total": ["Итого", f(interval.get("from", 0) + 60), f(interval.get("to", 0) - 60), v.get("umumiy", "8:00:00"),
+                       v.get("turish", "2:00:00"), v.get("motor", "6:30:00"), v.get("harakat", "5:00:00"), v.get("xolostoy", "1:30:00")]},
+            {"label": "Газ заправка", "rows": 1, "header": ["№", "Посещений"], "total": ["", v.get("gaz", "1")]},
+            {"label": "Полигон", "rows": 1, "header": ["№", "Посещений"], "total": ["", v.get("poligon", "3")]},
+            {"label": "Поездки", "rows": 1, "header": ["№", "Пробег", "Потрачено по нормам"],
+             "total": ["", v.get("probeg", "42.5 км"), v.get("yoqilgi", "12.3 л")]},
+            {"label": "Стоянка более 10 минут", "rows": 1, "header": ["№", "Кол-во", "Длительность"],
+             "total": ["", v.get("toxtash_soni", "2"), v.get("toxtash_vaqt", "0:35:00")]},
+        ]
+    if tpl == 5:
+        return [{"label": "Превышения скорости", "rows": 1, "header": ["№", "Кол-во", "Макс. скорость"],
+                 "total": ["", v.get("tezlik_soni", "1"), v.get("maxv", "72 км/ч")]}]
+    return []
 
 
 async def login_page(request: Request):

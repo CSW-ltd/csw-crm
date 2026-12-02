@@ -135,7 +135,7 @@ async def update(db: AsyncSession, source_id: int, data: dict) -> GpsSource:
         cur = dict(sett.get("templates") or {})
         for k, v in data["templates"].items():
             if k not in objects.TEMPLATE_KEYS:
-                raise invalid("gps_bad_template", "Shablon turi: mahalla, msp, kon yoki texnika")
+                raise invalid("gps_bad_template", "Shablon turi: mahalla, msp, kon, texnika yoki tezlik")
             v = (v or "").strip()[:200]
             if v:
                 cur[k] = v

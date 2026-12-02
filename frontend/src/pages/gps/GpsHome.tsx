@@ -10,6 +10,7 @@ import { LiveTab } from "./LiveTab";
 import { CoverageTab } from "./CoverageTab";
 import { ObjectsTab } from "./ObjectsTab";
 import { ScheduleSection } from "./ScheduleSection";
+import { TexnikaTab } from "./TexnikaTab";
 import { LocationsTab } from "./LocationsTab";
 import { errorCode, errorMessage } from "@/api/client";
 import { OrderPaperDialog } from "@/components/OrderPaper";
@@ -40,7 +41,7 @@ export function GpsHome() {
   const { t, tErr } = useI18n();
   const now = useNow();
   const sound = useAlertSound();
-  const [tab, setTab] = usePersisted<"red" | "yellow" | "schedule" | "locations" | "live" | "cov" | "obj">("gps.tab", "red");
+  const [tab, setTab] = usePersisted<"red" | "yellow" | "schedule" | "locations" | "live" | "cov" | "obj" | "tex">("gps.tab", "red");
   const [locCount, setLocCount] = useState(0);
   const [red, setRed] = useState<DriverTask[]>([]);
   const [yellow, setYellow] = useState<RequestItem[]>([]);
@@ -119,6 +120,7 @@ export function GpsHome() {
         <Tab value="schedule" id="gps-tab-schedule" label={t("gps_tab_schedule")} />
         <Tab value="cov" id="gps-tab-cov" label={t("cov_title")} />
         <Tab value="obj" id="gps-tab-obj" label={t("obj_title")} />
+        <Tab value="tex" id="gps-tab-tex" label={t("tex_title")} />
         <Tab value="live" id="gps-tab-live" label={t("gps_tab_live")} />
         <Tab value="locations" id="gps-tab-locations" label={<Badge color="warning" badgeContent={locCount} sx={{ pr: 1.5 }}>{t("gps_tab_locations")}</Badge>} />
       </Tabs>
@@ -166,12 +168,13 @@ export function GpsHome() {
       </Stack>}
 
       {/* Ish jadvali va qamrov jadvallari keng — sahifa ramkasidan (900 px) chiqib, ekran eniga yoyiladi */}
-      {(tab === "cov" || tab === "obj") && sel != null && <Box data-wide sx={{ position: "relative", left: "50%", transform: "translateX(-50%)",
+      {(tab === "cov" || tab === "obj" || tab === "tex") && sel != null && <Box data-wide sx={{ position: "relative", left: "50%", transform: "translateX(-50%)",
         width: "min(calc(100vw - 32px), 1680px)" }}>
         <Stack spacing={2}>{(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(
           districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }])).map((d) => tab === "cov"
           ? <CoverageTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />
-          : <ObjectsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />)}</Stack>
+          : tab === "obj" ? <ObjectsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />
+          : <TexnikaTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />)}</Stack>
       </Box>}
       {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ position: "relative", left: "50%", transform: "translateX(-50%)",
         width: "min(calc(100vw - 32px), 1680px)" }}>

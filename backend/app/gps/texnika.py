@@ -1,0 +1,442 @@
+"""Texnika kunlik hisoboti (GPS PR-F) — gps-worker. FAQAT O'QISH (SmartGPS).
+
+Windows agentidagi `texnika_hisobot.py` qoidalari AYNAN ko'chirilgan:
+- smena — har mashinaning o'zi: birinchi harakatdan (>5 km/soat) to'xtagan kunining oxirigacha `min_km` dan ko'p yurmagan
+  to'xtashgacha; tungi smena boshlangan kuniga yoziladi; kun hali tugamagan bo'lsa — 3 soatdan uzun to'xtash tugash sanaladi;
+- smena oralig'ida tumanning ikki SmartGPS shabloni bajariladi (`report/exec_report`, til ru): motochas (Моточасы, Газ
+  заправка, Полигон, Поездки, Стоянка более 10 минут) va tezlik (Кол-во, Макс. скорость);
+- turib qolgan kunlar — oxirgi harakatdan beri (GPS tarixidan bir marta orqaga qarab topiladi, keyin har kuni yuritiladi).
+Kun ichida 06:05–18:05 har soatda, ertasi 10:05 da yakuniy (sozlamalar — app/services/gps/cov_settings.py)."""
+import bisect
+import json
+import logging
+import math
+import re
+from datetime import date, datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.db.base import utcnow
+from app.gps import objects, tokens
+from app.gps.client import GpsError, WialonClient
+from app.models import GpsSource, Vehicle, VehicleDay, VehicleIdle, VehicleLink, WorkSchedule
+from app.services.gps import cov_settings
+
+log = logging.getLogger("gps_worker.texnika")
+TZ = timezone(timedelta(hours=5))
+MOVE_KMH = 5   # shundan tez — harakatda
+STOP_KMH = 3   # shundan sekin — to'xtab turibdi
+IDLE_MAX_DAYS = 1200
+
+
+# ---------------------------------------------------------------- hisobot jadvallarini o'qish (agentdagidek)
+def _n(s) -> str:
+    return re.sub(r"[^0-9a-zа-яёўқғҳ]", "", str(s or "").split("|")[0].lower())
+
+
+def cell_text(v) -> str:
+    if isinstance(v, dict):
+        return str(v.get("t", ""))
+    return "" if v is None else str(v)
+
+
+def to_num(v):
+    m = re.search(r"-?\d+(?:[.,]\d+)?", cell_text(v).replace(" ", "").replace(" ", ""))
+    return float(m.group(0).replace(",", ".")) if m else None
+
+
+def to_secs(v):
+    """«5:23:10», «1 д 2:03:00», «45 мин», «0:12» → soniya."""
+    t = cell_text(v).strip()
+    if not t:
+        return None
+    days = 0
+    m = re.match(r"^(\d+)\s*(?:д|d|дн\.?|days?)\s+(.*)$", t)
+    if m:
+        days, t = int(m.group(1)), m.group(2)
+    m = re.match(r"^(\d+):(\d{2})(?::(\d{2}))?$", t)
+    if m:
+        return days * 86400 + int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0)
+    m = re.match(r"^(\d+)\s*(?:мин|min)", t)
+    if m:
+        return days * 86400 + int(m.group(1)) * 60
+    return None
+
+
+def parse_ts(v):
+    """Hisobot katagidagi sana-vaqt → epoch («18.11.2026 07:22:44» yoki {"t":..., "v": epoch})."""
+    if isinstance(v, dict):
+        for k in ("v", "y"):
+            x = v.get(k)
+            if isinstance(x, (int, float)) and x > 1e9:
+                return int(x)
+    m = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?", cell_text(v))
+    if m:
+        d, mo, y, h, mi, s = (int(x or 0) for x in m.groups())
+        return int(datetime(y, mo, d, h, mi, s, tzinfo=TZ).timestamp())
+    return None
+
+
+def col(header, *keys, exclude=()):
+    hn = [str(h).strip().lower() for h in header]
+    for k in keys:
+        if k in hn:
+            return hn.index(k)
+    for k in keys:
+        for i, h in enumerate(hn):
+            if k in h and not any(x in h for x in exclude):
+                return i
+    return None
+
+
+def tval(tbl, how, *names):
+    """Jadvaldan qiymat: avval «Итого» (total), bo'lmasa qatorlar bo'yicha (yig'indi / eng katta / birinchi / oxirgi)."""
+    if not tbl:
+        return None
+    ci = col(tbl["header"], *names)
+    if ci is None:
+        return None
+    conv = {"sum": to_num, "max": to_num, "dur": to_secs, "first": parse_ts, "last": parse_ts}[how]
+    tot = tbl["total"]
+    if how in ("sum", "max", "dur") and ci < len(tot):
+        v = conv(tot[ci])
+        if v is not None and cell_text(tot[ci]).strip() not in ("", "-----"):
+            return v
+    vals = [conv(r["c"][ci]) for r in tbl["rows"] if ci < len(r.get("c") or [])]
+    vals = [v for v in vals if v is not None]
+    if not vals:
+        return None
+    if how in ("sum", "dur"):
+        return sum(vals)
+    if how == "max":
+        return max(vals)
+    return min(vals) if how == "first" else max(vals)
+
+
+def pick(tables, label):
+    want = _n(label)
+    return next((t for t in tables if _n(t["label"]) == want), None) or \
+        next((t for t in tables if want and want in _n(t["label"])), None)
+
+
+async def exec_tables(c: WialonClient, res_id: int, tpl_id: int, obj_id: int, t0: int, t1: int) -> list[dict]:
+    """Shablonni bitta obyekt uchun bajaradi: [{label, header, rows, total}]. Natija sessiyadan darhol tozalanadi."""
+    try:
+        await c.call("render/set_locale", {"tzOffset": 5 * 3600, "language": "ru"}, retries=1)
+    except GpsError:
+        pass
+    out = []
+    try:
+        ex = await c.call("report/exec_report", {"reportResourceId": res_id, "reportTemplateId": tpl_id,
+                                                 "reportObjectId": obj_id, "reportObjectSecId": 0,
+                                                 "interval": {"from": int(t0), "to": int(t1), "flags": 0}})
+        for i, t in enumerate((ex or {}).get("reportResult", {}).get("tables", []) or []):
+            rows = []
+            if t.get("rows"):
+                rows = await c.call("report/select_result_rows", {"tableIndex": i, "config": {
+                    "type": "range", "data": {"from": 0, "to": t["rows"] - 1, "level": max(1, t.get("level", 1) - 1)}}}) or []
+            out.append({"label": t.get("label", ""), "header": t.get("header") or [], "rows": rows, "total": t.get("total") or []})
+    finally:
+        try:
+            await c.call("report/cleanup_result", {}, retries=1)
+        except GpsError:
+            pass
+    return out
+
+
+def moto_values(mt: list[dict]) -> dict:
+    v = {}
+    m = pick(mt, "Моточасы")
+    v["boshi"] = tval(m, "first", "начало")
+    v["oxiri"] = tval(m, "last", "конец")
+    v["umumiy"] = tval(m, "dur", "общее время")
+    v["turish"] = tval(m, "dur", "длительность стоянки", "стоянки")
+    v["motor"] = tval(m, "dur", "моточасы")
+    v["harakat"] = tval(m, "dur", "в движении")
+    v["xolostoy"] = tval(m, "dur", "холостой ход")
+    v["gaz"] = tval(pick(mt, "Газ заправка"), "sum", "посещений", "посещения")
+    v["poligon"] = tval(pick(mt, "Полигон"), "sum", "посещений", "посещения")
+    tr = pick(mt, "Поездки")
+    v["probeg"] = tval(tr, "sum", "пробег")
+    v["yoqilgi"] = tval(tr, "sum", "потрачено по нормам", "потрачено по норме", "по норм")
+    st = pick(mt, "Стоянка более 10 минут")
+    v["toxtash_soni"] = tval(st, "sum", "кол-во", "количество")
+    if v["toxtash_soni"] is None and st:
+        v["toxtash_soni"] = len(st["rows"])
+    v["toxtash_vaqt"] = tval(st, "dur", "длительность")
+    return v
+
+
+def speed_values(tz: list[dict]) -> dict:
+    t = next((x for x in tz if col(x["header"], "макс. скорость") is not None and col(x["header"], "кол-во") is not None), None) \
+        or next((x for x in tz if col(x["header"], "макс. скорость", "макс") is not None), None)
+    return {"tezlik_soni": tval(t, "sum", "кол-во", "количество"),
+            "maxv": tval(t, "max", "макс. скорость", "максимальная скорость", "макс")}
+
+
+# ---------------------------------------------------------------- smena va harakat
+def hav(a, b) -> float:
+    """Ikki GPS nuqta orasidagi masofa (m); nuqta = (t, lon, lat, tezlik)."""
+    R = 6371000.0
+    la1, la2 = math.radians(a[2]), math.radians(b[2])
+    dla, dlo = la2 - la1, math.radians(b[1] - a[1])
+    h = math.sin(dla / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin(dlo / 2) ** 2
+    return 2 * R * math.asin(min(1.0, math.sqrt(h)))
+
+
+def midnight(ts: int) -> int:
+    d = datetime.fromtimestamp(ts, TZ).date()
+    return int(datetime(d.year, d.month, d.day, tzinfo=TZ).timestamp())
+
+
+def day_start(day: date) -> int:
+    return int(datetime(day.year, day.month, day.day, tzinfo=TZ).timestamp())
+
+
+def shift_for_day(msgs, day: date, now: int, min_km: float):
+    """(boshi, oxiri, davom_etmoqda) — shu kuni BOSHLANGAN smena; yo'q bo'lsa None."""
+    if len(msgs) < 2:
+        return None
+    lim = min_km * 1000
+    mov = [m[3] > MOVE_KMH for m in msgs]
+    cum = [0.0]
+    for i in range(1, len(msgs)):
+        a, b = msgs[i - 1], msgs[i]
+        cum.append(cum[-1] + (hav(a, b) if (a[3] > STOP_KMH or b[3] > STOP_KMH) else 0.0))  # turganda GPS «sakrashi» emas
+    ts_ = [m[0] for m in msgs]
+
+    def end_from(i0):
+        for i in range(i0, len(msgs)):
+            if mov[i] and (i + 1 == len(msgs) or not mov[i + 1]):
+                d_end = midnight(msgs[i][0]) + 86400
+                j = bisect.bisect_right(ts_, d_end) - 1
+                if d_end > now and j == len(msgs) - 1:
+                    if cum[j] - cum[i] <= lim and now - msgs[i][0] >= 3 * 3600:
+                        return i
+                    continue
+                if cum[j] - cum[i] <= lim:
+                    return i
+        return None
+
+    d0 = day_start(day)
+    d1 = d0 + 86400
+    start_from = d0
+    ip = next((i for i, m in enumerate(msgs) if mov[i] and d0 - 86400 <= m[0] < d0), None)
+    if ip is not None:
+        ie = end_from(ip)
+        if ie is None:
+            return None  # kechagi smena hali tugamagan
+        start_from = max(d0, msgs[ie][0] + 1)
+    i0 = next((i for i, m in enumerate(msgs) if mov[i] and start_from <= m[0] < d1), None)
+    if i0 is None:
+        return None
+    ie = end_from(i0)
+    if ie is None:
+        return (msgs[i0][0], min(now, msgs[-1][0]), True)
+    return (msgs[i0][0], msgs[ie][0], False)
+
+
+def timeline(msgs, t0: int, t1: int, gap: int = 600) -> list[list]:
+    """Smena chizig'i: [[boshi, oxiri, "mv"|"st"]] — harakat (>5 km/soat) / to'xtash; GPS uzilishi — bo'sh."""
+    out: list[list] = []
+    for a, b in zip(msgs, msgs[1:]):
+        if b[0] <= t0 or a[0] >= t1 or b[0] - a[0] > gap:
+            continue
+        k = "mv" if (a[3] > MOVE_KMH or b[3] > MOVE_KMH) else "st"
+        s, e = max(a[0], t0), min(b[0], t1)
+        if out and out[-1][2] == k and out[-1][1] >= s - 1:
+            out[-1][1] = e
+        else:
+            out.append([s, e, k])
+    return [x for x in out if x[1] - x[0] >= 60 or x[2] == "mv"]
+
+
+def moved_days(msgs, min_km: float) -> list[date]:
+    per: dict[date, float] = {}
+    for a, b in zip(msgs, msgs[1:]):
+        if a[3] > STOP_KMH or b[3] > STOP_KMH:
+            k = datetime.fromtimestamp(a[0], TZ).date()
+            per[k] = per.get(k, 0) + hav(a, b)
+    return [d for d, v in per.items() if v > min_km * 1000]
+
+
+async def last_move_date(c: WialonClient, uid: int, before_ts: int, min_km: float) -> date | None:
+    """Oxirgi marta (kunda min_km dan ko'p) yurgan kun — GPS tarixidan 30 kunlik bo'laklar bilan orqaga qarab."""
+    try:
+        it = (await c.call("core/search_item", {"id": uid, "flags": 0x00000401})).get("item") or {}
+        last_msg = (it.get("lmsg") or {}).get("t") or (it.get("pos") or {}).get("t")
+    except GpsError:
+        last_msg = None
+    t_hi = min(before_ts, int(last_msg)) + 1 if last_msg else before_ts
+    stop = before_ts - IDLE_MAX_DAYS * 86400
+    empty = 0
+    while t_hi > stop:
+        t_lo = t_hi - 30 * 86400
+        ms = await c.messages(uid, t_lo, t_hi)
+        if not ms:
+            empty += 1
+            if empty >= 3 and not last_msg:
+                break
+            t_hi = t_lo
+            continue
+        empty = 0
+        days = moved_days(ms, min_km)
+        if days:
+            return max(days)
+        t_hi = t_lo
+    return None
+
+
+# ---------------------------------------------------------------- worker aylanishi
+def _templates(resources: list[dict], src: GpsSource) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
+    tp = objects.templates_of(src)
+    find = lambda k: objects.find_template(resources, tp[k]) if tp.get(k) else None  # noqa: E731
+    return find("texnika"), find("tezlik")
+
+
+class Runner:
+    """Har soatlik texnika hisobi. O'z SmartGPS sessiyasi (app.gps.live.LivePoller)."""
+
+    def __init__(self, poller):
+        self.poller = poller
+        self.ran: dict[tuple[int, date], int] = {}  # (tuman, kun) → oxirgi hisob soati (-1 — yakunlangan)
+
+    async def run_day(self, db: AsyncSession, district_id: int, day: date, now: datetime | None = None) -> dict:
+        now = now or utcnow()
+        now_ts = int(now.replace(tzinfo=timezone.utc).timestamp())
+        st = await cov_settings.get(db)
+        min_km = float(st["tex_min_km"])
+        fh, fm = cov_settings.hm(st["final_at"])
+        final = now_ts >= day_start(day + timedelta(days=1)) + fh * 3600 + fm * 60
+        vehicles = list((await db.execute(select(Vehicle).where(Vehicle.district_id == district_id, Vehicle.is_active)
+                                          .order_by(Vehicle.plate))).scalars())
+        sched = {r.vehicle_id: r for r in (await db.execute(select(WorkSchedule).where(
+            WorkSchedule.district_id == district_id, WorkSchedule.day == day))).scalars()}
+        sources = [s for s in (await db.execute(select(GpsSource).where(GpsSource.district_id == district_id,
+                                                                        GpsSource.is_active.is_(True)))).scalars()
+                   if tokens.candidates(s)]
+        links: dict[int, tuple[GpsSource, int]] = {}
+        for src in sources:
+            for lk in (await db.execute(select(VehicleLink).where(VehicleLink.source_id == src.id,
+                                                                  VehicleLink.has_gps.is_(True)))).scalars():
+                links.setdefault(lk.vehicle_id, (src, lk.ext_unit_id))
+        old = {r.vehicle_id: r for r in (await db.execute(select(VehicleDay).where(
+            VehicleDay.district_id == district_id, VehicleDay.day == day))).scalars()}
+        idle = {r.vehicle_id: r for r in (await db.execute(select(VehicleIdle).where(
+            VehicleIdle.vehicle_id.in_([v.id for v in vehicles] or [-1])))).scalars()}
+        tpl_cache: dict[int, tuple] = {}
+        d0 = day_start(day)
+        stats = {"vehicles": 0, "went": 0, "errors": 0}
+        for v in vehicles:
+            row = old.get(v.id) or VehicleDay(district_id=district_id, day=day, vehicle_id=v.id)
+            row.computed_at, row.final, row.error = now, final, None
+            link = links.get(v.id)
+            vals: dict = {}
+            sh = None
+            segs: list = []
+            if link is None:  # GPS o'rnatilmagan — yurgan-yurmagani ish jadvali bo'yicha
+                row.has_gps, row.went = False, v.id in sched
+            else:
+                src, uid = link
+                row.has_gps = True
+                try:
+                    c = await self.poller._client(db, src)
+                    msgs = await c.messages(uid, d0 - 86400, min(now_ts, d0 + 2 * 86400))
+                    sh = shift_for_day(msgs, day, now_ts, min_km)
+                    if sh:
+                        if src.id not in tpl_cache:
+                            tpl_cache[src.id] = _templates(await c.search("avl_resource", 0x2001), src)
+                        moto, speed = tpl_cache[src.id]
+                        if moto:
+                            vals.update(moto_values(await exec_tables(c, *moto, uid, sh[0] - 60, sh[1] + 60)))
+                        if speed:
+                            vals.update(speed_values(await exec_tables(c, *speed, uid, sh[0] - 60, sh[1] + 60)))
+                        segs = timeline(msgs, sh[0], sh[1], int(st["gap_s"]))
+                    km = vals.get("probeg")
+                    row.went = bool(sh) and (km is None or km >= min_km)
+                    if not row.went:
+                        await self._idle(db, c, uid, v.id, idle, day, now_ts, min_km)
+                except GpsError as e:
+                    await self.poller._drop(src.id)
+                    row.error = str(e)[:300]
+                    stats["errors"] += 1
+            row.shift_start = datetime.fromtimestamp(sh[0], tz=timezone.utc).replace(tzinfo=None) if sh else None
+            row.shift_end = datetime.fromtimestamp(sh[1], tz=timezone.utc).replace(tzinfo=None) if sh else None
+            row.shift_open = bool(sh and sh[2])
+            row.report = json.dumps(vals, separators=(",", ":"))
+            row.timeline = json.dumps(segs, separators=(",", ":"))
+            if row.went:
+                rec = idle.get(v.id)
+                if rec is None:
+                    rec = idle[v.id] = VehicleIdle(vehicle_id=v.id, checked=True)
+                    db.add(rec)
+                if rec.last_move is None or rec.last_move < day:
+                    rec.last_move, rec.checked, rec.updated_at = day, True, now
+                stats["went"] += 1
+            db.add(row)
+            stats["vehicles"] += 1
+        await db.commit()
+        stats["final"] = final
+        return stats
+
+    async def _idle(self, db, c: WialonClient, uid: int, vehicle_id: int, idle: dict, day: date, now_ts: int, min_km: float):
+        """Oxirgi harakat sanasi bir marta GPS tarixidan topiladi; keyin har kuni yuritiladi (yurgan kun — run_day'da)."""
+        rec = idle.get(vehicle_id)
+        if rec is not None and rec.checked:
+            return
+        found = await last_move_date(c, uid, min(now_ts, day_start(day)), min_km)
+        if rec is None:
+            rec = idle[vehicle_id] = VehicleIdle(vehicle_id=vehicle_id)
+            db.add(rec)
+        rec.last_move, rec.checked, rec.updated_at = found, True, utcnow()
+
+
+def due_hour(loc: datetime, window: str) -> int | None:
+    """Kun ichidagi hisob soati: oyna (06:05–18:05) ichida har soatning :05 dan keyin — o'sha soat; oxirgi hisobdan keyin —
+    oxirgi soat (qayta hisoblanmaydi); oynadan oldin — None."""
+    (h0, m0), (h1, m1) = cov_settings.window(window)
+    if (loc.hour, loc.minute) < (h0, m0):
+        return None
+    h = loc.hour if loc.minute >= m0 else loc.hour - 1
+    return min(h, h1)
+
+
+async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime | None = None) -> int:
+    """Bugun — soatda bir marta (oyna ichida); kecha — yakun vaqtidan keyin bir marta (final). Qaytaradi: hisoblangan tuman-kunlar."""
+    now = now or utcnow()
+    loc = now.replace(tzinfo=timezone.utc).astimezone(TZ)
+    today = loc.date()
+    async with sessionmaker() as db:
+        st = await cov_settings.get(db)
+        districts = sorted({s.district_id for s in (await db.execute(select(GpsSource).where(
+            GpsSource.is_active.is_(True), GpsSource.district_id.is_not(None)))).scalars() if tokens.candidates(s)})
+    runner.ran = {k: v for k, v in runner.ran.items() if k[1] >= today - timedelta(days=1)}
+    fin = cov_settings.hm(st["final_at"])
+    n = 0
+    for did in districts:
+        jobs = []
+        y = today - timedelta(days=1)
+        if (loc.hour, loc.minute) >= fin and runner.ran.get((did, y)) != -1:
+            async with sessionmaker() as db:
+                done = (await db.execute(select(VehicleDay.id).where(VehicleDay.district_id == did, VehicleDay.day == y,
+                                                                     VehicleDay.final.is_(False)).limit(1))).first() is None
+                has = (await db.execute(select(VehicleDay.id).where(VehicleDay.district_id == did, VehicleDay.day == y)
+                                        .limit(1))).first() is not None
+            if has and not done:
+                jobs.append((y, -1))
+            else:
+                runner.ran[(did, y)] = -1
+        h = due_hour(loc, st["tex_hours"])
+        if h is not None and runner.ran.get((did, today)) != h:
+            jobs.append((today, h))
+        for day, mark in jobs:
+            async with sessionmaker() as db:
+                try:
+                    await runner.run_day(db, did, day, now)
+                    runner.ran[(did, day)] = mark
+                    n += 1
+                except Exception as e:  # noqa: BLE001
+                    log.warning("texnika %s %s: %s", did, day, e)
+                    await db.rollback()
+    return n

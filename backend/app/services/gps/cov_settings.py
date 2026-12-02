@@ -17,6 +17,8 @@ DEFAULTS = {
     "obj_vmax": 5,              # МСП / konteyner: doira ichida shu tezlikdan sekin
     "obj_min_s": 60,            # ... kamida shuncha soniya turish — «xizmat ko'rsatildi»
     "final_at": "10:05",        # kun yakuni ertasi shu vaqtda qotiriladi
+    "tex_min_km": 1,            # texnika: kunlik shundan kam yurgan — «turgan»; smena tugashi ham shu chegara bilan
+    "tex_hours": "06:05-18:05", # texnika hisobi kun ichida shu oraliqda har soatda
 }
 _HM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
@@ -67,6 +69,13 @@ def clean(data: dict) -> dict:
             (h0, m0), (h1, m1) = window(data["workday"])
             assert (h0, m0) < (h1, m1)
             out["workday"] = "%02d:%02d-%02d:%02d" % (h0, m0, h1, m1)
+        if "tex_min_km" in data:
+            out["tex_min_km"] = float(data["tex_min_km"])
+            assert 0.1 <= out["tex_min_km"] <= 50
+        if "tex_hours" in data:
+            (h0, m0), (h1, m1) = window(data["tex_hours"])
+            assert (h0, m0) < (h1, m1)
+            out["tex_hours"] = "%02d:%02d-%02d:%02d" % (h0, m0, h1, m1)
         if "final_at" in data:
             out["final_at"] = "%02d:%02d" % hm(data["final_at"])
     except (AssertionError, ValueError, TypeError):

@@ -9,7 +9,8 @@ Jonli joylashuv (PR-C, alohida aylanish): har 60 soniyada har bir ulangan manbad
 vehicle_positions + vehicle_tracks (app/gps/live.py); kuniga bir marta 6 oydan eski izlar o'chiriladi. Sinxronlash uzoq
 davom etsa ham jonli joylashuv to'xtamaydi.
 MFY qamrovi va МСП/konteyner tashriflari (PR-E, alohida aylanish, o'z sessiyasi bilan): har 5 daqiqada jadvaldagi mashinalar
-xabarlari → coverage_days / coverage_vehicles / object_visits (app/gps/coverage.py)."""
+xabarlari → coverage_days / coverage_vehicles / object_visits (app/gps/coverage.py).
+Texnika hisoboti (PR-F, alohida aylanish): soatda bir marta smena va SmartGPS shablonlari → vehicle_days (app/gps/texnika.py)."""
 import asyncio
 import logging
 import signal
@@ -20,7 +21,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core import secretbox
 from app.core.config import get_settings
 from app.db.base import utcnow
-from app.gps import coverage, live, tokens
+from app.gps import coverage, live, texnika, tokens
 from app.gps.sync import due, sync_source
 from app.models import AppSetting, GpsSource
 
@@ -130,6 +131,25 @@ async def coverage_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -
         await runner.poller.close()
 
 
+async def texnika_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
+    """Texnika hisoboti (PR-F): har 5 daqiqada tekshiradi, hisob esa soatda bir marta (06:05–18:05) va kecha — 10:05 da yakun."""
+    runner = texnika.Runner(live.LivePoller())
+    try:
+        while not stop.is_set():
+            try:
+                n = await texnika.tick(sessionmaker, runner)
+                if n:
+                    log.info("texnika: %s tuman-kun hisoblandi", n)
+            except Exception:
+                log.exception("texnika aylanishi xatosi")
+            try:
+                await asyncio.wait_for(stop.wait(), coverage.EVERY.total_seconds())
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await runner.poller.close()
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # har daqiqalik jonli so'rovlar jurnalni to'ldirmasin
@@ -156,6 +176,7 @@ async def main() -> None:
              int(live.POLL_EVERY.total_seconds()))
     live_task = asyncio.create_task(live_loop(SessionLocal, stop))
     cov_task = asyncio.create_task(coverage_loop(SessionLocal, stop))
+    tex_task = asyncio.create_task(texnika_loop(SessionLocal, stop))
     while not stop.is_set():
         try:
             await tick(SessionLocal)
@@ -167,6 +188,7 @@ async def main() -> None:
             pass
     await live_task
     await cov_task
+    await tex_task
 
 
 if __name__ == "__main__":

@@ -677,6 +677,39 @@ class ObjectVisit(Base):
     computed_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class VehicleDay(Base):
+    """Texnika kunlik hisoboti (PR-F): mashina × kun — smena (o'z ish oralig'i), SmartGPS motochas va tezlik shablonlari
+    qiymatlari (report JSON: boshi, oxiri, umumiy, turish, motor, harakat, xolostoy, gaz, poligon, probeg, yoqilgi,
+    toxtash_soni, toxtash_vaqt, tezlik_soni, maxv), smena chizig'i (timeline JSON [[t0, t1, "mv"|"st"]])."""
+    __tablename__ = "vehicle_days"
+    __table_args__ = (UniqueConstraint("day", "vehicle_id", name="uq_vehicle_days_day_vehicle"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    has_gps: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    went: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    shift_start: Mapped[datetime | None] = mapped_column(DateTime)
+    shift_end: Mapped[datetime | None] = mapped_column(DateTime)
+    shift_open: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    report: Mapped[str] = mapped_column(Text, default="{}")
+    timeline: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"), default="[]")
+    error: Mapped[str | None] = mapped_column(String(300))
+    computed_at: Mapped[datetime] = mapped_column(DateTime)
+    final: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+
+
+class VehicleIdle(Base):
+    """Mashinaning oxirgi harakat kuni (turib qolgan kunlar, PR-F). GPS tarixidan bir marta topiladi (checked), keyin har kuni
+    yuritiladi. manual_date — GPS tarixi bo'lmasa GPS xodimi qo'lda kiritgan to'xtagan sana (ustun)."""
+    __tablename__ = "vehicle_idle"
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), primary_key=True)
+    last_move: Mapped[date | None] = mapped_column(Date)
+    checked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    manual_date: Mapped[date | None] = mapped_column(Date)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class MahallaGroup(TimestampMixin, Base):
     """GPS xodimi tuzgan mahallalar to'plami (masalan «1-marshrut»): «+ MFY» oynasida bitta belgi bilan qo'shiladi (PR-E1)."""
     __tablename__ = "mahalla_groups"
@@ -890,7 +923,7 @@ class SituationRead(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "ObjectVisit", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "ObjectVisit", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
 ]
 
 

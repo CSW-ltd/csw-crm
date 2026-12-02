@@ -88,6 +88,8 @@ class CoverageSettingsIn(BaseModel):
     obj_vmax: float | None = None
     obj_min_s: int | None = None
     final_at: str | None = Field(default=None, max_length=5)
+    tex_min_km: float | None = None
+    tex_hours: str | None = Field(default=None, max_length=20)
 
 
 @router.get("/coverage-settings")

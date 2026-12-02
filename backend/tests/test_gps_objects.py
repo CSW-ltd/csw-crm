@@ -50,7 +50,8 @@ async def test_objects_from_templates(world, client_factory, sessionmaker):
     assert (await admin.patch("/api/v1/dispatch/sources/999", json={"templates": {"msp": "x"}})).status_code == 404
     sid = await _synced(admin, sessionmaker, a, {"msp": "Test МСП hisoboti", "kon": "Test konteyner hisoboti", "texnika": "Yo'q shablon"})
     row = await _src(admin, sid)
-    assert row["seen_templates"] == ["Test konteyner hisoboti", "Test MFY hisoboti", "Test МСП hisoboti"]
+    assert row["seen_templates"] == ["Test konteyner hisoboti", "Test MFY hisoboti", "Test motochas hisoboti",
+                                     "Test tezlik hisoboti", "Test МСП hisoboti"]
     assert row["templates"]["msp"] == "Test МСП hisoboti" and row["objects"] == {"msp": 2, "kon": 3}
     assert row["last_error"] is None  # texnika shabloni bu bosqichda o'qilmaydi
     st = row["last_stats"]

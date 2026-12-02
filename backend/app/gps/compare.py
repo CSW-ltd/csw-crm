@@ -4,6 +4,7 @@ gps-worker konteynerida (SmartGPS'ga faqat u chiqadi):
 
     ../dc cp kesh.zip gps-worker:/tmp/kesh.zip
     ../dc exec gps-worker python -m app.gps.compare --source <ulanish_id> --kesh /tmp/kesh.zip [--days 2026-11-24,2026-11-25]
+    ../dc exec gps-worker python -m app.gps.compare --texnika --source <ulanish_id> --kesh /tmp/texnika_kesh.zip   # PR-F
 
 kesh.zip — agentning `kesh\\<tuman>` papkasidagi kunlik JSON fayllar (repoga qo'yilmaydi, faqat serverda vaqtincha).
 Har kun uchun agentning o'z biriktirishi (`biriktirish`: texnika → mahallalar) olinadi, o'sha kunning GPS xabarlari
@@ -132,14 +133,90 @@ async def run(source_id: int, kesh: str, days: list[date] | None) -> int:
     return 0 if total_diff == 0 else 1
 
 
+TEX_DUR = ("umumiy", "turish", "motor", "harakat", "xolostoy", "toxtash_vaqt")
+TEX_NUM = ("gaz", "poligon", "probeg", "yoqilgi", "toxtash_soni", "tezlik_soni", "maxv")
+
+
+def diff_texnika(agent_unit: dict, sh, vals: dict) -> list[str]:
+    """Bitta mashina-kun: smena (±60 s) va hisobot qiymatlari (vaqt ±60 s, son ±0.1) farqlari."""
+    out = []
+    a_sh = agent_unit.get("smena")
+    if bool(a_sh) != bool(sh):
+        return [f"smena: agent {a_sh}, CRM {sh}"]
+    if sh and (abs(a_sh[0] - sh[0]) > TIME_TOL or abs(a_sh[1] - sh[1]) > TIME_TOL):
+        out.append(f"smena: agent {a_sh[:2]}, CRM {list(sh[:2])}")
+    h = agent_unit.get("hisobot") or {}
+    for k in TEX_DUR + TEX_NUM:
+        a, b = h.get(k), vals.get(k)
+        tol = TIME_TOL if k in TEX_DUR else 0.1
+        if (a is None) != (b is None) or (a is not None and abs(a - b) > tol):
+            out.append(f"{k}: agent {a}, CRM {b}")
+    return out
+
+
+async def run_texnika(source_id: int, kesh: str, days: list[date] | None) -> int:
+    from app.db.session import SessionLocal
+    from app.gps import objects, texnika
+    data = read_kesh(kesh)
+    if days:
+        data = {d: v for d, v in data.items() if d in days}
+    if not data:
+        print("Kesh'da kun topilmadi")
+        return 2
+    poller = LivePoller()
+    total, diffs_n = 0, 0
+    try:
+        async with SessionLocal() as db:
+            src = await db.get(GpsSource, source_id)
+            if not src:
+                print("Ulanish topilmadi")
+                return 2
+            st = await cov_settings.get(db)
+            c = await poller._client(db, src)
+            res = await c.search("avl_resource", 0x2001)
+            tp = objects.templates_of(src)
+            moto = objects.find_template(res, tp["texnika"]) if tp.get("texnika") else None
+            speed = objects.find_template(res, tp["tezlik"]) if tp.get("tezlik") else None
+            if not moto:
+                print("Texnika (motochas) shabloni admin panelida tanlanmagan yoki topilmadi")
+                return 2
+            for day in sorted(data):
+                d0 = texnika.day_start(day)
+                cut = _calc_ts(data[day], day)
+                lines = []
+                for uid_s, u in (data[day].get("units") or {}).items():
+                    if not uid_s.isdigit() or u.get("gps_yoq"):
+                        continue
+                    uid = int(uid_s)
+                    msgs = await c.messages(uid, d0 - 86400, min(cut, d0 + 2 * 86400))
+                    sh = texnika.shift_for_day(msgs, day, cut, float(st["tex_min_km"]))
+                    vals = {}
+                    if sh:
+                        vals.update(texnika.moto_values(await texnika.exec_tables(c, *moto, uid, sh[0] - 60, sh[1] + 60)))
+                        if speed:
+                            vals.update(texnika.speed_values(await texnika.exec_tables(c, *speed, uid, sh[0] - 60, sh[1] + 60)))
+                    total += 1
+                    for line in diff_texnika(u, sh, vals):
+                        lines.append(f"  {u.get('nom', uid_s)}: {line}")
+                diffs_n += len(lines)
+                print(f"{day}: {len(data[day].get('units') or {})} mashina — " + ("bir xil" if not lines else f"{len(lines)} farq"))
+                for line in lines:
+                    print(line)
+    finally:
+        await poller.close()
+    print(f"Jami: {len(data)} kun, {total} mashina-kun, {diffs_n} farq")
+    return 0 if diffs_n == 0 else 1
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="CRM qamrovi ↔ agent kesh solishtirish (faqat o'qish)")
     p.add_argument("--source", type=int, required=True, help="GPS ulanish id (admin › GPS ulanishlari)")
     p.add_argument("--kesh", required=True, help="agent kesh papkasining zip fayli")
     p.add_argument("--days", default="", help="vergul bilan YYYY-MM-DD (bo'sh — kesh'dagi hamma kunlar)")
+    p.add_argument("--texnika", action="store_true", help="texnika hisoboti kesh'ini solishtirish (PR-F)")
     a = p.parse_args()
     days = [date.fromisoformat(x.strip()) for x in a.days.split(",") if x.strip()] or None
-    sys.exit(asyncio.run(run(a.source, a.kesh, days)))
+    sys.exit(asyncio.run((run_texnika if a.texnika else run)(a.source, a.kesh, days)))
 
 
 if __name__ == "__main__":

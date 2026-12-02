@@ -15,7 +15,7 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, mahalla_groups, schedule
-from app.services.gps import coverage_view, live_view, svodka
+from app.services.gps import coverage_view, live_view, svodka, texnika_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -152,6 +152,38 @@ async def coverage_export(day: date | None = None, district_id: int | None = Que
     fname = f"qamrov-{day:%Y-%m}.xlsx"
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+# --- Texnika kunlik hisoboti (PR-F): gps-worker har soatda yozadi ---
+@router.get("/texnika")
+async def texnika(day: date | None = None, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
+    """A–AB qiymatlari (smena bo'yicha), turib qolgan kunlar, KPI va smena chizig'i."""
+    return await texnika_view.report(db, _district(user, district_id), day or schedule.today())
+
+
+@router.get("/texnika/export")
+async def texnika_export(day: date | None = None, district_id: int | None = Query(None), user: User = Live,
+                         db: AsyncSession = DB) -> Response:
+    """Oylik Excel (agent formatida): har kun — A–AB listi, oxirida «Жами»."""
+    from app.models import District
+    d = _district(user, district_id)
+    day = day or schedule.today()
+    dist = await db.get(District, d)
+    data = await texnika_view.export_month(db, d, dist.name if dist else str(d), day)
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="texnika-{day:%Y-%m}.xlsx"'})
+
+
+class IdleIn(BaseModel):
+    stopped: date | None = None  # null — qo'lda kiritilgan sana o'chiriladi (GPS tarixidan topilgani ishlatiladi)
+
+
+@router.put("/texnika/idle/{vehicle_id}")
+async def texnika_idle(vehicle_id: int, body: IdleIn, district_id: int | None = Query(None), user: User = Gps,
+                       db: AsyncSession = DB) -> dict:
+    """GPS tarixi bo'lmagan mashina uchun to'xtagan sanani qo'lda kiritish."""
+    await texnika_view.set_idle(db, _district(user, district_id), vehicle_id, body.stopped)
+    return {"ok": True}
 
 
 @router.get("/objects/status")
