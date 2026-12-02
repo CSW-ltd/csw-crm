@@ -30,13 +30,15 @@ async def _last_contract(db: AsyncSession, customer_id: int) -> Contract | None:
     return (await db.execute(q)).scalar_one_or_none()
 
 
-async def queue(db: AsyncSession, actor: User) -> list[dict]:
+async def queue(db: AsyncSession, actor: User, district_ids: list[int] | None = None) -> list[dict]:
     """Tasdiqlanmagan joylashuvlar (o'z tumanlari): legal kiritgan (kutilmoqda) yoki umuman yo'q («to'ldirish kerak»)."""
     has_contract = select(Contract.id).where(Contract.customer_id == Customer.id, Contract.status.in_(QUEUE_STATUSES)).exists()
     q = select(Customer).where(Customer.location_status != LocationStatus.confirmed, has_contract).order_by(Customer.id.desc()).limit(500)
     s = access.scope(actor)
     if s is not None:
         q = q.where(Customer.district_id.in_(s or {-1}))
+    if district_ids is not None:  # dispatch oynasidagi tuman tanlovi (doira allaqachon tekshirilgan)
+        q = q.where(Customer.district_id.in_(district_ids or [-1]))
     out = []
     for c in (await db.execute(q)).scalars():
         ct = await _last_contract(db, c.id)

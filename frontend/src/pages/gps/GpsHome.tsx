@@ -19,7 +19,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
 import { useAppSelector } from "@/store";
-import type { DriverTask, RequestItem, ScheduleDay, ScheduleRow, VehicleOption } from "@/types";
+import type { DriverTask, GpsScope, RequestItem, ScheduleDay, ScheduleRow, VehicleOption } from "@/types";
 import { usePersisted } from "@/hooks/usePersisted";
 
 type GpsFilter = "new" | "today" | "repeat" | "overdue" | "all";
@@ -42,7 +42,6 @@ export function GpsHome() {
   const sound = useAlertSound();
   const [tab, setTab] = usePersisted<"red" | "yellow" | "schedule" | "locations" | "live">("gps.tab", "red");
   const [locCount, setLocCount] = useState(0);
-  useEffect(() => { locationsApi.queue().then((r) => setLocCount(r.length)).catch(() => undefined); }, []);
   const [red, setRed] = useState<DriverTask[]>([]);
   const [yellow, setYellow] = useState<RequestItem[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -50,17 +49,27 @@ export function GpsHome() {
   const [seenNow, setSeenNow] = useState<Set<number>>(new Set());
   const [paper, setPaper] = useState<number | null>(null);
   const user = useAppSelector((s) => s.auth.user);
-  // Bir nechta tumanli xodim (yoki manager/admin): tepada tuman tanlanadi; bitta tumanli — tanlash ko'rinmaydi
-  const [districts, setDistricts] = useState<{ id: number; name: string }[]>([]);
-  const [picked, setPicked] = usePersisted<number | null>("gps.district", null);
-  useEffect(() => { gpsApi.districts().then(setDistricts).catch(() => undefined); }, []);
-  const district = (picked != null && districts.some((d) => d.id === picked) ? picked : null) ?? user?.district_id ?? districts[0]?.id ?? null;
+  // Tuman tanlovi butun oynaga amal qiladi (murojaatlar, xarita, joylashuvlar, jadval). Bir nechta tumanli xodim — dropdown,
+  // sukut «Barcha tumanlarim» (faqat biriktirilgan tumanlar); bitta tumanli — dropdown yo'q, faqat o'z tumani.
+  const [districts, setDistricts] = useState<{ id: number; name: string }[] | null>(null);
+  const [picked, setPicked] = usePersisted<number | "all">("gps.district.v2", "all");
+  useEffect(() => { gpsApi.districts().then(setDistricts).catch(() => setDistricts([])); }, []);
+  const many = (districts?.length ?? 0) > 1;
+  const sel: number | "all" | null = districts == null ? null
+    : many ? (picked === "all" || districts.some((d) => d.id === picked) ? picked : "all")
+    : districts[0]?.id ?? user?.district_id ?? null;
+  const scope: GpsScope | null = sel == null ? null : sel === "all" ? { all_districts: true } : { district_id: sel };
+  const one = typeof sel === "number" ? sel : undefined;  // bitta tuman tanlangan bo'lsa — uning id'si
+  const dName = useCallback((id: number) => districts?.find((d) => d.id === id)?.name ?? "", [districts]);
 
   const load = useCallback(async () => {
-    const [r, y] = await Promise.all([gpsApi.newRequests(district ?? undefined),
-      requestsApi.list({ stage: "yellow", district_id: district ?? undefined, limit: 200 })]);
+    if (!scope) return;
+    const [r, y] = await Promise.all([gpsApi.newRequests(scope),
+      requestsApi.list({ stage: "yellow", district_id: one, limit: 200 })]);  // tumansiz — xodim doirasidagi hammasi
     setRed(r); setYellow(y.items); setLoaded(true);
-  }, [district]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel]);
+  useEffect(() => { if (one !== undefined || sel === "all") locationsApi.queue(one).then((r) => setLocCount(r.length)).catch(() => undefined); }, [sel, one]);
 
   useEffect(() => {
     load().catch(() => undefined);
@@ -96,9 +105,10 @@ export function GpsHome() {
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} flexWrap="wrap" useFlexGap>
         <Typography variant="h5">{t("gps_title")}</Typography>
         <Stack direction="row" spacing={1} alignItems="center">
-          {districts.length > 1 && district != null && <TextField select size="small" id="gps-district" label={t("gps_district")} value={district}
-            onChange={(e) => setPicked(Number(e.target.value))} sx={{ minWidth: 200 }}>
-            {districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+          {many && sel != null && <TextField select size="small" id="gps-district" label={t("gps_district")} value={String(sel)}
+            onChange={(e) => setPicked(e.target.value === "all" ? "all" : Number(e.target.value))} sx={{ minWidth: 220 }}>
+            <MenuItem value="all">{t("gps_all_districts", { n: districts!.length })}</MenuItem>
+            {districts!.map((d) => <MenuItem key={d.id} value={String(d.id)}>{d.name}</MenuItem>)}
           </TextField>}
           <SoundToggle on={sound.on} toggle={sound.toggle} />
         </Stack>
@@ -123,6 +133,7 @@ export function GpsHome() {
         <Stack spacing={1.5} id="gps-list">
           {shown.map((r) => (
             <Box key={r.id} onClick={() => markSeen([r.id])}>
+              {sel === "all" && <DistrictTag name={dName(r.district_id)} />}
               <RedCard r={r} now={now} isNew={isNew(r)}>
                 {r.status === "printing" && r.order_form && <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }}
                   data-awaiting-print sx={{ mb: 1 }}>
@@ -141,19 +152,22 @@ export function GpsHome() {
 
       {tab === "yellow" && <Stack spacing={1.5} id="gps-yellow">
         {loaded && yellow.length === 0 && <Typography color="text.secondary">{t("gps_no_yellow")}</Typography>}
-        {yellow.map((r) => (
-          <YellowCard key={r.id} r={r} now={now}>
+        {yellow.map((r) => (<Box key={r.id}>
+          {sel === "all" && <DistrictTag name={dName(r.district_id)} />}
+          <YellowCard r={r} now={now}>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
               {r.order_form && <Button size="small" variant={r.order_form.printed ? "outlined" : "contained"} color="inherit" disableElevation
                 startIcon={<PrintIcon />} onClick={() => setPaper(r.order_form!.id)}>{t(r.order_form.printed ? "of_open" : "of_print")}</Button>}
             </Stack>
-          </YellowCard>
+          </YellowCard></Box>
         ))}
       </Stack>}
 
-      {tab === "schedule" && district != null && <ScheduleSection key={district} district={district} />}
-      {tab === "live" && district != null && <LiveTab key={district} district={district} />}
-      {tab === "locations" && <LocationsTab onCount={setLocCount} />}
+      {tab === "schedule" && sel != null && (sel === "all"
+        ? <Stack spacing={2}>{districts!.map((d) => <ScheduleSection key={d.id} district={d.id} title={d.name} />)}</Stack>
+        : <ScheduleSection key={sel} district={sel} />)}
+      {tab === "live" && scope && <LiveTab key={String(sel)} scope={scope} districtName={many ? dName : undefined} />}
+      {tab === "locations" && sel != null && <LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} />}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}
     </Stack>
   );
@@ -231,7 +245,12 @@ function AssignBar({ r, onDone, onError }: { r: DriverTask; onDone: (res: Driver
 }
 
 /** Kunlik ish jadvali: mashina → haydovchi → xizmat turi (yuridik / jismoniy, mahallalar). GPS-monitoring ham shuni o'qiydi. */
-function ScheduleSection({ district }: { district: number }) {
+/** «Barcha tumanlarim»da kartaning ustida tuman nomi. */
+function DistrictTag({ name }: { name: string }) {
+  return <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 600, mb: 0.25 }}>{name}</Typography>;
+}
+
+function ScheduleSection({ district, title }: { district: number; title?: string }) {
   const { t, tErr } = useI18n();
   const [day, setDay] = useState(localDay());
   const [data, setData] = useState<ScheduleDay | null>(null);
@@ -258,11 +277,12 @@ function ScheduleSection({ district }: { district: number }) {
   };
 
   return (
-    <Paper variant="outlined" sx={{ p: 2 }} id="schedule">
+    <Paper variant="outlined" sx={{ p: 2 }} id={`schedule-${district}`} data-schedule>
+      {title && <Typography variant="h6" sx={{ mb: 1.5 }}>{title}</Typography>}
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }} sx={{ mb: 2 }}>
         <TextField size="small" type="date" label={t("sch_day")} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} />
         <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>{t("sch_hint")}</Typography>
-        {day === localDay() && <Button id="sch-copy" onClick={copy} disabled={busy}>{t("sch_copy_yesterday")}</Button>}
+        {day === localDay() && <Button id={`sch-copy-${district}`} onClick={copy} disabled={busy}>{t("sch_copy_yesterday")}</Button>}
       </Stack>
       {!data ? <CircularProgress size={24} /> : <Stack spacing={1}>
         {rows.length === 0 && <Alert severity="info">{t("sch_empty")}</Alert>}
@@ -290,7 +310,7 @@ function ScheduleSection({ district }: { district: number }) {
         <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
           <Button startIcon={<AddIcon />} onClick={add} disabled={!free.length}>{t("sch_add")}</Button>
           <Box sx={{ flex: 1 }} />
-          <Button id="sch-save" variant="contained" disableElevation onClick={save} disabled={busy}>{t("save")}</Button>
+          <Button id={`sch-save-${district}`} variant="contained" disableElevation onClick={save} disabled={busy}>{t("save")}</Button>
         </Stack>
       </Stack>}
     </Paper>

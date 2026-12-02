@@ -67,12 +67,17 @@ async def copy_schedule(from_day: date, day: date | None = None, district_id: in
 
 
 @router.get("/requests", response_model=list[RequestOut])
-async def new_requests(district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB):
-    """Qizil kartalar: biriktirilmagan arizalar (yangisi tepada); `seen` — shu xodim ko'rganmi."""
+async def new_requests(district_id: int | None = Query(None), all_districts: bool = False, user: User = Gps, db: AsyncSession = DB):
+    """Qizil kartalar: biriktirilmagan arizalar (yangisi tepada); `seen` — shu xodim ko'rganmi.
+    `all_districts` — «Barcha tumanlarim» (faqat biriktirilgan tumanlar)."""
     # Shartnomasiz korxonalar murojaatlari GPS'ga umuman ko'rinmaydi
-    if district_id:
-        access.check_scope(user, district_id)
-    rows = [r for r in await req_repo.new_in_district(db, district_id or user.district_id) if not r.customer.missing_fields]
+    if all_districts and not district_id:
+        target: int | list[int] | None = await live_view.pick_districts(db, user, None, True)
+    else:
+        if district_id:
+            access.check_scope(user, district_id)
+        target = district_id or user.district_id
+    rows = [r for r in await req_repo.new_in_district(db, target) if not r.customer.missing_fields]
     seen = await req_repo.seen_ids(db, user.id, [r.id for r in rows])
     out = []
     for r in rows:
@@ -97,9 +102,12 @@ Locator = Depends(require_perm("customers.location_confirm"))
 
 
 @router.get("/locations")
-async def location_queue(user: User = Locator, db: AsyncSession = DB) -> list[dict]:
-    """Tasdiqlanmagan joylashuvlar: shartnoma raqami, korxona, legal kiritgan nuqta/geofence/kadastr («missing» — kiritilmagan)."""
-    return await locations.queue(db, user)
+async def location_queue(district_id: int | None = Query(None), user: User = Locator, db: AsyncSession = DB) -> list[dict]:
+    """Tasdiqlanmagan joylashuvlar: shartnoma raqami, korxona, legal kiritgan nuqta/geofence/kadastr («missing» — kiritilmagan).
+    district_id berilsa — faqat shu tuman (doirada bo'lishi shart); aks holda xodimning barcha tumanlari."""
+    if district_id:
+        access.check_scope(user, district_id)
+    return await locations.queue(db, user, [district_id] if district_id else None)
 
 
 @router.post("/locations/{customer_id}/confirm")
@@ -116,15 +124,17 @@ async def my_districts(user: User = Live, db: AsyncSession = DB) -> list[dict]:
 
 
 @router.get("/live")
-async def live(district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
-    """Tuman mashinalari: oxirgi pozitsiya (tezlik, yo'nalish), GPS bog'langanmi, bugungi haydovchi."""
-    return await live_view.live(db, user, _district(user, district_id))
+async def live(district_id: int | None = Query(None), all_districts: bool = False, user: User = Live, db: AsyncSession = DB) -> dict:
+    """Tuman(lar) mashinalari: oxirgi pozitsiya (tezlik, yo'nalish), GPS bog'langanmi, bugungi haydovchi."""
+    return await live_view.live(db, user, await live_view.pick_districts(db, user, district_id, all_districts))
 
 
 @router.get("/map")
-async def map_layers(request: Request, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> Response:
+async def map_layers(request: Request, district_id: int | None = Query(None), all_districts: bool = False, user: User = Live,
+                     db: AsyncSession = DB) -> Response:
     """Mahalla chegaralari va tayoqchalar. Hajmi katta bo'lishi mumkin — ETag bilan (o'zgarmagan bo'lsa 304)."""
-    body = json.dumps(await live_view.map_layers(db, _district(user, district_id)), ensure_ascii=False, separators=(",", ":"))
+    ids = await live_view.pick_districts(db, user, district_id, all_districts)
+    body = json.dumps(await live_view.map_layers(db, ids), ensure_ascii=False, separators=(",", ":"))
     etag = '"' + hashlib.sha1(body.encode()).hexdigest() + '"'
     headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
     if request.headers.get("if-none-match") == etag:

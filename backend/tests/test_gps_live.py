@@ -121,7 +121,7 @@ async def test_live_api_scope_and_track(world, client_factory, sessionmaker):
     r = await gps.get("/api/v1/gps/live")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["district_id"] == a
+    assert body["district_ids"] == [a]
     plates = {v["plate"]: v for v in body["vehicles"]}
     assert set(plates) == {"60 101 AB", "60 102 AB"}  # boshqa tuman mashinasi yo'q
     assert plates["60 101 AB"]["position"]["course"] == 45 and plates["60 102 AB"]["position"] is None
@@ -207,6 +207,46 @@ async def test_gps_user_many_districts(world, client_factory):
     assert live_b.status_code == 200 and {v["plate"] for v in live_b.json()["vehicles"]} == {"75 201 BA"}
     assert (await gps.get("/api/v1/gps/schedule", params={"district_id": b})).json()["district_id"] == b
     assert (await gps.get("/api/v1/gps/schedule")).json()["district_id"] == a  # sukut — asosiy tuman
+    # «Barcha tumanlarim» — faqat biriktirilgan tumanlar birlashadi (xarita, murojaatlar, joylashuvlar)
+    allv = (await gps.get("/api/v1/gps/live", params={"all_districts": True})).json()
+    assert sorted(allv["district_ids"]) == sorted([a, b])
+    assert {v["plate"] for v in allv["vehicles"]} == {"60 101 AB", "60 102 AB", "75 201 BA"}
+    assert {v["district_id"] for v in allv["vehicles"]} == {a, b}
+    assert (await gps.get("/api/v1/gps/map", params={"all_districts": True})).status_code == 200
+    red_all = (await gps.get("/api/v1/gps/requests", params={"all_districts": True})).json()
+    red_b = (await gps.get("/api/v1/gps/requests", params={"district_id": b})).json()
+    assert len(red_all) == 3 and red_b == []  # world: 3 ta murojaat A tumanida
     # Haydovchi — baribir bitta tuman
     r = await admin.patch(f"/api/v1/admin/users/{world['users']['driver']}", json={"district_ids": [b]})
     assert r.status_code == 200 and r.json()["district_ids"] == [a]
+
+
+async def test_single_district_gps_sees_only_own(world, client_factory):
+    """Bitta tumanli GPS xodimi: «Barchasi» = o'z tumani; boshqa tuman — 403 (xarita, murojaatlar, joylashuvlar, jadval)."""
+    gps = await client_factory("gps")
+    a, b = world["districts"]["a"], world["districts"]["b"]
+    allv = (await gps.get("/api/v1/gps/live", params={"all_districts": True})).json()
+    assert allv["district_ids"] == [a] and "75 201 BA" not in {v["plate"] for v in allv["vehicles"]}
+    for path in ("/api/v1/gps/live", "/api/v1/gps/map", "/api/v1/gps/requests", "/api/v1/gps/locations", "/api/v1/gps/schedule"):
+        assert (await gps.get(path, params={"district_id": b})).status_code == 403, path
+    assert len((await gps.get("/api/v1/gps/requests", params={"all_districts": True})).json()) == 3
+
+
+async def test_locations_filtered_by_district(world, client_factory, sessionmaker):
+    from datetime import date, timedelta
+    from app.models import Contract, Customer
+    from app.models.enums import ContractType, LocationStatus
+    admin = await client_factory("admin")
+    a, b = world["districts"]["a"], world["districts"]["b"]
+    async with sessionmaker() as db:
+        for d, name in ((a, "A korxona"), (b, "B korxona")):
+            c = Customer(fixed_no=f"T-{d:04d}", stir=f"30900{d:04d}", name=name, name_key=name.lower(), district_id=d,
+                         location_status=LocationStatus.pending)
+            db.add(c); await db.flush()
+            db.add(Contract(customer_id=c.id, number=f"T-{d}", type=ContractType.monthly, status="approved",
+                            valid_from=date.today(), valid_to=date.today() + timedelta(days=30)))
+        await db.commit()
+    names = lambda r: {x["customer"]["name"] for x in r.json()}
+    assert {"A korxona", "B korxona"} <= names(await admin.get("/api/v1/gps/locations"))
+    only_b = names(await admin.get("/api/v1/gps/locations", params={"district_id": b}))
+    assert "B korxona" in only_b and "A korxona" not in only_b

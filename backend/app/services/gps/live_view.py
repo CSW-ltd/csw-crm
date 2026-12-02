@@ -35,6 +35,17 @@ async def districts(db: AsyncSession, user: User) -> list[dict]:
     return [{"id": d.id, "name": d.name} for d in (await db.execute(q)).scalars()]
 
 
+async def pick_districts(db: AsyncSession, user: User, district_id: int | None, all_districts: bool) -> list[int]:
+    """Dispatch oynasidagi tuman tanlovi: bitta tuman (doirada bo'lishi shart) yoki «Barcha tumanlarim» — faqat xodimga
+    biriktirilgan tumanlar (admin — barcha faol tumanlar). Bitta tumanli xodim uchun «barchasi» = o'z tumani."""
+    if district_id or not all_districts:
+        return [pick_district(user, district_id)]
+    ids = [d["id"] for d in await districts(db, user)]
+    if not ids:
+        raise invalid("district_required", "district_id kerak")
+    return ids
+
+
 def pick_district(user: User, district_id: int | None) -> int:
     """So'ralgan tuman (doirada bo'lishi shart) yoki foydalanuvchining asosiy tumani."""
     if district_id:
@@ -46,27 +57,27 @@ def pick_district(user: User, district_id: int | None) -> int:
     return d
 
 
-async def live(db: AsyncSession, user: User, district_id: int) -> dict:
-    vehicles = list((await db.execute(select(Vehicle).where(Vehicle.district_id == district_id, Vehicle.is_active)
+async def live(db: AsyncSession, user: User, district_ids: list[int]) -> dict:
+    vehicles = list((await db.execute(select(Vehicle).where(Vehicle.district_id.in_(district_ids), Vehicle.is_active)
                                       .order_by(Vehicle.plate))).scalars())
     ids = [v.id for v in vehicles] or [-1]
     pos = {p.vehicle_id: p for p in (await db.execute(select(VehiclePosition).where(VehiclePosition.vehicle_id.in_(ids)))).scalars()}
     linked = set((await db.execute(select(VehicleLink.vehicle_id).where(VehicleLink.vehicle_id.in_(ids),
                                                                         VehicleLink.has_gps.is_(True)))).scalars())
-    sched = {r.vehicle_id: r for r in await schedule.day_rows(db, district_id, schedule.today())}
+    sched = {r.vehicle_id: r for d in district_ids for r in await schedule.day_rows(db, d, schedule.today())}
     out = []
     for v in vehicles:
         s = sched.get(v.id)
-        out.append({"id": v.id, "plate": v.plate, "model": v.model, "has_gps": v.id in linked, "position": pos_out(pos.get(v.id)),
+        out.append({"id": v.id, "plate": v.plate, "model": v.model, "district_id": v.district_id, "has_gps": v.id in linked, "position": pos_out(pos.get(v.id)),
                     "driver_name": s.driver.full_name if s and s.driver else None,
                     "driver_phone": s.driver.phone if s and s.driver else None,
                     "service": s.service if s else None, "mahallas": s.mahallas if s else None})
-    return {"district_id": district_id, "stale_after_s": int(STALE.total_seconds()), "vehicles": out}
+    return {"district_ids": district_ids, "stale_after_s": int(STALE.total_seconds()), "vehicles": out}
 
 
-async def map_layers(db: AsyncSession, district_id: int) -> dict:
+async def map_layers(db: AsyncSession, district_ids: list[int]) -> dict:
     """Mahalla chegaralari va tayoqchalar. Geometriya [lng, lat] (GeoJSON tartibi), faqat faol geozonalar."""
-    mahallas = list((await db.execute(select(Mahalla).where(Mahalla.district_id == district_id, Mahalla.is_active.is_(True))
+    mahallas = list((await db.execute(select(Mahalla).where(Mahalla.district_id.in_(district_ids), Mahalla.is_active.is_(True))
                                       .order_by(Mahalla.name))).scalars())
     links = (await db.execute(select(MahallaGeozone, Geozone).join(Geozone, Geozone.id == MahallaGeozone.geozone_id)
                               .where(MahallaGeozone.mahalla_id.in_([m.id for m in mahallas] or [-1]),
@@ -81,8 +92,8 @@ async def map_layers(db: AsyncSession, district_id: int) -> dict:
             by_m[mg.mahalla_id]["stick"].append(z.id)
             sticks.setdefault(z.id, {"id": z.id, "name": z.name, "kind": z.kind, "coords": coords, "width_m": z.width_m,
                                      "radius_m": z.radius_m, "mahalla_ids": []})["mahalla_ids"].append(mg.mahalla_id)
-    return {"district_id": district_id,
-            "mahallas": [{"id": m.id, "name": m.name, "boundary": by_m[m.id]["boundary"], "stick_ids": by_m[m.id]["stick"]}
+    return {"district_ids": district_ids,
+            "mahallas": [{"id": m.id, "name": m.name, "district_id": m.district_id, "boundary": by_m[m.id]["boundary"], "stick_ids": by_m[m.id]["stick"]}
                          for m in mahallas],
             "sticks": list(sticks.values())}
 

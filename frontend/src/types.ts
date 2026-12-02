@@ -434,14 +434,16 @@ export interface TariffOverview { today: string; regions: TariffRegion[] }
 // --- Jonli xarita (GPS PR-C) ---
 export interface LivePosition { lat: number; lng: number; at: string; speed: number | null; course: number | null; source: string }
 export interface LiveVehicle {
-  id: number; plate: string; model: string | null; has_gps: boolean; position: LivePosition | null;
+  id: number; plate: string; model: string | null; district_id: number; has_gps: boolean; position: LivePosition | null;
   driver_name: string | null; driver_phone: string | null; service: "legal" | "individual" | null; mahallas: string | null;
 }
-export interface LiveData { district_id: number; stale_after_s: number; vehicles: LiveVehicle[] }
+export interface LiveData { district_ids: number[]; stale_after_s: number; vehicles: LiveVehicle[] }
+/** Dispatch oynasidagi tuman tanlovi: bitta tuman yoki «Barcha tumanlarim» (faqat biriktirilganlar) */
+export type GpsScope = { district_id?: number; all_districts?: boolean };
 /** Geometriya [lng, lat] (GeoJSON tartibi) */
 export interface MapStick { id: number; name: string | null; kind: "line" | "polygon" | "circle"; coords: [number, number][];
   width_m: number | null; radius_m: number | null; mahalla_ids: number[] }
-export interface MapMahalla { id: number; name: string; boundary: [number, number][][]; stick_ids: number[] }
-export interface MapLayers { district_id: number; mahallas: MapMahalla[]; sticks: MapStick[] }
+export interface MapMahalla { id: number; name: string; district_id: number; boundary: [number, number][][]; stick_ids: number[] }
+export interface MapLayers { district_ids: number[]; mahallas: MapMahalla[]; sticks: MapStick[] }
 export interface VehicleTrackDay { vehicle_id: number; plate: string; day: string; points: [number, number, number | null, string][] }
 export interface PositionsEvent { district_id: number; items: (LivePosition & { vehicle_id: number })[] }

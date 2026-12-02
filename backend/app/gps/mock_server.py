@@ -41,13 +41,23 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
 }
 
 
+def _center() -> tuple[float, float]:
+    """Sun'iy mashinalar aylanadigan markaz: GPS_MOCK_CENTER="lat,lng" (test serverda — sinaladigan tuman markazi)."""
+    try:
+        lat, lng = (float(x) for x in os.environ.get("GPS_MOCK_CENTER", "").split(","))
+        return lat, lng
+    except ValueError:
+        return 40.51, 70.51  # «Test MFY-1» geozonasi markazi
+
+
 def _pos(uid: int) -> dict:
     if uid in STATE["pos"]:
         return STATE["pos"][uid]
     now = int(time.time())
     a = (now / 600 + uid % 7) % 1 * 2 * math.pi  # 10 daqiqada bir aylana
     r = 0.008 + (uid % 3) * 0.001
-    return {"t": now - 20, "x": round(70.51 + r * math.cos(a), 6), "y": round(40.51 + r * math.sin(a), 6),
+    lat, lng = _center()
+    return {"t": now - 20, "x": round(lng + r * math.cos(a), 6), "y": round(lat + r * math.sin(a), 6),
             "s": 18 + uid % 10, "c": int((math.degrees(a) + 360) % 360), "z": 0, "sc": 9}
 
 

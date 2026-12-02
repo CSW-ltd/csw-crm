@@ -11,14 +11,15 @@ import type { MapValue } from "@/components/MapEditor";
 
 const MapEditor = lazy(() => import("@/components/MapEditor"));
 
-export function LocationsTab({ onCount }: { onCount?: (n: number) => void }) {
+/** districtId — dispatch oynasida tanlangan tuman; berilmasa — xodimning barcha tumanlari. */
+export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) => void; districtId?: number }) {
   const { t } = useI18n();
   const [items, setItems] = useState<LocationQueueItem[] | null>(null);
   const [open, setOpen] = useState<LocationQueueItem | null>(null);
   const load = useCallback(async () => {
-    const r = await locationsApi.queue();
+    const r = await locationsApi.queue(districtId);
     setItems(r); onCount?.(r.length);
-  }, [onCount]);
+  }, [onCount, districtId]);
   useEffect(() => { load().catch(() => setItems([])); }, [load]);
   if (!items) return <Typography color="text.secondary">…</Typography>;
   return (

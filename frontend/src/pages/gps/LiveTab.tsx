@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, CircularProgress, List, ListItemButton, ListItemText, Paper, Stack, TextField, Typography } from "@mui/material";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
@@ -6,7 +6,7 @@ import { BOUNDARY_COLOR, STATE_COLOR, STICK_COLOR, vehicleState } from "@/compon
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
-import type { LiveData, MapLayers, PositionsEvent, VehicleTrackDay } from "@/types";
+import type { GpsScope, LiveData, MapLayers, PositionsEvent, VehicleTrackDay } from "@/types";
 
 const LiveMap = lazy(() => import("@/components/LiveMap"));  // Leaflet — alohida bo'lak
 const localDay = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
@@ -27,7 +27,7 @@ export function useAgo() {
  * Jonli xarita (GPS PR-C): tuman mashinalari (gps-worker har daqiqada SmartGPS'dan oladi, API socket orqali tarqatadi),
  * mahalla chegaralari va tayoqchalar, mashina bosilsa — kunlik iz. 5 daqiqadan ko'p yangilanish bo'lmasa — qizil banner.
  */
-export function LiveTab({ district }: { district: number }) {
+export function LiveTab({ scope, districtName }: { scope: GpsScope; districtName?: (id: number) => string }) {
   const { t, tErr } = useI18n();
   const ago = useAgo();
   const [data, setData] = useState<LiveData | null>(null);
@@ -38,16 +38,18 @@ export function LiveTab({ district }: { district: number }) {
   const [now, setNow] = useState(Date.now());
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
 
-  const load = useCallback(() => gpsApi.live(district).then(setData), [district]);
+  const key = scope.all_districts ? "all" : String(scope.district_id);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const load = useCallback(() => gpsApi.live(scope).then(setData), [key]);
   useEffect(() => {
     setData(null); setLayers(null); setSelected(null); setTrack(null);
     load().catch(fail);
-    gpsApi.map(district).then(setLayers).catch(fail);
+    gpsApi.map(scope).then(setLayers).catch(fail);
     const poll = window.setInterval(() => { load().catch(() => undefined); }, 60_000);  // zaxira: socket uzilsa ham
     const tick = window.setInterval(() => setNow(Date.now()), 5_000);
     const s = getSocket();
-    const onPos = (ev: PositionsEvent) => {
-      if (ev.district_id !== district) return;
+    const onPos = (ev: PositionsEvent) => {  // faqat tanlangan tuman(lar) mashinalari yangilanadi
+      if (!idsRef.current.has(ev.district_id)) return;
       const by = new Map(ev.items.map((p) => [p.vehicle_id, p]));
       setData((d) => d && { ...d, vehicles: d.vehicles.map((v) => {
         const p = by.get(v.id);
@@ -56,7 +58,10 @@ export function LiveTab({ district }: { district: number }) {
     };
     s.on("vehicle:positions", onPos);
     return () => { window.clearInterval(poll); window.clearInterval(tick); s.off("vehicle:positions", onPos); };
-  }, [district, load, fail]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, load, fail]);
+  const idsRef = useRef<Set<number>>(new Set());
+  idsRef.current = new Set(data?.district_ids ?? []);
 
   useEffect(() => {
     if (selected == null) { setTrack(null); return; }
@@ -111,7 +116,7 @@ export function LiveTab({ district }: { district: number }) {
                   <Box sx={{ width: 12, height: 12, borderRadius: "50%", flexShrink: 0, bgcolor: v.has_gps ? STATE_COLOR[st] : "transparent",
                     border: v.has_gps ? 0 : "2px solid #bdbdbd" }} />
                   <ListItemText primary={<span style={{ fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>{v.plate}</span>}
-                    secondary={<>{status}{v.driver_name && <><br />{t("live_driver")}: {v.driver_name}{v.driver_phone ? ` · ${v.driver_phone}` : ""}</>}</>} />
+                    secondary={<>{districtName && <>{districtName(v.district_id)}<br /></>}{status}{v.driver_name && <><br />{t("live_driver")}: {v.driver_name}{v.driver_phone ? ` · ${v.driver_phone}` : ""}</>}</>} />
                 </ListItemButton>
               );
             })}
@@ -126,7 +131,7 @@ export function LiveTab({ district }: { district: number }) {
             <Button size="small" onClick={() => setSelected(null)}>{t("live_hide_track")}</Button>
           </Stack>}
           <Suspense fallback={<Box sx={{ height: 560, display: "grid", placeItems: "center" }}><CircularProgress size={28} /></Box>}>
-            <LiveMap district={district} layers={layers} vehicles={vehicles} now={now} staleMs={staleMs} selected={selected}
+            <LiveMap viewKey={key} layers={layers} vehicles={vehicles} now={now} staleMs={staleMs} selected={selected}
               onSelect={setSelected} track={track} />
           </Suspense>
         </Stack>

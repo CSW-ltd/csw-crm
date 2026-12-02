@@ -26,18 +26,18 @@ function icon(state: VehicleState, course: number | null, selected: boolean): L.
 }
 
 /** Birinchi ma'lumotda (yoki tuman almashganda) xaritani mahallalar / mashinalar chegarasiga moslaydi. */
-function Fit({ layers, vehicles, district }: { layers: MapLayers | null; vehicles: LiveVehicle[]; district: number }) {
+function Fit({ layers, vehicles, viewKey }: { layers: MapLayers | null; vehicles: LiveVehicle[]; viewKey: string }) {
   const map = useMap();
-  const done = useRef<number | null>(null);
+  const done = useRef<string | null>(null);
   useEffect(() => {
-    if (done.current === district || !layers || layers.district_id !== district) return;
+    if (done.current === viewKey || !layers) return;
     const pts: [number, number][] = [];
     layers?.mahallas.forEach((m) => m.boundary.forEach((ring) => ring.forEach((p) => pts.push(ll(p)))));
     if (!pts.length) vehicles.forEach((v) => v.position && pts.push([v.position.lat, v.position.lng]));
     if (!pts.length) return;
-    done.current = district;
+    done.current = viewKey;
     map.fitBounds(L.latLngBounds(pts), { padding: [24, 24], maxZoom: 16 });
-  }, [map, layers, vehicles, district]);
+  }, [map, layers, vehicles, viewKey]);
   return null;
 }
 
@@ -68,11 +68,11 @@ function FlyTo({ v }: { v: LiveVehicle | null }) {
 }
 
 interface Props {
-  district: number; layers: MapLayers | null; vehicles: LiveVehicle[]; now: number; staleMs: number;
+  viewKey: string; layers: MapLayers | null; vehicles: LiveVehicle[]; now: number; staleMs: number;
   selected: number | null; onSelect: (id: number | null) => void; track: VehicleTrackDay | null; height?: number | string;
 }
 
-export default function LiveMap({ district, layers, vehicles, now, staleMs, selected, onSelect, track, height = 560 }: Props) {
+export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selected, onSelect, track, height = 560 }: Props) {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(12);
   const mahallaName = useMemo(() => new Map(layers?.mahallas.map((m) => [m.id, m.name]) ?? []), [layers]);
@@ -115,7 +115,7 @@ export default function LiveMap({ district, layers, vehicles, now, staleMs, sele
           );
         })}
         <Zoom onZoom={setZoom} />
-        <Fit layers={layers} vehicles={vehicles} district={district} />
+        <Fit layers={layers} vehicles={vehicles} viewKey={viewKey} />
         <FitTrack track={track} />
         {!track && <FlyTo v={sel} />}
       </MapContainer>

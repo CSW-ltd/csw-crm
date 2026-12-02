@@ -92,6 +92,7 @@ services:
     command: ["python", "-m", "app.gps.mock_server"]
     environment:
       APP_ENV: demo
+      GPS_MOCK_CENTER: ${GPS_MOCK_CENTER:-40.6415,72.2390}  # sun'iy mashinalar shu nuqta atrofida aylanadi (sukut — demo Asaka)
     networks: [internal]
     logging: *logging
 

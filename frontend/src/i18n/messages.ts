@@ -1466,6 +1466,7 @@ export const MESSAGES = {
   // Jonli xarita (GPS PR-C)
   gps_tab_live: ["Xarita (jonli)", "Карта (онлайн)", "Map (live)"],
   gps_district: ["Tuman", "Район", "District"],
+  gps_all_districts: ["Barcha tumanlarim ({n})", "Все мои районы ({n})", "All my districts ({n})"],
   live_vehicles: ["Mashinalar", "Машины", "Vehicles"],
   live_updated: ["Jonli · {ago} oldin", "Онлайн · {ago} назад", "Live · {ago} ago"],
   live_stale: ["GPS ma'lumoti kelmayapti — oxirgi yangilanish {ago} oldin", "Данные GPS не поступают — последнее обновление {ago} назад",
