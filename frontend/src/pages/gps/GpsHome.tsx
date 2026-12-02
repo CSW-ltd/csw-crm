@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Badge, Box, Button, Chip, CircularProgress, Divider, IconButton, ListItemText, Menu, MenuItem, Paper, Select, Stack, Tab, Tabs,
+import { Alert, Badge, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu, MenuItem, Stack, Tab, Tabs,
   TextField, Typography } from "@mui/material";
-import AddIcon from "@mui/icons-material/Add";
 import ArrowDownIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpIcon from "@mui/icons-material/ArrowUpward";
-import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import ExpandIcon from "@mui/icons-material/ExpandMore";
 import PrintIcon from "@mui/icons-material/Print";
 import { locationsApi, gpsApi, requestsApi } from "@/api/endpoints";
 import { LiveTab } from "./LiveTab";
+import { ScheduleSection } from "./ScheduleSection";
 import { LocationsTab } from "./LocationsTab";
 import { errorCode, errorMessage } from "@/api/client";
 import { OrderPaperDialog } from "@/components/OrderPaper";
@@ -19,7 +18,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
 import { useAppSelector } from "@/store";
-import type { DriverTask, GpsScope, RequestItem, ScheduleDay, ScheduleRow, VehicleOption } from "@/types";
+import type { DriverTask, GpsScope, RequestItem, VehicleOption } from "@/types";
 import { usePersisted } from "@/hooks/usePersisted";
 
 type GpsFilter = "new" | "today" | "repeat" | "overdue" | "all";
@@ -30,7 +29,6 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   all: () => true,
 };
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
-const localDay = (offset = 0) => { const d = new Date(Date.now() + 5 * 3600_000 + offset * 86_400_000); return d.toISOString().slice(0, 10); };
 
 /**
  * GPS xodimi: qizil kartalar (mashina biriktirilmagan, 72 soat timer, ovozli alert) → mashina tanlash (bugungi ish jadvalidan,
@@ -248,71 +246,4 @@ function AssignBar({ r, onDone, onError }: { r: DriverTask; onDone: (res: Driver
 /** «Barcha tumanlarim»da kartaning ustida tuman nomi. */
 function DistrictTag({ name }: { name: string }) {
   return <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 600, mb: 0.25 }}>{name}</Typography>;
-}
-
-function ScheduleSection({ district, title }: { district: number; title?: string }) {
-  const { t, tErr } = useI18n();
-  const [day, setDay] = useState(localDay());
-  const [data, setData] = useState<ScheduleDay | null>(null);
-  const [rows, setRows] = useState<ScheduleRow[]>([]);
-  const [busy, setBusy] = useState(false);
-  const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
-  const load = useCallback(async () => {
-    try { const d = await gpsApi.schedule(day, district); setData(d); setRows(d.rows); } catch (e) { fail(e); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, district]);
-  useEffect(() => { load(); }, [load]);
-
-  const set = (i: number, patch: Partial<ScheduleRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const used = new Set(rows.map((r) => r.vehicle_id));
-  const free = data?.vehicles.filter((v) => !used.has(v.id)) ?? [];
-  const add = () => free[0] && setRows((rs) => [...rs, { vehicle_id: free[0].id, driver_id: null, service: "legal", mahallas: null }]);
-  const save = async () => {
-    setBusy(true);
-    try { setRows(await gpsApi.saveSchedule(rows, day, district)); toast(t("saved")); } catch (e) { fail(e); } finally { setBusy(false); }
-  };
-  const copy = async () => {
-    setBusy(true);
-    try { setRows(await gpsApi.copySchedule(localDay(-1), district)); toast(t("sch_copied")); } catch (e) { fail(e); } finally { setBusy(false); }
-  };
-
-  return (
-    <Paper variant="outlined" sx={{ p: 2 }} id={`schedule-${district}`} data-schedule>
-      {title && <Typography variant="h6" sx={{ mb: 1.5 }}>{title}</Typography>}
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }} sx={{ mb: 2 }}>
-        <TextField size="small" type="date" label={t("sch_day")} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} />
-        <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>{t("sch_hint")}</Typography>
-        {day === localDay() && <Button id={`sch-copy-${district}`} onClick={copy} disabled={busy}>{t("sch_copy_yesterday")}</Button>}
-      </Stack>
-      {!data ? <CircularProgress size={24} /> : <Stack spacing={1}>
-        {rows.length === 0 && <Alert severity="info">{t("sch_empty")}</Alert>}
-        {rows.map((r, i) => (
-          <Box key={i} data-sch-row={i} sx={{ display: "grid", gap: 1, alignItems: "center",
-            gridTemplateColumns: { xs: "1fr 1fr", md: "170px 1fr 150px 1fr 40px" } }}>
-            <Select size="small" value={r.vehicle_id} onChange={(e) => set(i, { vehicle_id: Number(e.target.value) })}>
-              {data.vehicles.filter((v) => v.id === r.vehicle_id || !used.has(v.id)).map((v) =>
-                <MenuItem key={v.id} value={v.id}>{v.plate}</MenuItem>)}
-            </Select>
-            <Select size="small" displayEmpty value={r.driver_id ?? ""} onChange={(e) => set(i, { driver_id: e.target.value === "" ? null : Number(e.target.value) })}>
-              <MenuItem value="">{t("sch_no_driver")}</MenuItem>
-              {data.drivers.map((d) => <MenuItem key={d.id} value={d.id}
-                disabled={rows.some((x, j) => j !== i && x.driver_id === d.id)}>{d.full_name}</MenuItem>)}
-            </Select>
-            <Select size="small" value={r.service} onChange={(e) => set(i, { service: e.target.value as ScheduleRow["service"] })}>
-              <MenuItem value="legal">{t("svc_legal")}</MenuItem>
-              <MenuItem value="individual">{t("svc_individual")}</MenuItem>
-            </Select>
-            <TextField size="small" placeholder={t("sch_mahallas")} value={r.mahallas ?? ""} disabled={r.service === "legal"}
-              onChange={(e) => set(i, { mahallas: e.target.value })} inputProps={{ maxLength: 500 }} />
-            <IconButton aria-label={t("delete")} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}><DeleteIcon /></IconButton>
-          </Box>
-        ))}
-        <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
-          <Button startIcon={<AddIcon />} onClick={add} disabled={!free.length}>{t("sch_add")}</Button>
-          <Box sx={{ flex: 1 }} />
-          <Button id={`sch-save-${district}`} variant="contained" disableElevation onClick={save} disabled={busy}>{t("save")}</Button>
-        </Stack>
-      </Stack>}
-    </Paper>
-  );
 }

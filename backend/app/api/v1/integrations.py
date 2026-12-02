@@ -60,7 +60,14 @@ async def vehicle_positions(body: PositionsIn, _: None = Key, db: AsyncSession =
 
 @router.get("/schedule")
 async def get_schedule(district_id: int, day: date | None = None, _: None = Key, db: AsyncSession = DB) -> list[dict]:
-    return [schedule.row_out(r) for r in await schedule.day_rows(db, district_id, day or schedule.today())]
+    """mahallas — avvalgidek matn (tanlangan mahallalar nomi + izoh); mahalla_ids/mahalla_names — tuzilmali."""
+    names = await schedule.mahalla_map(db, district_id, active_only=False)
+    return [_compat(schedule.row_out(r, names)) for r in await schedule.day_rows(db, district_id, day or schedule.today())]
+
+
+def _compat(o: dict) -> dict:
+    o["mahallas"] = ", ".join([*o["mahalla_names"], *([o["mahallas"]] if o["mahallas"] else [])]) or None
+    return o
 
 
 class RowIn(BaseModel):
@@ -72,5 +79,7 @@ class RowIn(BaseModel):
 
 @router.put("/schedule")
 async def put_schedule(district_id: int, rows: list[RowIn], day: date | None = None, _: None = Key, db: AsyncSession = DB) -> list[dict]:
+    # Tashqi tizim matn yuboradi — save_day uni mahallalarga moslaydi (mahalla_ids berilmagan)
     saved = await schedule.save_day(db, None, district_id, day or schedule.today(), [r.model_dump() for r in rows])
-    return [schedule.row_out(r) for r in saved]
+    names = await schedule.mahalla_map(db, district_id, active_only=False)
+    return [_compat(schedule.row_out(r, names)) for r in saved]

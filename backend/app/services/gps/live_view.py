@@ -71,7 +71,8 @@ async def live(db: AsyncSession, user: User, district_ids: list[int]) -> dict:
         out.append({"id": v.id, "plate": v.plate, "model": v.model, "district_id": v.district_id, "has_gps": v.id in linked, "position": pos_out(pos.get(v.id)),
                     "driver_name": s.driver.full_name if s and s.driver else None,
                     "driver_phone": s.driver.phone if s and s.driver else None,
-                    "service": s.service if s else None, "mahallas": s.mahallas if s else None})
+                    "service": s.service if s else None, "mahallas": s.mahallas if s else None,
+                    "mahalla_ids": s.mahalla_ids if s else []})
     return {"district_ids": district_ids, "stale_after_s": int(STALE.total_seconds()), "vehicles": out}
 
 

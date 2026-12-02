@@ -70,3 +70,80 @@ def match_unit(units: dict[int, str], plate: str) -> int | None:
         if m:
             uid = _match_unit(units, m.group(1))
     return uid
+
+
+def split_mfy_names(text) -> list[str]:
+    """ТЕХ СВОДКА «Йўналиш» katagi / jadval izohi → mahalla nomlari (agentdagidek: har «МФЙ»dan keyin, «,», «;», «+», «/», « ва »).
+    «Наряд», «Юридик», «Захира» kabi so'zlar tashlab ketiladi."""
+    txt = re.sub(r"(МФЙ|мфй|Мфй|MFY)", r"\1\n", str(text or ""))
+    return [s.strip() for s in re.split(r"[\n;,+/]| ва |\s{3,}", txt) if is_mfy_name(s)]
+
+
+def resolve_mfy(keys, name) -> str | None:
+    """Nom → `keys` ichidagi mahalla kaliti (mfy_key). Avval aniq, keyin o'xshashlik (≥0.8, ikkinchisidan ≥0.05 farq) —
+    agentdagi resolve_mfy bilan bir xil. Raqamli mahallalar («Сарой-1» / «Сарой-2») hech qachon bir-biriga moslanmaydi;
+    raqam faqat bir tomonda bo'lsa — shu nomli mahalla yagona bo'lsagina. Topilmasa yoki noaniq — None."""
+    import difflib
+    k = mfy_key(name)
+    if not k:
+        return None
+    if k in keys:
+        return k
+    soft = lambda x: re.sub(r"[ОУ]", "У", re.sub(r"[ИЕЫ]", "И", x))  # noqa: E731
+    num = lambda x: re.sub(r"\D", "", x)  # noqa: E731
+    letters = lambda x: re.sub(r"\d", "", x)  # noqa: E731
+    same = [c for c in keys if letters(c) == letters(k)]
+    if len(same) == 1 and (not num(k) or not num(same[0])):
+        return same[0]
+    if len(same) > 1:
+        return None
+    best, best_r, second = None, 0.0, 0.0
+    for cand in keys:
+        if num(cand) != num(k):
+            continue
+        r = max(difflib.SequenceMatcher(None, k, cand).ratio(), difflib.SequenceMatcher(None, soft(k), soft(cand)).ratio())
+        if r > best_r:
+            best, best_r, second = cand, r, best_r
+        elif r > second:
+            second = r
+    return best if (best and best_r >= 0.8 and best_r - second >= 0.05) else None
+
+
+def match_plate(vehicles: dict[int, str], text) -> int | None:
+    """ТЕХ СВОДКА «Техника» katagi → CRM mashinasi. Katakda model ham bo'lishi mumkin («ISUZU 60 101 AB»):
+    avval odatiy moslash, keyin CRM raqami katak ichida yagona uchrasa."""
+    vid = match_unit(vehicles, text)
+    if vid is not None:
+        return vid
+    k = plate_key(text)
+    hits = [i for i, p in vehicles.items() if plate_key(p) and plate_key(p) in k]
+    return hits[0] if len(hits) == 1 else None
+
+
+_LAT = str.maketrans({"а": "a", "б": "b", "в": "v", "г": "g", "ғ": "g", "д": "d", "е": "e", "ё": "e", "ж": "j", "з": "z", "и": "i",
+                      "й": "y", "к": "k", "қ": "q", "л": "l", "м": "m", "н": "n", "о": "o", "ў": "o", "п": "p", "р": "r", "с": "s",
+                      "т": "t", "у": "u", "ф": "f", "х": "x", "ҳ": "h", "ц": "s", "ч": "c", "ш": "s", "щ": "s", "ъ": "", "ь": "",
+                      "ы": "i", "э": "e", "ю": "yu", "я": "ya"})
+
+
+def person_key(s) -> str:
+    """Ism-familiya (kirill yoki lotin) → solishtirish kaliti: lotin harflari, so'zlar alifbo tartibida."""
+    t = str(s or "").lower().translate(_LAT)
+    t = t.replace("sh", "s").replace("ch", "c").replace("o'", "o").replace("g'", "g").replace("ʻ", "").replace("'", "")
+    return " ".join(sorted(w for w in re.split(r"[^a-z]+", t) if len(w) > 1))
+
+
+def match_person(people: dict[int, str], name) -> int | None:
+    """ТЕХ СВОДКА «Ҳайдовчи» → CRM haydovchisi: aniq kalit yoki o'xshashlik ≥0.85 (yagona)."""
+    import difflib
+    k = person_key(name)
+    if not k:
+        return None
+    keys = {i: person_key(n) for i, n in people.items()}
+    exact = [i for i, v in keys.items() if v == k]
+    if len(exact) == 1:
+        return exact[0]
+    scored = sorted(((difflib.SequenceMatcher(None, k, v).ratio(), i) for i, v in keys.items() if v), reverse=True)
+    if scored and scored[0][0] >= 0.85 and (len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.05):
+        return scored[0][1]
+    return None

@@ -445,10 +445,22 @@ class WorkSchedule(TimestampMixin, Base):
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
     driver_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     service: Mapped[str] = mapped_column(String(12), default="legal")  # "legal" | "individual"
-    mahallas: Mapped[str | None] = mapped_column(String(500))
+    mahallas: Mapped[str | None] = mapped_column(String(500))  # izoh: ro'yxatda topilmagan mahalla nomlari / erkin matn (PR-D)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     vehicle: Mapped[Vehicle] = relationship()
     driver: Mapped[User | None] = relationship(foreign_keys=[driver_id])
+    mahalla_rows: Mapped[list["WorkScheduleMahalla"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+    @property
+    def mahalla_ids(self) -> list[int]:
+        return sorted(m.mahalla_id for m in self.mahalla_rows)
+
+
+class WorkScheduleMahalla(Base):
+    """Jadval qatori ↔ mahalla (ТЕХ СВОДКА o'rnida, PR-D). Bitta mahallaga bir nechta mashina biriktirilishi mumkin."""
+    __tablename__ = "work_schedule_mahallas"
+    work_schedule_id: Mapped[int] = mapped_column(ForeignKey("work_schedule.id", ondelete="CASCADE"), primary_key=True)
+    mahalla_id: Mapped[int] = mapped_column(ForeignKey("mahallas.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class VehiclePosition(Base):
@@ -775,7 +787,7 @@ class SituationRead(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
 ]
 
 

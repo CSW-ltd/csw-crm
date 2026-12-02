@@ -233,8 +233,10 @@ export interface OrderPaper {
 }
 export type Service = "legal" | "individual";
 export interface ScheduleRow { id?: number; vehicle_id: number; plate?: string; model?: string | null; driver_id: number | null;
-  driver_name?: string | null; service: Service; mahallas: string | null }
-export interface ScheduleDay { day: string; district_id: number; rows: ScheduleRow[];
+  driver_name?: string | null; service: Service;
+  /** izoh: ro'yxatda topilmagan nomlar / erkin matn */ mahallas: string | null;
+  mahalla_ids: number[]; mahalla_names?: string[] }
+export interface ScheduleDay { day: string; district_id: number; rows: ScheduleRow[]; mahallas: { id: number; name: string }[];
   vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[] }
 export interface VehicleOption { vehicle_id: number; plate: string; model: string | null; service: Service | null; driver_id: number | null;
   driver_name: string | null; distance_m: number | null; position_at: string | null; position_source: string | null; available: boolean }
@@ -447,3 +449,10 @@ export interface MapMahalla { id: number; name: string; district_id: number; bou
 export interface MapLayers { district_ids: number[]; mahallas: MapMahalla[]; sticks: MapStick[] }
 export interface VehicleTrackDay { vehicle_id: number; plate: string; day: string; points: [number, number, number | null, string][] }
 export interface PositionsEvent { district_id: number; items: (LivePosition & { vehicle_id: number })[] }
+
+// --- ТЕХ СВОДКА importi (GPS PR-D) ---
+export interface SvodkaRow { vehicle_id: number; plate: string; texnika: string; driver_id: number | null; driver_name: string | null;
+  driver_text: string | null; service: Service; mahalla_ids: number[]; mahalla_names: string[]; mahallas: string | null }
+export interface SvodkaDay { day: string; exists: boolean; rows: SvodkaRow[]; unknown_vehicles: string[]; unknown_drivers: string[];
+  unmatched_mahallas: string[] }
+export interface SvodkaPreview { district_id: number; days: SvodkaDay[] }

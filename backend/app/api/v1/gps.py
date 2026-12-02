@@ -4,17 +4,18 @@ import hashlib
 import json
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, require_perm, require_roles
+from app.core.errors import invalid
 from app.models import User
 from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, schedule
-from app.services.gps import live_view
+from app.services.gps import live_view, svodka
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -30,7 +31,8 @@ class ScheduleRowIn(BaseModel):
     vehicle_id: int
     driver_id: int | None = None
     service: str = Field("legal", pattern="^(legal|individual)$")
-    mahallas: str | None = Field(None, max_length=500)
+    mahallas: str | None = Field(None, max_length=500)  # izoh (topilmagan nomlar / erkin matn)
+    mahalla_ids: list[int] = Field(default_factory=list, max_length=300)
 
 
 class ScheduleIn(BaseModel):
@@ -45,7 +47,9 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
     day = day or schedule.today()
     vehicles = (await db.execute(select(Vehicle).where(Vehicle.district_id == d, Vehicle.is_active).order_by(Vehicle.plate))).scalars()
     drivers = (await db.execute(select(U).where(U.role == Role.driver, U.district_id == d, U.is_active).order_by(U.full_name))).scalars()
-    return {"day": day, "district_id": d, "rows": [schedule.row_out(r) for r in await schedule.day_rows(db, d, day)],
+    names = await schedule.mahalla_map(db, d)
+    return {"day": day, "district_id": d, "rows": [schedule.row_out(r, names) for r in await schedule.day_rows(db, d, day)],
+            "mahallas": [{"id": i, "name": n} for i, n in names.items()],
             "vehicles": [{"id": v.id, "plate": v.plate, "model": v.model} for v in vehicles],
             "drivers": [{"id": u.id, "full_name": u.full_name, "phone": u.phone} for u in drivers]}
 
@@ -55,7 +59,8 @@ async def put_schedule(body: ScheduleIn, day: date | None = None, district_id: i
                        db: AsyncSession = DB) -> list[dict]:
     d = _district(user, district_id)
     rows = await schedule.save_day(db, user, d, day or schedule.today(), [r.model_dump() for r in body.rows])
-    return [schedule.row_out(r) for r in rows]
+    names = await schedule.mahalla_map(db, d)
+    return [schedule.row_out(r, names) for r in rows]
 
 
 @router.post("/schedule/copy")
@@ -63,7 +68,34 @@ async def copy_schedule(from_day: date, day: date | None = None, district_id: in
                         db: AsyncSession = DB) -> list[dict]:
     d = _district(user, district_id)
     rows = await schedule.copy_day(db, user, d, day or schedule.today(), from_day)
-    return [schedule.row_out(r) for r in rows]
+    names = await schedule.mahalla_map(db, d)
+    return [schedule.row_out(r, names) for r in rows]
+
+
+# --- ТЕХ СВОДКА importi (o'tish davri): avval tekshirish, keyin tanlangan kunlarni yozish ---
+async def _svodka_file(file: UploadFile) -> bytes:
+    content = await file.read(svodka.MAX_BYTES + 1)
+    if len(content) > svodka.MAX_BYTES:
+        raise invalid("svodka_too_big", "Fayl 5 MB dan katta")
+    return content
+
+
+@router.post("/schedule/import/preview")
+async def svodka_preview(file: UploadFile = File(...), district_id: int | None = Query(None), user: User = Gps,
+                         db: AsyncSession = DB) -> dict:
+    """Dry-run: fayldagi kunlar, moslangan qatorlar, topilmagan mashina/mahalla/haydovchilar. Bazaga yozmaydi."""
+    return await svodka.analyze(db, _district(user, district_id), await _svodka_file(file))
+
+
+@router.post("/schedule/import/apply")
+async def svodka_apply(file: UploadFile = File(...), days: str = Form(..., max_length=4000), replace: bool = Form(False),
+                       district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Tanlangan kunlar (vergul bilan, YYYY-MM-DD). Jadvali bor kun faqat replace=true bilan almashtiriladi."""
+    try:
+        wanted = [date.fromisoformat(x.strip()) for x in days.split(",") if x.strip()]
+    except ValueError:
+        raise invalid("svodka_bad_days", "Kunlar noto'g'ri") from None
+    return await svodka.apply(db, user, _district(user, district_id), await _svodka_file(file), wanted, replace)
 
 
 @router.get("/requests", response_model=list[RequestOut])
