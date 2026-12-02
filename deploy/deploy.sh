@@ -43,7 +43,8 @@ health() {
 echo "→ $new rasmlari tortilmoqda"
 compose "$new" pull api web
 echo "→ ishga tushirilmoqda (eski: ${current:-—})"
-compose "$new" up -d --remove-orphans
+# api healthy bo'lmasa up xato qaytaradi (gps-worker uni kutadi) — to'xtamaymiz, quyidagi health tekshiruvi qaytaradi
+compose "$new" up -d --remove-orphans || echo "⚠ up to'liq tugamadi — health tekshirilmoqda" >&2
 
 if health "$new"; then
   [[ -n "$current" && "$current" != "$new" ]] && echo "$current" > "$PREV_FILE"

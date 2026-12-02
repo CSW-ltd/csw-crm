@@ -15,6 +15,12 @@ services:
       DATABASE_URL: mysql+aiomysql://${MYSQL_USER}:${MYSQL_PASSWORD}@${DB_HOST}:3306/${MYSQL_DATABASE}
       STORAGE_BACKEND: minio
       TZ: Asia/Tashkent
+    healthcheck:  # migratsiyalar (alembic) tugab, ilova javob bergandan keyin «healthy» — gps-worker shuni kutadi
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
     networks: [internal]
     logging: &logging
       driver: json-file
@@ -31,7 +37,9 @@ services:
       APP_VERSION: ${IMAGE_TAG}
       DATABASE_URL: mysql+aiomysql://${MYSQL_USER}:${MYSQL_PASSWORD}@${DB_HOST}:3306/${MYSQL_DATABASE}
       TZ: Asia/Tashkent
-    depends_on: [api]   # api migratsiyalarni qo'llaydi
+    depends_on:
+      api:
+        condition: service_healthy   # api migratsiyalarni qo'llaydi — worker yangi ustunlarni ko'rishi uchun kutadi
     cpus: 1.0
     mem_limit: 1g
     networks: [internal]

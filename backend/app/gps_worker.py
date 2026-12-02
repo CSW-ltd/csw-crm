@@ -113,6 +113,7 @@ async def live_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> No
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # har daqiqalik jonli so'rovlar jurnalni to'ldirmasin
     s = get_settings()
     if not s.gps_worker_enabled:
         log.warning("GPS_WORKER_ENABLED=false — worker hech narsa qilmaydi (konteyner to'xtamasligi uchun kutib turadi)")

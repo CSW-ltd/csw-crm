@@ -51,6 +51,12 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_SECURE: "false"
       TZ: Asia/Tashkent
+    healthcheck:  # migratsiyalar (alembic) tugab, ilova javob bergandan keyin «healthy» — gps-worker shuni kutadi
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
     depends_on:
       mysql:
         condition: service_healthy
@@ -69,7 +75,11 @@ services:
       APP_VERSION: ${IMAGE_TAG}
       DATABASE_URL: mysql+aiomysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}
       TZ: Asia/Tashkent
-    depends_on: [api, gps-mock]
+    depends_on:
+      api:
+        condition: service_healthy   # migratsiyalar tugagach
+      gps-mock:
+        condition: service_started
     cpus: 1.0
     mem_limit: 1g
     networks: [internal]
