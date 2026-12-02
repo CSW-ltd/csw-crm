@@ -5,7 +5,10 @@
 Har 30 soniyada: heartbeat (admin panelida «Worker ishlayapti») → token tekshiruvi (har soatda, yangi token — darhol; o'lsa
 zaxiraga o'tish va adminlarga ogohlantirish — app/gps/tokens.py) → sinxronlash kerak bo'lgan manbalar (yangi token, «Hozir
 sinxronlash», kunlik GPS_SYNC_TIME). API jarayoni SmartGPS'ga chiqmaydi — faqat bazaga belgi qo'yadi, worker bajaradi.
-Keyingi bosqichlarda jonli joylashuv va qamrov hisoblari ham shu yerga qo'shiladi."""
+Jonli joylashuv (PR-C, alohida aylanish): har 60 soniyada har bir ulangan manbadan mashinalarning oxirgi pozitsiyasi →
+vehicle_positions + vehicle_tracks (app/gps/live.py); kuniga bir marta 6 oydan eski izlar o'chiriladi. Sinxronlash uzoq
+davom etsa ham jonli joylashuv to'xtamaydi.
+Keyingi bosqichlarda qamrov hisoblari ham shu yerga qo'shiladi."""
 import asyncio
 import logging
 import signal
@@ -16,7 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core import secretbox
 from app.core.config import get_settings
 from app.db.base import utcnow
-from app.gps import tokens
+from app.gps import live, tokens
 from app.gps.sync import due, sync_source
 from app.models import AppSetting, GpsSource
 
@@ -68,6 +71,46 @@ async def tick(sessionmaker: async_sessionmaker, *, transport=None) -> int:
     return n
 
 
+async def live_tick(sessionmaker: async_sessionmaker, poller: live.LivePoller) -> int:
+    """Jonli aylanish: har bir faol, tokeni ishlaydigan manbadan oxirgi pozitsiyalar. Qaytaradi: yangi nuqtalar soni."""
+    async with sessionmaker() as db:
+        ids = [src.id for src in (await db.execute(select(GpsSource).where(GpsSource.is_active.is_(True))
+                                                   .order_by(GpsSource.id))).scalars() if tokens.candidates(src)]
+    n = 0
+    for sid in ids:
+        async with sessionmaker() as db:
+            try:
+                n += await poller.poll(db, await db.get(GpsSource, sid))
+            except Exception as e:  # noqa: BLE001 — bitta manba xatosi boshqalarini to'xtatmasin
+                log.warning("jonli %s: %s", sid, e)
+                await db.rollback()
+    return n
+
+
+async def live_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
+    poller = live.LivePoller()
+    purged_on = None
+    try:
+        while not stop.is_set():
+            try:
+                await live_tick(sessionmaker, poller)
+                today = utcnow().date()
+                if purged_on != today:
+                    async with sessionmaker() as db:
+                        k = await live.purge_tracks(db)
+                    purged_on = today
+                    if k:
+                        log.info("eski izlar o'chirildi: %s", k)
+            except Exception:
+                log.exception("jonli aylanish xatosi")
+            try:
+                await asyncio.wait_for(stop.wait(), live.POLL_EVERY.total_seconds())
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await poller.close()
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     s = get_settings()
@@ -89,7 +132,9 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    log.info("gps-worker ishga tushdi (kunlik sinxron %s)", s.gps_sync_time)
+    log.info("gps-worker ishga tushdi (kunlik sinxron %s, jonli joylashuv har %ss)", s.gps_sync_time,
+             int(live.POLL_EVERY.total_seconds()))
+    live_task = asyncio.create_task(live_loop(SessionLocal, stop))
     while not stop.is_set():
         try:
             await tick(SessionLocal)
@@ -99,6 +144,7 @@ async def main() -> None:
             await asyncio.wait_for(stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
+    await live_task
 
 
 if __name__ == "__main__":

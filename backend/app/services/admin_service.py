@@ -62,13 +62,20 @@ async def _check_district(db: AsyncSession, district_id: int | None) -> None:
 
 async def _resolve_districts(db: AsyncSession, actor: User, role: Role, district_id: int | None,
                              district_ids: list[int]) -> tuple[int | None, list[int]]:
-    """Rolga qarab: GPS/haydovchi — bitta tuman (majburiy); manager/yurist/operator — bir nechta; admin — yo'q."""
+    """Rolga qarab: haydovchi — bitta tuman (majburiy); GPS xodimi — asosiy tuman (majburiy) + qo'shimcha tumanlar;
+    manager/yurist/operator — bir nechta; admin — yo'q."""
     if role in SINGLE_DISTRICT_ROLES:
         if not district_id:
             raise invalid("district_required", "Haydovchi va GPS xodimi tumanga biriktirilishi shart")
         await _check_district(db, district_id)
         access.check_scope(actor, district_id)
-        return district_id, []
+        extra: list[int] = []
+        if role == Role.gps:
+            extra = sorted(set(district_ids) - {district_id})
+            for d in extra:
+                await _check_district(db, d)
+                access.check_scope(actor, d)
+        return district_id, extra
     if role in MULTI_DISTRICT_ROLES:
         ids = sorted(set(district_ids))
         for d in ids:

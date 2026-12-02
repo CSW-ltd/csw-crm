@@ -51,6 +51,24 @@ async def _overdue_watch() -> None:
         await asyncio.sleep(600)
 
 
+async def _live_feed() -> None:
+    """Har 15 soniyada: gps-worker (yoki haydovchi plansheti) yozgan yangi mashina pozitsiyalari → socket.io `vehicle:positions`.
+    Worker'da socket.io yo'q (Redis ishlatilmaydi) — shu sabab API bazadan o'qib, o'z mijozlariga tarqatadi."""
+    from app.db.session import SessionLocal
+    from app.realtime import emit_vehicle_positions
+    from app.services.gps.live_view import Feed
+    feed = Feed()
+    while True:
+        try:
+            async with SessionLocal() as db:
+                changed = await feed.changes(db)
+            for district_id, items in changed.items():
+                await emit_vehicle_positions(district_id, items)
+        except Exception:  # noqa: BLE001
+            log.exception("live feed failed")
+        await asyncio.sleep(15)
+
+
 def create_app(storage=None) -> FastAPI:
     s = get_settings()
     s.check_production()
@@ -60,9 +78,11 @@ def create_app(storage=None) -> FastAPI:
         app.state.storage = storage or (MemoryStorage() if s.storage_backend == "memory" else MinioStorage(s))
         purge = asyncio.create_task(_purge_situation_daily(app.state.storage))
         overdue = asyncio.create_task(_overdue_watch())
+        feed = asyncio.create_task(_live_feed())
         yield
         purge.cancel()
         overdue.cancel()
+        feed.cancel()
 
     app = FastAPI(title="CSW Chiqindi CRM API", version="0.1.0", lifespan=lifespan)
     app.add_exception_handler(AppError, app_error_handler)

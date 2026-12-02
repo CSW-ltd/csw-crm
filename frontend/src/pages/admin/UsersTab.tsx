@@ -59,9 +59,11 @@ export function UsersTab({ districts }: RefData) {
     if (!form) return;
     const single = SINGLE.includes(form.role), multi = MULTI.includes(form.role);
     const district_id = single && form.district_id !== "" ? form.district_id : null;
-    const district_ids = multi ? form.district_ids : [];
+    const extra = form.role === "gps";  // GPS xodimi: asosiy tuman + qo'shimcha tumanlar
+    const district_ids = multi ? form.district_ids : extra ? form.district_ids.filter((d) => d !== district_id) : [];
     const done = await run(() => form.id
-      ? adminApi.updateUser(form.id, { full_name: form.full_name, phone: form.phone || null, role: form.role, district_id, ...(multi ? { district_ids } : {}) })
+      ? adminApi.updateUser(form.id, { full_name: form.full_name, phone: form.phone || null, role: form.role, district_id,
+        ...(multi || extra ? { district_ids } : {}) })
       : adminApi.createUser({ username: form.username.trim().toLowerCase(), full_name: form.full_name, phone: form.phone || null, role: form.role,
         district_id, district_ids, password: form.password }),
     form.id || isAdmin ? t("saved") : t("sent_for_approval"));
@@ -131,7 +133,8 @@ export function UsersTab({ districts }: RefData) {
                     <Button size="small" color="error" disabled={busy} onClick={() => run(() => adminApi.rejectUser(u.id), t("saved"))}>{t("reject")}</Button>
                   </>}
                   {can("staff.edit") && <Button size="small" onClick={() => setForm({ id: u.id, username: u.username, full_name: u.full_name, phone: u.phone ?? "",
-                    role: u.role, district_id: u.district_id ?? "", district_ids: MULTI.includes(u.role) ? u.district_ids : [], password: "" })}>{t("edit")}</Button>}
+                    role: u.role, district_id: u.district_id ?? "", district_ids: MULTI.includes(u.role) ? u.district_ids : u.role === "gps" ? u.district_ids.filter((d) => d !== u.district_id) : [],
+                    password: "" })}>{t("edit")}</Button>}
                   {can("staff.view") && u.role !== "admin" && u.id !== me?.id && <Button size="small" onClick={() => setAccessFor(u)}>{t("access")}</Button>}
                   {can("staff.reset_password") && u.approval_status === "approved" && <Button size="small" onClick={() => setReset({ user: u, password: "" })}>{t("reset_password")}</Button>}
                   {isAdmin && u.role === "admin" && u.totp_enabled && u.id !== me?.id &&
@@ -158,8 +161,16 @@ export function UsersTab({ districts }: RefData) {
               {(formRoles.includes(form.role) ? formRoles : [...formRoles, form.role]).map((r) => <MenuItem key={r} value={r}>{roleLabel(r)}</MenuItem>)}
             </TextField>
             {single && <TextField id="f-district" select label={t("district")} value={form.district_id} required
-              onChange={(e) => setForm({ ...form, district_id: Number(e.target.value) })}>
+              onChange={(e) => setForm({ ...form, district_id: Number(e.target.value),
+                district_ids: form.district_ids.filter((d) => d !== Number(e.target.value)) })}>
               {activeDistricts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+            </TextField>}
+            {form.role === "gps" && <TextField id="f-districts-extra" select label={t("districts_extra")} value={form.district_ids}
+              SelectProps={{ multiple: true, renderValue: (v) => (v as number[]).map(dName).join(", ") }}
+              onChange={(e) => setForm({ ...form, district_ids: (e.target.value as unknown as number[]) })}>
+              {activeDistricts.filter((d) => d.id !== form.district_id).map((d) => <MenuItem key={d.id} value={d.id}>
+                <Checkbox size="small" checked={form.district_ids.includes(d.id)} /><ListItemText primary={d.name} />
+              </MenuItem>)}
             </TextField>}
             {multi && <TextField id="f-districts" select label={t("districts_many")} value={form.district_ids} required={!isAdmin}
               SelectProps={{ multiple: true, renderValue: (v) => (v as number[]).map(dName).join(", ") }}

@@ -2,8 +2,9 @@
 
 Xonalar:
   managers          — admin va manager
-  gps:{district_id} — shu tuman GPS xodimlari
+  gps:{district_id} — shu tuman GPS xodimlari (bir nechta tumanli xodim — har biriga)
   gps:all           — tumani belgilanmagan GPS xodimlari
+  live:{district_id} — jonli xarita: shu tuman GPS xodimlari va managerlari (admin — `admins` orqali)
   driver:{user_id}  — haydovchining o'zi
   user:{user_id}    — har bir xodimning shaxsiy xonasi
 """
@@ -39,10 +40,16 @@ async def connect(sid, environ, auth):
         # Vaziyat paneli: faqat o'z tumanlari hodisalari jonli keladi
         for d in await _user_districts(uid):
             await sio.enter_room(sid, f"sit:{d}")
+            if role == "manager":
+                await sio.enter_room(sid, f"live:{d}")
     elif role == "gps":
-        # Tuman foydalanuvchining o'zidan olinadi (mijoz yubormaydi) — yangi qizil karta jonli tushishi uchun
-        district = await _user_district(uid)
-        await sio.enter_room(sid, f"gps:{district}" if district else "gps:all")
+        # Tumanlar foydalanuvchining o'zidan olinadi (mijoz yubormaydi) — yangi qizil karta va jonli xarita uchun
+        districts = await _user_districts(uid)
+        for d in districts:
+            await sio.enter_room(sid, f"gps:{d}")
+            await sio.enter_room(sid, f"live:{d}")
+        if not districts:
+            await sio.enter_room(sid, "gps:all")
     elif role == "driver":
         await sio.enter_room(sid, f"driver:{uid}")
     elif role == "operator":
@@ -52,25 +59,15 @@ async def connect(sid, environ, auth):
     return True
 
 
-async def _user_district(uid) -> int | None:
+async def _user_districts(uid) -> list[int]:
+    """Xodim tumanlari: asosiy (users.district_id) + biriktirilganlar (user_districts)."""
     from app.db.session import SessionLocal
     from app.models import User
     try:
         async with SessionLocal() as db:
             u = await db.get(User, int(uid))
-            return u.district_id if u else None
-    except Exception:  # noqa: BLE001 — baza vaqtincha yo'q bo'lsa umumiy xonaga
-        return None
-
-
-async def _user_districts(uid) -> list[int]:
-    from sqlalchemy import select
-    from app.db.session import SessionLocal
-    from app.models import UserDistrict
-    try:
-        async with SessionLocal() as db:
-            return list((await db.execute(select(UserDistrict.district_id).where(UserDistrict.user_id == int(uid)))).scalars())
-    except Exception:  # noqa: BLE001
+            return u.district_ids if u else []
+    except Exception:  # noqa: BLE001 — baza vaqtincha yo'q bo'lsa
         return []
 
 
@@ -83,6 +80,11 @@ async def emit_request_updated(payload: dict) -> None:
 
 async def emit_driver_location(payload: dict) -> None:
     await sio.emit("driver:location", payload, room=["managers", "gps:all", f"gps:{payload['district_id']}"])
+
+
+async def emit_vehicle_positions(district_id: int, items: list[dict]) -> None:
+    """Jonli xarita: o'zgargan mashina pozitsiyalari — faqat shu tuman xonasi va adminlar."""
+    await sio.emit("vehicle:positions", {"district_id": district_id, "items": items}, room=[f"live:{district_id}", "admins"])
 
 
 async def emit_situation(payload: dict) -> None:

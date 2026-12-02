@@ -1,7 +1,7 @@
 """Barcha modellar shu yerdan import qilinadi (Alembic autogenerate ham shuni ishlatadi)."""
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Enum as SAEnum, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, false as sa_false, true as sa_true
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Enum as SAEnum, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, false as sa_false, true as sa_true
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -459,6 +459,21 @@ class VehiclePosition(Base):
     lng: Mapped[float] = mapped_column(Float)
     at: Mapped[datetime] = mapped_column(DateTime)
     source: Mapped[str] = mapped_column(String(20), default="monitoring")
+    speed: Mapped[float | None] = mapped_column(Float)    # km/s (GPS)
+    course: Mapped[int | None] = mapped_column(Integer)   # yo'nalish, gradus (0 — shimol)
+
+
+class VehicleTrack(Base):
+    """Mashina izi (GPS PR-C): gps-worker har daqiqada oxirgi xabarni yozadi (takror xabar yozilmaydi). 6 oydan eskisi o'chiriladi."""
+    __tablename__ = "vehicle_tracks"
+    __table_args__ = (Index("ix_vehicle_tracks_vehicle_at", "vehicle_id", "at"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    lat: Mapped[float] = mapped_column(Float)
+    lng: Mapped[float] = mapped_column(Float)
+    speed: Mapped[float | None] = mapped_column(Float)
+    course: Mapped[int | None] = mapped_column(Integer)
 
 
 # --- GPS dispatch (docs/plans/gps-dispatch.md): tashqi GPS tizimidan geozonalar, mahallalar, mashina bog'lanishi ---
@@ -760,7 +775,7 @@ class SituationRead(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "VehiclePosition", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
 ]
 
 

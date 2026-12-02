@@ -21,7 +21,7 @@ async def open_shift(db: AsyncSession, gps_user: User, driver_id: int, vehicle_i
         raise not_found("driver")
     if not vehicle or not vehicle.is_active:
         raise not_found("vehicle")
-    if gps_user.district_id and gps_user.district_id != driver.district_id:
+    if gps_user.role != Role.admin and driver.district_id not in gps_user.district_ids:
         raise forbidden("Faqat o'z tumaningiz haydovchilariga smena ochasiz")
     if driver.district_id != vehicle.district_id:
         raise invalid("district_mismatch", "Haydovchi va mashina bitta tumanga tegishli bo'lishi kerak")

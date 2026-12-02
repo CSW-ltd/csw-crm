@@ -3,10 +3,14 @@
     python -m app.gps.mock_server            # 0.0.0.0:8765
 
 Qo'llab-quvvatlaydi: login.html (token bilan redirect_uri'ga qaytaradi), token/login, token/list, core/search_items
-(avl_resource zl/zg bilan, avl_unit, avl_unit_group), resource/get_zone_data, core/logout. Har qanday boshqa svc — xato 5.
+(avl_resource zl/zg bilan, avl_unit — 0x400 flagi bilan oxirgi pozitsiya, avl_unit_group), resource/get_zone_data, core/logout.
+Har qanday boshqa svc — xato 5. Pozitsiya: STATE["pos"]da berilgan bo'lsa — o'sha; aks holda mashina «Test MFY-1» chegarasi
+bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun).
 Production'da ishga tushmaydi."""
 import json
+import math
 import os
+import time
 from urllib.parse import urlencode
 
 from starlette.applications import Starlette
@@ -30,9 +34,21 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     },
     "zgroups": {1: {"id": 1, "n": "Test МСП guruhi", "zns": [4]}, 2: {"id": 2, "n": "Test konteynerlar", "zns": [5]}},
     "units": {9001: "01 001 AAA (test)", 9002: "60 101 AB", 9003: "99 999 ZZZ"},
+    "pos": {},  # {unit_id: {"t", "x", "y", "s", "c"}} — testlar qat'iy pozitsiya beradi
     "unit_groups": {7001: {"id": 7001, "nm": "Test tumani mashinalari", "u": [9001, 9002]}},
     "calls": [],
+    "sids": set(),  # ochiq sessiyalar; testlar tozalasa — sessiya eskirgan (xato 1)
 }
+
+
+def _pos(uid: int) -> dict:
+    if uid in STATE["pos"]:
+        return STATE["pos"][uid]
+    now = int(time.time())
+    a = (now / 600 + uid % 7) % 1 * 2 * math.pi  # 10 daqiqada bir aylana
+    r = 0.008 + (uid % 3) * 0.001
+    return {"t": now - 20, "x": round(70.51 + r * math.cos(a), 6), "y": round(40.51 + r * math.sin(a), 6),
+            "s": 18 + uid % 10, "c": int((math.degrees(a) + 360) % 360), "z": 0, "sc": 9}
 
 
 def _resource() -> dict:
@@ -50,17 +66,22 @@ async def ajax(request: Request):
         t = STATE["tokens"].get(params.get("token"))
         if not t:
             return JSONResponse({"error": 4})
-        return JSONResponse({"eid": "mock-sid", "au": t["user"], "user": {"nm": t["user"]}})
+        sid = f"mock-sid-{len(STATE['calls'])}"
+        STATE["sids"].add(sid)
+        return JSONResponse({"eid": sid, "au": t["user"], "user": {"nm": t["user"]}})
     if svc == "token/list":
         return JSONResponse([{"h": h, "at": t["at"]} for h, t in STATE["tokens"].items()])
     if svc == "core/logout":
         return JSONResponse({"error": 0})
+    if form.get("sid") and form.get("sid") not in STATE["sids"]:
+        return JSONResponse({"error": 1})
     if svc == "core/search_items":
         typ = (params.get("spec") or {}).get("itemsType")
         if typ == "avl_resource":
             items = [_resource()]
         elif typ == "avl_unit":
-            items = [{"id": i, "nm": n} for i, n in STATE["units"].items()]
+            items = [{"id": i, "nm": n, **({"pos": _pos(i)} if int(params.get("flags") or 0) & 0x400 else {})}
+                     for i, n in STATE["units"].items()]
         elif typ == "avl_unit_group":
             items = list(STATE["unit_groups"].values())
         else:

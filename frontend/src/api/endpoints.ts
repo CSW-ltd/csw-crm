@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { LiveData, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
 export const locationsApi = {
@@ -16,15 +16,22 @@ export const notificationsApi = {
 };
 
 export const gpsApi = {
-  newRequests: () => api.get<DriverTask[]>("/gps/requests").then((r) => r.data),
+  newRequests: (district_id?: number) => api.get<DriverTask[]>("/gps/requests", { params: { district_id } }).then((r) => r.data),
   vehicleOptions: (requestId: number) =>
     api.get<{ customer_has_location: boolean; items: VehicleOption[] }>(`/gps/requests/${requestId}/vehicles`).then((r) => r.data),
   assign: (requestId: number, vehicle_id: number) => api.post<DriverTask>(`/gps/requests/${requestId}/assign`, { vehicle_id }).then((r) => r.data),
-  schedule: (day?: string) => api.get<ScheduleDay>("/gps/schedule", { params: { day } }).then((r) => r.data),
-  saveSchedule: (rows: ScheduleRow[], day?: string) => api.put<ScheduleRow[]>("/gps/schedule", {
-    rows: rows.map(({ vehicle_id, driver_id, service, mahallas }) => ({ vehicle_id, driver_id, service, mahallas })) }, { params: { day } })
+  schedule: (day?: string, district_id?: number) => api.get<ScheduleDay>("/gps/schedule", { params: { day, district_id } }).then((r) => r.data),
+  saveSchedule: (rows: ScheduleRow[], day?: string, district_id?: number) => api.put<ScheduleRow[]>("/gps/schedule", {
+    rows: rows.map(({ vehicle_id, driver_id, service, mahallas }) => ({ vehicle_id, driver_id, service, mahallas })) }, { params: { day, district_id } })
     .then((r) => r.data),
-  copySchedule: (from_day: string) => api.post<ScheduleRow[]>("/gps/schedule/copy", null, { params: { from_day } }).then((r) => r.data),
+  copySchedule: (from_day: string, district_id?: number) =>
+    api.post<ScheduleRow[]>("/gps/schedule/copy", null, { params: { from_day, district_id } }).then((r) => r.data),
+  // Jonli xarita (PR-C)
+  districts: () => api.get<{ id: number; name: string }[]>("/gps/districts").then((r) => r.data),
+  live: (district_id?: number) => api.get<LiveData>("/gps/live", { params: { district_id } }).then((r) => r.data),
+  /** Hajmi katta — server ETag beradi, brauzer keshi o'zgarmagan bo'lsa qayta yuklamaydi */
+  map: (district_id?: number) => api.get<MapLayers>("/gps/map", { params: { district_id } }).then((r) => r.data),
+  track: (vehicle_id: number, day?: string) => api.get<VehicleTrackDay>(`/gps/vehicles/${vehicle_id}/track`, { params: { day } }).then((r) => r.data),
 };
 
 export const authApi = {

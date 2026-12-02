@@ -8,6 +8,7 @@ import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import ExpandIcon from "@mui/icons-material/ExpandMore";
 import PrintIcon from "@mui/icons-material/Print";
 import { locationsApi, gpsApi, requestsApi } from "@/api/endpoints";
+import { LiveTab } from "./LiveTab";
 import { LocationsTab } from "./LocationsTab";
 import { errorCode, errorMessage } from "@/api/client";
 import { OrderPaperDialog } from "@/components/OrderPaper";
@@ -39,7 +40,7 @@ export function GpsHome() {
   const { t, tErr } = useI18n();
   const now = useNow();
   const sound = useAlertSound();
-  const [tab, setTab] = usePersisted<"red" | "yellow" | "schedule" | "locations">("gps.tab", "red");
+  const [tab, setTab] = usePersisted<"red" | "yellow" | "schedule" | "locations" | "live">("gps.tab", "red");
   const [locCount, setLocCount] = useState(0);
   useEffect(() => { locationsApi.queue().then((r) => setLocCount(r.length)).catch(() => undefined); }, []);
   const [red, setRed] = useState<DriverTask[]>([]);
@@ -49,12 +50,17 @@ export function GpsHome() {
   const [seenNow, setSeenNow] = useState<Set<number>>(new Set());
   const [paper, setPaper] = useState<number | null>(null);
   const user = useAppSelector((s) => s.auth.user);
+  // Bir nechta tumanli xodim (yoki manager/admin): tepada tuman tanlanadi; bitta tumanli — tanlash ko'rinmaydi
+  const [districts, setDistricts] = useState<{ id: number; name: string }[]>([]);
+  const [picked, setPicked] = usePersisted<number | null>("gps.district", null);
+  useEffect(() => { gpsApi.districts().then(setDistricts).catch(() => undefined); }, []);
+  const district = (picked != null && districts.some((d) => d.id === picked) ? picked : null) ?? user?.district_id ?? districts[0]?.id ?? null;
 
   const load = useCallback(async () => {
-    const [r, y] = await Promise.all([gpsApi.newRequests(),
-      requestsApi.list({ stage: "yellow", district_id: user?.district_id ?? undefined, limit: 200 })]);
+    const [r, y] = await Promise.all([gpsApi.newRequests(district ?? undefined),
+      requestsApi.list({ stage: "yellow", district_id: district ?? undefined, limit: 200 })]);
     setRed(r); setYellow(y.items); setLoaded(true);
-  }, [user?.district_id]);
+  }, [district]);
 
   useEffect(() => {
     load().catch(() => undefined);
@@ -89,12 +95,19 @@ export function GpsHome() {
     <Stack spacing={2}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} flexWrap="wrap" useFlexGap>
         <Typography variant="h5">{t("gps_title")}</Typography>
-        <SoundToggle on={sound.on} toggle={sound.toggle} />
+        <Stack direction="row" spacing={1} alignItems="center">
+          {districts.length > 1 && district != null && <TextField select size="small" id="gps-district" label={t("gps_district")} value={district}
+            onChange={(e) => setPicked(Number(e.target.value))} sx={{ minWidth: 200 }}>
+            {districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+          </TextField>}
+          <SoundToggle on={sound.on} toggle={sound.toggle} />
+        </Stack>
       </Stack>
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tab value="red" id="gps-tab-red" label={<Badge color="error" badgeContent={red.length} sx={{ pr: 1.5 }}>{t("gps_tab_red")}</Badge>} />
         <Tab value="yellow" id="gps-tab-yellow" label={<Badge color="warning" badgeContent={yellow.length} sx={{ pr: 1.5 }}>{t("gps_tab_yellow")}</Badge>} />
         <Tab value="schedule" id="gps-tab-schedule" label={t("gps_tab_schedule")} />
+        <Tab value="live" id="gps-tab-live" label={t("gps_tab_live")} />
         <Tab value="locations" id="gps-tab-locations" label={<Badge color="warning" badgeContent={locCount} sx={{ pr: 1.5 }}>{t("gps_tab_locations")}</Badge>} />
       </Tabs>
 
@@ -138,7 +151,8 @@ export function GpsHome() {
         ))}
       </Stack>}
 
-      {tab === "schedule" && <ScheduleSection />}
+      {tab === "schedule" && district != null && <ScheduleSection key={district} district={district} />}
+      {tab === "live" && district != null && <LiveTab key={district} district={district} />}
       {tab === "locations" && <LocationsTab onCount={setLocCount} />}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}
     </Stack>
@@ -217,7 +231,7 @@ function AssignBar({ r, onDone, onError }: { r: DriverTask; onDone: (res: Driver
 }
 
 /** Kunlik ish jadvali: mashina → haydovchi → xizmat turi (yuridik / jismoniy, mahallalar). GPS-monitoring ham shuni o'qiydi. */
-function ScheduleSection() {
+function ScheduleSection({ district }: { district: number }) {
   const { t, tErr } = useI18n();
   const [day, setDay] = useState(localDay());
   const [data, setData] = useState<ScheduleDay | null>(null);
@@ -225,9 +239,9 @@ function ScheduleSection() {
   const [busy, setBusy] = useState(false);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
   const load = useCallback(async () => {
-    try { const d = await gpsApi.schedule(day); setData(d); setRows(d.rows); } catch (e) { fail(e); }
+    try { const d = await gpsApi.schedule(day, district); setData(d); setRows(d.rows); } catch (e) { fail(e); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day]);
+  }, [day, district]);
   useEffect(() => { load(); }, [load]);
 
   const set = (i: number, patch: Partial<ScheduleRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -236,11 +250,11 @@ function ScheduleSection() {
   const add = () => free[0] && setRows((rs) => [...rs, { vehicle_id: free[0].id, driver_id: null, service: "legal", mahallas: null }]);
   const save = async () => {
     setBusy(true);
-    try { setRows(await gpsApi.saveSchedule(rows, day)); toast(t("saved")); } catch (e) { fail(e); } finally { setBusy(false); }
+    try { setRows(await gpsApi.saveSchedule(rows, day, district)); toast(t("saved")); } catch (e) { fail(e); } finally { setBusy(false); }
   };
   const copy = async () => {
     setBusy(true);
-    try { setRows(await gpsApi.copySchedule(localDay(-1))); toast(t("sch_copied")); } catch (e) { fail(e); } finally { setBusy(false); }
+    try { setRows(await gpsApi.copySchedule(localDay(-1), district)); toast(t("sch_copied")); } catch (e) { fail(e); } finally { setBusy(false); }
   };
 
   return (

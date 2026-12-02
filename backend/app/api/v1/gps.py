@@ -1,27 +1,29 @@
-"""GPS xodimi: kunlik ish jadvali, qizil kartalar (biriktirilmagan arizalar), mashina biriktirish va buyurtma varaqasi."""
+"""GPS xodimi: kunlik ish jadvali, qizil kartalar (biriktirilmagan arizalar), mashina biriktirish va buyurtma varaqasi,
+jonli xarita (PR-C). GPS xodimi bir nechta tumanga biriktirilishi mumkin — `district_id` doirada bo'lishi shart."""
+import hashlib
+import json
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, require_perm, require_roles
-from app.core.errors import invalid
 from app.models import User
 from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
-from app.services import assignment_service, locations, schedule
+from app.services import access, assignment_service, locations, schedule
+from app.services.gps import live_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
+Live = Depends(require_roles(Role.gps, Role.admin, Role.manager))  # jonli xarita — faqat o'qish
 
 
 def _district(user: User, district_id: int | None) -> int:
-    d = user.district_id or district_id
-    if not d:
-        raise invalid("district_required", "district_id kerak")
-    return d
+    """So'ralgan tuman (doirada bo'lishi shart) yoki xodimning asosiy tumani."""
+    return live_view.pick_district(user, district_id)
 
 
 class ScheduleRowIn(BaseModel):
@@ -68,7 +70,9 @@ async def copy_schedule(from_day: date, day: date | None = None, district_id: in
 async def new_requests(district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB):
     """Qizil kartalar: biriktirilmagan arizalar (yangisi tepada); `seen` — shu xodim ko'rganmi."""
     # Shartnomasiz korxonalar murojaatlari GPS'ga umuman ko'rinmaydi
-    rows = [r for r in await req_repo.new_in_district(db, user.district_id or district_id) if not r.customer.missing_fields]
+    if district_id:
+        access.check_scope(user, district_id)
+    rows = [r for r in await req_repo.new_in_district(db, district_id or user.district_id) if not r.customer.missing_fields]
     seen = await req_repo.seen_ids(db, user.id, [r.id for r in rows])
     out = []
     for r in rows:
@@ -102,3 +106,33 @@ async def location_queue(user: User = Locator, db: AsyncSession = DB) -> list[di
 async def location_confirm(customer_id: int, body: locations.ConfirmIn, user: User = Locator, db: AsyncSession = DB) -> dict:
     """«Tasdiqlash» yoki «O'zgartirish» (legal kiritganidan farq qilsa izoh majburiy) — nuqta + geofence majburiy."""
     return await locations.confirm(db, user, customer_id, body)
+
+
+# --- Jonli xarita (GPS PR-C): faqat bazadan o'qiydi, SmartGPS'ga gps-worker chiqadi ---
+@router.get("/districts")
+async def my_districts(user: User = Live, db: AsyncSession = DB) -> list[dict]:
+    """Tuman tanlash uchun: xodim doirasidagi faol tumanlar (admin — hammasi)."""
+    return await live_view.districts(db, user)
+
+
+@router.get("/live")
+async def live(district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
+    """Tuman mashinalari: oxirgi pozitsiya (tezlik, yo'nalish), GPS bog'langanmi, bugungi haydovchi."""
+    return await live_view.live(db, user, _district(user, district_id))
+
+
+@router.get("/map")
+async def map_layers(request: Request, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> Response:
+    """Mahalla chegaralari va tayoqchalar. Hajmi katta bo'lishi mumkin — ETag bilan (o'zgarmagan bo'lsa 304)."""
+    body = json.dumps(await live_view.map_layers(db, _district(user, district_id)), ensure_ascii=False, separators=(",", ":"))
+    etag = '"' + hashlib.sha1(body.encode()).hexdigest() + '"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
+
+
+@router.get("/vehicles/{vehicle_id}/track")
+async def vehicle_track(vehicle_id: int, day: date | None = None, user: User = Live, db: AsyncSession = DB) -> dict:
+    """Mashinaning bir kunlik izi (Toshkent kuni): [lat, lng, tezlik, vaqt]."""
+    return await live_view.track(db, user, vehicle_id, day)
