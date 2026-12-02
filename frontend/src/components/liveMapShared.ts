@@ -6,7 +6,7 @@ export const STATE_COLOR: Record<VehicleState, string> = { moving: "#2e7d32", st
 export const BOUNDARY_COLOR = "#1E6FD9";
 export const STICK_COLOR = "#6d4c41";
 
-/** offline — nuqta yo'q yoki eskirgan; moving — tezlik 3 km/s dan yuqori. */
+/** offline — nuqta yo'q yoki eskirgan; moving — tezlik 3 km/soat dan yuqori. */
 export function vehicleState(v: LiveVehicle, now: number, staleMs: number): VehicleState {
   const p = v.position;
   if (!p || now - Date.parse(p.at) > staleMs) return "offline";

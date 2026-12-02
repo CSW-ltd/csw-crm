@@ -459,7 +459,7 @@ class VehiclePosition(Base):
     lng: Mapped[float] = mapped_column(Float)
     at: Mapped[datetime] = mapped_column(DateTime)
     source: Mapped[str] = mapped_column(String(20), default="monitoring")
-    speed: Mapped[float | None] = mapped_column(Float)    # km/s (GPS)
+    speed: Mapped[float | None] = mapped_column(Float)    # km/soat (GPS)
     course: Mapped[int | None] = mapped_column(Integer)   # yo'nalish, gradus (0 — shimol)
 
 

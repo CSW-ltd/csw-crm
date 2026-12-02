@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Stack, Table, TableBody,
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Paper, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import EditIcon from "@mui/icons-material/EditOutlined";
 import HistoryIcon from "@mui/icons-material/History";
 import LinkIcon from "@mui/icons-material/Link";
+import MoreIcon from "@mui/icons-material/MoreVert";
 import SyncIcon from "@mui/icons-material/Sync";
 import { dispatchApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
@@ -27,6 +28,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
   const [form, setForm] = useState<Form | null>(null);
   const [paste, setPaste] = useState<{ id: number; slot: GpsSlot; token: string } | null>(null);
   const [log, setLog] = useState<{ src: GpsSourceRow; rows: GpsSyncLogRow[] } | null>(null);
+  const [menu, setMenu] = useState<{ el: HTMLElement; src: GpsSourceRow } | null>(null);
   const [busy, setBusy] = useState(false);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const load = useCallback(() => dispatchApi.sources().then(setData).catch(fail), [fail]);
@@ -120,33 +122,45 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                   g: s.groups, v: s.vehicles_linked })}</Typography>}
               {s.last_error && <Typography variant="caption" display="block" color="error">{s.last_error}</Typography>}
             </TableCell>
-            <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-              <Button size="small" variant={s.token_status === "ok" ? "text" : "contained"} disableElevation startIcon={<LinkIcon />}
-                onClick={() => connect(s)} disabled={!data.encryption_ready}>{t("gpsc_connect")}</Button>
-              <Button size="small" variant={s.backup_token_status === "invalid" ? "contained" : "text"} color={s.backup_token_status === "invalid" ? "warning" : "primary"}
-                disableElevation startIcon={<LinkIcon />} onClick={() => connect(s, "backup")} disabled={!data.encryption_ready} data-connect="backup">
-                {t("gpsc_connect_backup")}</Button>
-              <Tooltip title={t("gpsc_sync_now")}><span><IconButton size="small" disabled={s.token_status === "none" || s.sync_requested}
-                onClick={() => act(() => dispatchApi.sync(s.id))}><SyncIcon fontSize="small" /></IconButton></span></Tooltip>
-              <Tooltip title={t("gpsc_log")}><IconButton size="small" onClick={() => dispatchApi.log(s.id).then((rows) => setLog({ src: s, rows })).catch(fail)}>
-                <HistoryIcon fontSize="small" /></IconButton></Tooltip>
-              <Tooltip title={t("edit")}><IconButton size="small" onClick={() => setForm({ id: s.id, system: s.system, server: s.server, account: s.account,
-                backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "" })}><EditIcon fontSize="small" /></IconButton></Tooltip>
-              <Box>
-                <Button size="small" onClick={() => setPaste({ id: s.id, slot: "main", token: "" })} disabled={!data.encryption_ready}>{t("gpsc_paste")}</Button>
-                <Button size="small" onClick={() => setPaste({ id: s.id, slot: "backup", token: "" })} disabled={!data.encryption_ready}>{t("gpsc_paste_backup")}</Button>
-                {s.token_status !== "none" && <Button size="small" color="error" onClick={() => act(() => dispatchApi.clearToken(s.id))}>
-                  {t("gpsc_disconnect")} ({t("gpsc_main")})</Button>}
-                {s.backup_token_status !== "none" && <Button size="small" color="error" onClick={() => act(() => dispatchApi.clearToken(s.id, "backup"))}>
-                  {t("gpsc_disconnect")} ({t("gpsc_backup")})</Button>}
-                <Button size="small" onClick={() => act(() => dispatchApi.updateSource(s.id, { is_active: !s.is_active }))}>
-                  {s.is_active ? t("gpsc_pause") : t("gpsc_resume")}</Button>
-              </Box>
+            {/* Amallar: tez-tez kerakli tugmalar ko'rinadi, qolganlari «⋮» menyusida — jadval kengligiga sig'adi */}
+            <TableCell align="right" sx={{ width: 230 }}>
+              <Stack direction="row" spacing={0.25} justifyContent="flex-end" alignItems="center">
+                <Tooltip title={t("gpsc_sync_now")}><span><IconButton size="small" data-action="sync" disabled={s.token_status === "none" || s.sync_requested}
+                  onClick={() => act(() => dispatchApi.sync(s.id))}><SyncIcon fontSize="small" /></IconButton></span></Tooltip>
+                <Tooltip title={t("gpsc_log")}><IconButton size="small" onClick={() => dispatchApi.log(s.id).then((rows) => setLog({ src: s, rows })).catch(fail)}>
+                  <HistoryIcon fontSize="small" /></IconButton></Tooltip>
+                <Tooltip title={t("edit")}><IconButton size="small" data-action="edit" onClick={() => setForm({ id: s.id, system: s.system, server: s.server, account: s.account,
+                  backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "" })}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                <Tooltip title={t("more")}><IconButton size="small" data-action="more" onClick={(e) => setMenu({ el: e.currentTarget, src: s })}>
+                  <MoreIcon fontSize="small" /></IconButton></Tooltip>
+              </Stack>
+              <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                <Button size="small" variant={s.token_status === "ok" ? "text" : "contained"} disableElevation startIcon={<LinkIcon />}
+                  onClick={() => connect(s)} disabled={!data.encryption_ready}>{t("gpsc_connect")}</Button>
+                <Button size="small" variant={s.backup_token_status === "invalid" ? "contained" : "text"} color={s.backup_token_status === "invalid" ? "warning" : "primary"}
+                  disableElevation startIcon={<LinkIcon />} onClick={() => connect(s, "backup")} disabled={!data.encryption_ready} data-connect="backup">
+                  {t("gpsc_connect_backup")}</Button>
+              </Stack>
             </TableCell>
           </TableRow>)}
           {data && !data.sources.length && <TableRow><TableCell colSpan={6}><Typography color="text.secondary">{t("gpsc_empty")}</Typography></TableCell></TableRow>}
         </TableBody>
       </Table></TableContainer>
+      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}>
+        {menu && [
+          <MenuItem key="pm" disabled={!data?.encryption_ready} onClick={() => { setPaste({ id: menu.src.id, slot: "main", token: "" }); setMenu(null); }}>
+            {t("gpsc_paste")}</MenuItem>,
+          <MenuItem key="pb" disabled={!data?.encryption_ready} onClick={() => { setPaste({ id: menu.src.id, slot: "backup", token: "" }); setMenu(null); }}>
+            {t("gpsc_paste_backup")}</MenuItem>,
+          menu.src.token_status !== "none" && <MenuItem key="dm" sx={{ color: "error.main" }}
+            onClick={() => { act(() => dispatchApi.clearToken(menu.src.id)); setMenu(null); }}>{t("gpsc_disconnect")} ({t("gpsc_main")})</MenuItem>,
+          menu.src.backup_token_status !== "none" && <MenuItem key="db" sx={{ color: "error.main" }}
+            onClick={() => { act(() => dispatchApi.clearToken(menu.src.id, "backup")); setMenu(null); }}>{t("gpsc_disconnect")} ({t("gpsc_backup")})</MenuItem>,
+          <MenuItem key="pa" onClick={() => { act(() => dispatchApi.updateSource(menu.src.id, { is_active: !menu.src.is_active })); setMenu(null); }}>
+            {menu.src.is_active ? t("gpsc_pause") : t("gpsc_resume")}</MenuItem>,
+        ]}
+      </Menu>
 
       <Dialog open={!!form} onClose={() => setForm(null)} fullWidth maxWidth="xs">
         <DialogTitle>{form?.id ? t("gpsc_edit") : t("gpsc_add")}</DialogTitle>
