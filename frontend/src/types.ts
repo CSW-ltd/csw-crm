@@ -464,3 +464,28 @@ export interface SvodkaRow { vehicle_id: number; plate: string; texnika: string;
 export interface SvodkaDay { day: string; exists: boolean; rows: SvodkaRow[]; unknown_vehicles: string[]; unknown_drivers: string[];
   unmatched_mahallas: string[] }
 export interface SvodkaPreview { district_id: number; days: SvodkaDay[] }
+
+// --- GPS PR-E: MFY qamrovi va МСП/konteyner holati ---
+export interface CoverageCp { pct: number; same: boolean }
+export interface CoverageVehicleRow { vehicle_id: number; plate: string; has_gps: boolean; first_in: string | null; inside_s: number | null;
+  outside_s: number | null }
+export interface CoverageGroup { mahalla_id: number; name: string; total: number; computed: boolean; has_gps: boolean;
+  yesterday: number | null; checkpoints: (CoverageCp | null)[]; day: number | null; vehicles: CoverageVehicleRow[] }
+export interface CoverageData { day: string; district_id: number; checkpoints: string[]; workday: string; vmax: number;
+  computed_at: string | null; final: boolean; groups: CoverageGroup[];
+  kpi: { assigned: number; mahallas: number; unassigned: number; pct: number | null; full: number; no_gps: string[]; checkpoints: (number | null)[] } }
+export type StickStatus = "ok" | "prev" | "tez" | "yoq";
+export interface CoverageStick { id: number; name: string | null; coords: [number, number][]; width_m: number | null; status: StickStatus;
+  at: string | null; speed: number | null; near_m: number | null }
+export interface CoverageMahalla { mahalla_id: number; name: string; day: string; total: number; counts: Record<StickStatus, number>;
+  pct: number | null; boundary: [number, number][] | null; sticks: CoverageStick[]; history: { day: string; pct: number | null }[];
+  vehicles: string[]; computed_at: string | null }
+export type ObjectStatus = "ok" | "short" | "miss" | "wait" | "none";
+export interface ObjectStatusItem { id: number; kind: GpsObjectKind; name: string; group: string; mahalla: string | null; vehicles: string[];
+  status: ObjectStatus; entered: string | null; stay_s: number | null; by: string | null }
+export interface ObjectsStatusData { day: string; district_id: number; items: ObjectStatusItem[];
+  groups: ({ kind: GpsObjectKind; group: string; total: number } & Record<ObjectStatus, number>)[];
+  kpi: { msp: { total: number; ok: number }; kon: { total: number; ok: number }; miss: number; none: number };
+  rule: { vmax: number; min_s: number } }
+export interface CoverageSettings { vmax: number; checkpoints: string[]; workday: string; gap_s: number; obj_vmax: number; obj_min_s: number;
+  final_at: string }

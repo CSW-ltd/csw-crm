@@ -15,7 +15,7 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, mahalla_groups, schedule
-from app.services.gps import live_view, svodka
+from app.services.gps import coverage_view, live_view, svodka
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -124,6 +124,41 @@ async def svodka_apply(file: UploadFile = File(...), days: str = Form(..., max_l
     except ValueError:
         raise invalid("svodka_bad_days", "Kunlar noto'g'ri") from None
     return await svodka.apply(db, user, _district(user, district_id), await _svodka_file(file), wanted, replace)
+
+
+# --- MFY qamrovi va МСП/konteynerlar (PR-E): natijani gps-worker yozadi, bu yerda faqat o'qiladi ---
+@router.get("/coverage")
+async def coverage(day: date | None = None, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
+    """«Соатлик»: jadvaldagi mahallalar, nazorat soatlari foizlari (hafta boshidan davom etuvchi), mashina vaqtlari."""
+    return await coverage_view.hourly(db, _district(user, district_id), day or schedule.today())
+
+
+@router.get("/coverage/mahallas/{mahalla_id}")
+async def coverage_mahalla(mahalla_id: int, day: date | None = None, district_id: int | None = Query(None), user: User = Live,
+                           db: AsyncSession = DB) -> dict:
+    """Mahalla tafsiloti: tayoqchalar holati (xarita uchun koordinatalar bilan), 7 kunlik qamrov, biriktirilgan texnika."""
+    return await coverage_view.mahalla_detail(db, _district(user, district_id), mahalla_id, day or schedule.today())
+
+
+@router.get("/coverage/export")
+async def coverage_export(day: date | None = None, district_id: int | None = Query(None), user: User = Live,
+                          db: AsyncSession = DB) -> Response:
+    """«Соатлик» Excel (agent formatida, kirill) — tanlangan kun oyi, shu kungacha."""
+    from app.models import District
+    d = _district(user, district_id)
+    day = day or schedule.today()
+    dist = await db.get(District, d)
+    data = await coverage_view.export_month(db, d, dist.name if dist else str(d), day)
+    fname = f"qamrov-{day:%Y-%m}.xlsx"
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@router.get("/objects/status")
+async def objects_status(day: date | None = None, district_id: int | None = Query(None), user: User = Live,
+                         db: AsyncSession = DB) -> dict:
+    """МСП va konteynerlar: xizmat ko'rsatildi / qisqa / ko'rsatilmadi / kutilmoqda / biriktirilmagan; guruhlar bo'yicha."""
+    return await coverage_view.objects_status(db, _district(user, district_id), day or schedule.today())
 
 
 @router.get("/requests", response_model=list[RequestOut])

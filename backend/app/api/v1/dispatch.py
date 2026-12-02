@@ -10,7 +10,7 @@ from app.api.deps import DB, require_perm
 from app.core.errors import invalid
 from app.gps import tokens
 from app.models import User
-from app.services.gps import connections, importer
+from app.services.gps import connections, cov_settings, importer
 
 router = APIRouter(prefix="/dispatch", tags=["dispatch"])
 Import = Depends(require_perm("dispatch.import"))
@@ -77,6 +77,27 @@ class TokenIn(BaseModel):
 async def sources(user: User = Connect, db: AsyncSession = DB) -> dict:
     """Ulanishlar, token holati, oxirgi sinxronlash va worker holati (heartbeat)."""
     return await connections.overview(db)
+
+
+# --- PR-E: qamrov sozlamalari (tezlik chegarasi, nazorat soatlari, ish kuni, МСП/konteyner qoidasi) ---
+class CoverageSettingsIn(BaseModel):
+    vmax: float | None = None
+    checkpoints: list[str] | None = Field(default=None, max_length=8)
+    workday: str | None = Field(default=None, max_length=20)
+    gap_s: int | None = None
+    obj_vmax: float | None = None
+    obj_min_s: int | None = None
+    final_at: str | None = Field(default=None, max_length=5)
+
+
+@router.get("/coverage-settings")
+async def get_cov_settings(user: User = Connect, db: AsyncSession = DB) -> dict:
+    return await cov_settings.get(db)
+
+
+@router.put("/coverage-settings")
+async def put_cov_settings(body: CoverageSettingsIn, user: User = Connect, db: AsyncSession = DB) -> dict:
+    return await cov_settings.put(db, body.model_dump(exclude_none=True))
 
 
 @router.post("/sources")

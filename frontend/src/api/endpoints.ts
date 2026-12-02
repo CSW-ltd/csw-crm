@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { GpsScope, LiveData, MahallaGroup, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { GpsScope, LiveData, MahallaGroup, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
 export const locationsApi = {
@@ -25,6 +25,20 @@ export const gpsApi = {
     rows: rows.map(({ vehicle_id, driver_id, service, mahallas, mahalla_ids, object_ids }) => ({ vehicle_id, driver_id, service, mahallas,
       mahalla_ids: service === "individual" ? mahalla_ids : [], object_ids })) }, { params: { day, district_id } })
     .then((r) => r.data),
+  // MFY qamrovi va МСП/konteynerlar (PR-E)
+  coverage: (day: string, district_id: number) => api.get<CoverageData>("/gps/coverage", { params: { day, district_id } }).then((r) => r.data),
+  coverageMahalla: (id: number, day: string, district_id: number) =>
+    api.get<CoverageMahalla>(`/gps/coverage/mahallas/${id}`, { params: { day, district_id } }).then((r) => r.data),
+  coverageExport: async (day: string, district_id: number) => {
+    const r = await api.get<Blob>("/gps/coverage/export", { params: { day, district_id }, responseType: "blob", timeout: 120_000 });
+    const name = /filename="([^"]+)"/.exec(r.headers["content-disposition"] ?? "")?.[1] ?? "qamrov.xlsx";
+    const url = URL.createObjectURL(r.data);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+  objectsStatus: (day: string, district_id: number) =>
+    api.get<ObjectsStatusData>("/gps/objects/status", { params: { day, district_id } }).then((r) => r.data),
   // mahalla guruhlari (PR-E1)
   createMahallaGroup: (body: { name: string; mahalla_ids: number[] }, district_id: number) =>
     api.post<MahallaGroup>("/gps/mahalla-groups", body, { params: { district_id } }).then((r) => r.data),
@@ -346,6 +360,8 @@ export const dispatchApi = {
   updateSource: (id: number, body: { district_id?: number | null; unit_group?: string | null; account?: string; backup_account?: string | null;
     is_active?: boolean; templates?: Record<string, string | null> }) =>
     api.patch(`/dispatch/sources/${id}`, body).then((r) => r.data),
+  coverageSettings: () => api.get<CoverageSettings>("/dispatch/coverage-settings").then((r) => r.data),
+  saveCoverageSettings: (body: Partial<CoverageSettings>) => api.put<CoverageSettings>("/dispatch/coverage-settings", body).then((r) => r.data),
   connectUrl: (id: number, redirect: string) =>
     api.get<{ url: string }>(`/dispatch/sources/${id}/connect-url`, { params: { redirect } }).then((r) => r.data.url),
   setToken: (id: number, token: string, slot: GpsSlot = "main") =>

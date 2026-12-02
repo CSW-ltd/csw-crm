@@ -8,7 +8,8 @@ sinxronlash», kunlik GPS_SYNC_TIME). API jarayoni SmartGPS'ga chiqmaydi — faq
 Jonli joylashuv (PR-C, alohida aylanish): har 60 soniyada har bir ulangan manbadan mashinalarning oxirgi pozitsiyasi →
 vehicle_positions + vehicle_tracks (app/gps/live.py); kuniga bir marta 6 oydan eski izlar o'chiriladi. Sinxronlash uzoq
 davom etsa ham jonli joylashuv to'xtamaydi.
-Keyingi bosqichlarda qamrov hisoblari ham shu yerga qo'shiladi."""
+MFY qamrovi va МСП/konteyner tashriflari (PR-E, alohida aylanish, o'z sessiyasi bilan): har 5 daqiqada jadvaldagi mashinalar
+xabarlari → coverage_days / coverage_vehicles / object_visits (app/gps/coverage.py)."""
 import asyncio
 import logging
 import signal
@@ -19,7 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core import secretbox
 from app.core.config import get_settings
 from app.db.base import utcnow
-from app.gps import live, tokens
+from app.gps import coverage, live, tokens
 from app.gps.sync import due, sync_source
 from app.models import AppSetting, GpsSource
 
@@ -111,6 +112,24 @@ async def live_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> No
         await poller.close()
 
 
+async def coverage_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
+    runner = coverage.Runner(live.LivePoller())  # o'z sessiyalari — jonli so'rovlar bilan to'qnashmasin
+    try:
+        while not stop.is_set():
+            try:
+                n = await coverage.tick(sessionmaker, runner)
+                if n:
+                    log.info("qamrov: %s tuman-kun hisoblandi", n)
+            except Exception:
+                log.exception("qamrov aylanishi xatosi")
+            try:
+                await asyncio.wait_for(stop.wait(), coverage.EVERY.total_seconds())
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await runner.poller.close()
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # har daqiqalik jonli so'rovlar jurnalni to'ldirmasin
@@ -136,6 +155,7 @@ async def main() -> None:
     log.info("gps-worker ishga tushdi (kunlik sinxron %s, jonli joylashuv har %ss)", s.gps_sync_time,
              int(live.POLL_EVERY.total_seconds()))
     live_task = asyncio.create_task(live_loop(SessionLocal, stop))
+    cov_task = asyncio.create_task(coverage_loop(SessionLocal, stop))
     while not stop.is_set():
         try:
             await tick(SessionLocal)
@@ -146,6 +166,7 @@ async def main() -> None:
         except asyncio.TimeoutError:
             pass
     await live_task
+    await cov_task
 
 
 if __name__ == "__main__":

@@ -1,0 +1,87 @@
+"""Qamrov sozlamalari (PR-E): admin panelida o'zgartiriladi, `app_settings` («gps_coverage», JSON). Standart — Windows
+agentidagi qiymatlar (sozlama.ini: tezlik_chegarasi, nazorat_vaqtlari, ish_kuni, iz_uzilishi_soniya)."""
+import json
+import re
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import invalid
+from app.models import AppSetting
+
+KEY = "gps_coverage"
+DEFAULTS = {
+    "vmax": 15,                 # tayoqcha shu tezlikdan sekin o'tilsa — «o'tilgan» (km/soat)
+    "checkpoints": ["09:00", "10:00", "12:00", "15:00", "18:00"],
+    "workday": "07:00-18:00",   # hududdan tashqari / ichida vaqt shu oraliqda
+    "gap_s": 600,               # bundan uzun GPS uzilishi — iz segmenti emas
+    "obj_vmax": 5,              # МСП / konteyner: doira ichida shu tezlikdan sekin
+    "obj_min_s": 60,            # ... kamida shuncha soniya turish — «xizmat ko'rsatildi»
+    "final_at": "10:05",        # kun yakuni ertasi shu vaqtda qotiriladi
+}
+_HM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def hm(s: str) -> tuple[int, int]:
+    m = _HM.match(s.strip())
+    if not m:
+        raise ValueError(s)
+    return int(m.group(1)), int(m.group(2))
+
+
+def window(s: str) -> tuple[tuple[int, int], tuple[int, int]]:
+    a, b = re.split(r"\s*[-–]\s*", s.strip())
+    return hm(a), hm(b)
+
+
+async def get(db: AsyncSession) -> dict:
+    row = await db.get(AppSetting, KEY)
+    out = dict(DEFAULTS)
+    if row:
+        try:
+            out.update({k: v for k, v in json.loads(row.value).items() if k in DEFAULTS})
+        except (ValueError, AttributeError):
+            pass
+    return out
+
+
+def clean(data: dict) -> dict:
+    out = {}
+    try:
+        if "vmax" in data:
+            out["vmax"] = float(data["vmax"])
+            assert 1 <= out["vmax"] <= 60
+        if "obj_vmax" in data:
+            out["obj_vmax"] = float(data["obj_vmax"])
+            assert 0 <= out["obj_vmax"] <= 30
+        if "obj_min_s" in data:
+            out["obj_min_s"] = int(data["obj_min_s"])
+            assert 0 <= out["obj_min_s"] <= 3600
+        if "gap_s" in data:
+            out["gap_s"] = int(data["gap_s"])
+            assert 60 <= out["gap_s"] <= 7200
+        if "checkpoints" in data:
+            cps = sorted({"%02d:%02d" % hm(x) for x in data["checkpoints"]})
+            assert 1 <= len(cps) <= 8
+            out["checkpoints"] = cps
+        if "workday" in data:
+            (h0, m0), (h1, m1) = window(data["workday"])
+            assert (h0, m0) < (h1, m1)
+            out["workday"] = "%02d:%02d-%02d:%02d" % (h0, m0, h1, m1)
+        if "final_at" in data:
+            out["final_at"] = "%02d:%02d" % hm(data["final_at"])
+    except (AssertionError, ValueError, TypeError):
+        raise invalid("gps_bad_settings", "Qamrov sozlamalari noto'g'ri") from None
+    return out
+
+
+async def put(db: AsyncSession, data: dict) -> dict:
+    cur = await get(db)
+    cur.update(clean(data))
+    v = json.dumps(cur, separators=(",", ":"))
+    row = await db.get(AppSetting, KEY)
+    if row:
+        row.value = v
+    else:
+        db.add(AppSetting(key=KEY, value=v))
+    await db.commit()
+    return cur

@@ -626,6 +626,57 @@ class GpsObject(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class CoverageDay(Base):
+    """MFY qamrovi (PR-E): tuman × kun × mahalla — worker har 5 daqiqada yozadi, ertasi 10:05 da yakunlanadi (final).
+    sticks JSON: {"ok": {geozona_id: t_epoch}, "tez": {geozona_id: km/soat}, "near": {geozona_id: m}} — geozona_id CRM'dagi.
+    Nazorat soati foizlari o'qishda «ok» vaqtlaridan hisoblanadi (hafta boshidan davom etuvchi)."""
+    __tablename__ = "coverage_days"
+    __table_args__ = (UniqueConstraint("district_id", "day", "mahalla_id", name="uq_coverage_days_district_day_mahalla"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    day: Mapped[date] = mapped_column(Date, index=True)
+    mahalla_id: Mapped[int] = mapped_column(ForeignKey("mahallas.id", ondelete="CASCADE"), index=True)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    n_ok: Mapped[int] = mapped_column(Integer, default=0)
+    sticks: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    vehicle_ids: Mapped[str] = mapped_column(String(500), default="[]")  # JSON
+    has_gps: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    computed_at: Mapped[datetime] = mapped_column(DateTime)
+    final: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+
+
+class CoverageVehicle(Base):
+    """Mashina × kun (PR-E): ish kunida hududdan tashqari vaqt, har mahallaga birinchi kirgan vaqt va ichida bo'lgan vaqt."""
+    __tablename__ = "coverage_vehicles"
+    __table_args__ = (UniqueConstraint("day", "vehicle_id", name="uq_coverage_vehicles_day_vehicle"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    has_gps: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    points: Mapped[int] = mapped_column(Integer, default=0)
+    outside_s: Mapped[int | None] = mapped_column(Integer)
+    first_in: Mapped[str] = mapped_column(Text, default="{}")  # JSON {mahalla_id: t_epoch}
+    inside_s: Mapped[str] = mapped_column(Text, default="{}")  # JSON {mahalla_id: soniya}
+    computed_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ObjectVisit(Base):
+    """МСП / konteyner tashrifi (PR-E): kun bo'yicha eng yaxshi tashrif — biriktirilgan mashina doiraga kirib, tezlik ≤5 km/soat
+    bilan kamida 1 daqiqa turgan bo'lsa ok=True (aks holda «qisqa»). Kirmagan bo'lsa — yozuv yo'q."""
+    __tablename__ = "object_visits"
+    __table_args__ = (UniqueConstraint("day", "object_id", name="uq_object_visits_day_object"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    object_id: Mapped[int] = mapped_column(ForeignKey("gps_objects.id", ondelete="CASCADE"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    entered_at: Mapped[datetime] = mapped_column(DateTime)
+    stay_s: Mapped[int] = mapped_column(Integer, default=0)
+    ok: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    computed_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class MahallaGroup(TimestampMixin, Base):
     """GPS xodimi tuzgan mahallalar to'plami (masalan «1-marshrut»): «+ MFY» oynasida bitta belgi bilan qo'shiladi (PR-E1)."""
     __tablename__ = "mahalla_groups"
@@ -839,7 +890,7 @@ class SituationRead(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "ObjectVisit", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
 ]
 
 

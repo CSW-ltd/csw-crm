@@ -153,6 +153,23 @@ class WialonClient:
         res = await self.call("core/search_items", {"spec": spec, "force": 1, "flags": flags, "from": 0, "to": 0})
         return res.get("items", []) or []
 
+    async def messages(self, unit_id: int, t_from: int, t_to: int) -> list[tuple]:
+        """Obyekt xabarlari (pozitsiyali) [(t, x lng, y lat, s km/soat)] vaqt tartibida — agentdagi bilan bir xil so'rov.
+        Yuklangan xabarlar sessiyadan darhol tushiriladi (messages/unload — GPS ma'lumoti o'zgarmaydi)."""
+        res = await self.call("messages/load_interval", {"itemId": unit_id, "timeFrom": t_from, "timeTo": t_to,
+                                                         "flags": 1, "flagsMask": 65281, "loadCount": 0xFFFFFFFF})
+        try:
+            await self.call("messages/unload", {}, retries=1)
+        except GpsError:
+            pass
+        out = []
+        for m in (res or {}).get("messages", []) if isinstance(res, dict) else []:
+            p = m.get("pos")
+            if p and p.get("x") and p.get("y") and m.get("t") is not None:
+                out.append((int(m["t"]), float(p["x"]), float(p["y"]), float(p.get("s", 0) or 0)))
+        out.sort()
+        return out
+
     async def zone_data(self, resource_id: int, ids: list[int]) -> list[dict]:
         out: list[dict] = []
         for i in range(0, len(ids), 500):

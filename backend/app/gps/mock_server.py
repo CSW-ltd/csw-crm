@@ -3,7 +3,8 @@
     python -m app.gps.mock_server            # 0.0.0.0:8765
 
 Qo'llab-quvvatlaydi: login.html (token bilan redirect_uri'ga qaytaradi), token/login, token/list, core/search_items
-(avl_resource zl/zg/rep bilan, avl_unit — 0x400 flagi bilan oxirgi pozitsiya, avl_unit_group), resource/get_zone_data, report/get_report_data, core/logout.
+(avl_resource zl/zg/rep bilan, avl_unit — 0x400 flagi bilan oxirgi pozitsiya, avl_unit_group), resource/get_zone_data, report/get_report_data,
+messages/load_interval (+unload), core/logout.
 Har qanday boshqa svc — xato 5. Pozitsiya: STATE["pos"]da berilgan bo'lsa — o'sha; aks holda mashina «Test MFY-1» chegarasi
 bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun).
 Production'da ishga tushmaydi."""
@@ -63,20 +64,36 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     "units": {9001: "01 001 AAA (test)", 9002: "60 101 AB", 9003: "99 999 ZZZ"},
     "pos": {},  # {unit_id: {"t", "x", "y", "s", "c"}} — testlar qat'iy pozitsiya beradi
     "unit_groups": {7001: {"id": 7001, "nm": "Test tumani mashinalari", "u": [9001, 9002]}},
+    "messages": {},  # {unit_id: [{"t", "pos": {"x", "y", "s"}}]} — testlar beradi; yo'q bo'lsa sun'iy iz (har 30 s)
+    "synthetic_messages": True,
     "calls": [],
     "sids": set(),  # ochiq sessiyalar; testlar tozalasa — sessiya eskirgan (xato 1)
 }
 
 
+def _pos_at(uid: int, t: int) -> dict:
+    a = (t / 600 + uid % 7) % 1 * 2 * math.pi  # 10 daqiqada bir aylana
+    r = 0.008 + (uid % 3) * 0.001
+    lat, lng = _center()
+    return {"t": t, "x": round(lng + r * math.cos(a), 6), "y": round(lat + r * math.sin(a), 6),
+            "s": 18 + uid % 10, "c": int((math.degrees(a) + 360) % 360), "z": 0, "sc": 9}
+
+
 def _pos(uid: int) -> dict:
     if uid in STATE["pos"]:
         return STATE["pos"][uid]
+    return _pos_at(uid, int(time.time()) - 20)
+
+
+def _messages(uid: int, t0: int, t1: int) -> list[dict]:
+    if uid in STATE["messages"]:
+        return [m for m in STATE["messages"][uid] if t0 <= m["t"] <= t1]
+    if not STATE["synthetic_messages"] or uid not in STATE["units"]:
+        return []
     now = int(time.time())
-    a = (now / 600 + uid % 7) % 1 * 2 * math.pi  # 10 daqiqada bir aylana
-    r = 0.008 + (uid % 3) * 0.001
-    lat, lng = _center()
-    return {"t": now - 20, "x": round(lng + r * math.cos(a), 6), "y": round(lat + r * math.sin(a), 6),
-            "s": 18 + uid % 10, "c": int((math.degrees(a) + 360) % 360), "z": 0, "sc": 9}
+    t0, t1 = max(t0, now - 86400), min(t1, now)
+    return [{"t": t, "pos": {k: p[k] for k in ("x", "y", "s", "c")}} for t in range(t0 - t0 % 30, t1 + 1, 30)
+            if t >= t0 for p in [_pos_at(uid, t)]][:5000]
 
 
 def _resource() -> dict:
@@ -116,6 +133,11 @@ async def ajax(request: Request):
         else:
             items = []
         return JSONResponse({"items": items, "totalItemsCount": len(items)})
+    if svc == "messages/load_interval":
+        msgs = _messages(int(params.get("itemId") or 0), int(params.get("timeFrom") or 0), int(params.get("timeTo") or 0))
+        return JSONResponse({"count": len(msgs), "messages": msgs})
+    if svc == "messages/unload":
+        return JSONResponse({})
     if svc == "report/get_report_data":
         return JSONResponse([STATE["reports"][i] for i in params.get("col") or [] if i in STATE["reports"]])
     if svc == "resource/get_zone_data":
