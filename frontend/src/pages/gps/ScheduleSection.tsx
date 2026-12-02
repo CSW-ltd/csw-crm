@@ -35,7 +35,8 @@ function toLines(d: ScheduleDay): Line[] {
   });
 }
 
-const MODE_COLOR: Record<Mode, string> = { individual: "#2e7d32", legal: "#1d4f9a", off: "#9e9e9e" };
+// mavzu ranglari — yorug' va qorong'i mavzuda ham o'qiladi
+const MODE_COLOR: Record<Mode, string> = { individual: "success.main", legal: "info.main", off: "text.disabled" };
 
 /**
  * Kunlik ish jadvali (bitta tuman) — v3 wireframe «Jadval» ko'rinishida: T/r · Davlat raqami · Haydovchi · Mahallalar · Holat.
@@ -99,7 +100,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
 
   const status = (l: Line) => l.mode === "off" ? { label: t("sch_st_off"), color: MODE_COLOR.off }
     : l.mode === "legal" ? { label: t("sch_st_legal"), color: MODE_COLOR.legal }
-    : l.mahalla_ids.length ? { label: t("sch_st_assigned"), color: MODE_COLOR.individual } : { label: t("sch_st_unassigned"), color: "#c62828" };
+    : l.mahalla_ids.length ? { label: t("sch_st_assigned"), color: MODE_COLOR.individual } : { label: t("sch_st_unassigned"), color: "error.main" };
   const popLine = lines.find((l) => l.vehicle_id === pop?.vid) ?? null;
 
   return (
@@ -115,7 +116,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_v3")}</Typography>
       {data && mahallas.length > 0 && unassigned.length > 0 && <Box data-unassigned={unassigned.length}
-        sx={{ mb: 1.5, p: 1.25, borderRadius: 1, bgcolor: "#fff8e1", border: "1px solid #ffe08a", fontSize: 14 }}>
+        sx={{ mb: 1.5, p: 1.25, borderRadius: 1, bgcolor: (th) => alpha(th.palette.warning.main, 0.12), border: 1, borderColor: "warning.main", fontSize: 14 }}>
         {t("sch_unassigned_lead")} <b>{unassigned.map((m) => m.name).join(", ")}</b>
       </Box>}
       {data && mahallas.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>{t("sch_no_mahalla_list")}</Alert>}
@@ -132,7 +133,9 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                 const st = status(l);
                 return (
                   <TableRow key={l.vehicle_id} data-sch-row={l.plate} data-changed={changed(l) || undefined}
-                    sx={{ "& td": { verticalAlign: "top", bgcolor: changed(l) ? "#fffbea" : undefined }, opacity: l.mode === "off" ? 0.7 : 1 }}>
+                    sx={{ "& td": { verticalAlign: "top", bgcolor: (th) => changed(l) ? alpha(th.palette.warning.main, 0.12) : undefined },
+                      "& td:first-of-type": { boxShadow: (th) => changed(l) ? `inset 3px 0 0 ${th.palette.warning.main}` : undefined },
+                      opacity: l.mode === "off" ? 0.7 : 1 }}>
                     <TableCell sx={{ color: "text.secondary" }}>{n + 1}</TableCell>
                     <TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap" }}>{l.plate}</TableCell>
                     <TableCell>
@@ -275,7 +278,7 @@ function SvodkaDialog({ district, title, onClose, onDone }: { district: number; 
                   {d.rows.map((r) => <Typography key={r.vehicle_id} variant="body2">
                     <b style={{ fontFamily: "ui-monospace, monospace" }}>{r.plate}</b> · {t(`svc_${r.service}`)}
                     {r.driver_name ? ` · ${r.driver_name}` : ""}{r.mahalla_names.length ? ` · ${r.mahalla_names.join(", ")}` : ""}
-                    {r.mahallas && <span style={{ color: "#ed6c02" }}> · {t("sch_note", { text: r.mahallas })}</span>}</Typography>)}
+                    {r.mahallas && <Box component="span" sx={{ color: "warning.main" }}> · {t("sch_note", { text: r.mahallas })}</Box>}</Typography>)}
                   {d.unknown_vehicles.length > 0 && <Alert severity="warning" sx={{ mt: 1 }}>{t("svk_unknown_vehicles")}: {d.unknown_vehicles.join(", ")}</Alert>}
                   {d.unmatched_mahallas.length > 0 && <Alert severity="warning" sx={{ mt: 1 }}>{t("svk_unmatched_mahallas")}: {d.unmatched_mahallas.join(", ")}</Alert>}
                   {d.unknown_drivers.length > 0 && <Alert severity="info" sx={{ mt: 1 }}>{t("svk_unknown_drivers")}: {d.unknown_drivers.join(", ")}</Alert>}
