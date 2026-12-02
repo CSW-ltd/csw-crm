@@ -7,7 +7,8 @@ Qo'llab-quvvatlaydi: login.html (token bilan redirect_uri'ga qaytaradi), token/l
 messages/load_interval (+unload), report/exec_report (+select_result_rows, cleanup_result), core/search_item,
 core/logout.
 Har qanday boshqa svc — xato 5. Pozitsiya: STATE["pos"]da berilgan bo'lsa — o'sha; aks holda mashina «Test MFY-1» chegarasi
-bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun).
+bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun) — faqat sun'iy ish kunida (07:00–15:00, tushlik 12:00–12:30),
+qolgan vaqtda garajda turadi (texnika smenasi va turib qolish hisoblari haqiqatga yaqin bo'lishi uchun).
 Production'da ishga tushmaydi."""
 import json
 import math
@@ -75,12 +76,24 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
 }
 
 
+WORK = (7 * 60, 15 * 60)    # sun'iy ish kuni (Toshkent vaqti, daqiqa): shu oraliqda aylanib yuradi
+LUNCH = (12 * 60, 12 * 60 + 30)  # tushlik — joyida to'xtaydi; qolgan vaqtda garajda turadi (smena tugashi aniqlanishi uchun)
+
+
 def _pos_at(uid: int, t: int) -> dict:
-    a = (t / 600 + uid % 7) % 1 * 2 * math.pi  # 10 daqiqada bir aylana
+    m = (t + 5 * 3600) % 86400 // 60
     r = 0.008 + (uid % 3) * 0.001
     lat, lng = _center()
+    if not WORK[0] <= m < WORK[1]:  # garaj — aylananing 07:00/15:00 dagi nuqtasi (soat boshida burchak 0): sakrash yo'q
+        return {"t": t, "x": round(lng + r, 6), "y": round(lat, 6), "s": 0, "c": 0, "z": 0, "sc": 9}
+    if LUNCH[0] <= m < LUNCH[1]:
+        t = t - (m - LUNCH[0]) * 60  # tushlik boshlangan nuqtada turadi
+        speed = 0
+    else:
+        speed = 18 + uid % 10
+    a = (t / 600 + uid % 7) % 1 * 2 * math.pi  # 10 daqiqada bir aylana
     return {"t": t, "x": round(lng + r * math.cos(a), 6), "y": round(lat + r * math.sin(a), 6),
-            "s": 18 + uid % 10, "c": int((math.degrees(a) + 360) % 360), "z": 0, "sc": 9}
+            "s": speed, "c": int((math.degrees(a) + 360) % 360), "z": 0, "sc": 9}
 
 
 def _pos(uid: int) -> dict:
