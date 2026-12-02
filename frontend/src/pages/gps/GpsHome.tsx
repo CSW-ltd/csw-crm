@@ -161,9 +161,13 @@ export function GpsHome() {
         ))}
       </Stack>}
 
-      {tab === "schedule" && sel != null && (sel === "all"
-        ? <Stack spacing={2}>{districts!.map((d) => <ScheduleSection key={d.id} district={d.id} title={d.name} />)}</Stack>
-        : <ScheduleSection key={sel} district={sel} />)}
+      {/* Ish jadvali 7 ustunli — sahifa ramkasidan (900 px) chiqib, ekran eniga yoyiladi */}
+      {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ position: "relative", left: "50%", transform: "translateX(-50%)",
+        width: "min(calc(100vw - 32px), 1680px)" }}>
+        {sel === "all"
+          ? <Stack spacing={2}>{districts!.map((d) => <ScheduleSection key={d.id} district={d.id} title={d.name} />)}</Stack>
+          : <ScheduleSection key={sel} district={sel} />}
+      </Box>}
       {tab === "live" && scope && <LiveTab key={String(sel)} scope={scope} districtName={many ? dName : undefined} />}
       {tab === "locations" && sel != null && <LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} />}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}

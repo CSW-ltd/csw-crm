@@ -45,6 +45,10 @@ function toLines(d: ScheduleDay): Line[] {
 const MODE_COLOR: Record<Mode, string> = { individual: "success.main", legal: "info.main", off: "text.disabled" };
 const KIND_COLOR: Record<GpsObjectKind, "error" | "warning"> = { msp: "error", kon: "warning" };
 
+/** Chapda qotirilgan ustunlar (T/r, Davlat raqami): jadval yonga surilsa ham mashina raqami ko'rinadi. */
+const STICK = (left: number) => ({ position: "sticky", left, zIndex: 2 }) as const;
+const EDGE = { borderRight: 1, borderRightColor: "divider" } as const;
+
 type Pop = { el: HTMLElement; vid: number; kind: "mfy" | GpsObjectKind };
 
 /**
@@ -194,23 +198,26 @@ export function ScheduleSection({ district, title }: { district: number; title?:
       {data && objects.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }} data-no-objects>{t("sch_no_objects")}</Alert>}
       {!data ? <CircularProgress size={24} /> : lines.length === 0 ? <Alert severity="info">{t("sch_no_vehicles")}</Alert> : <>
         <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
-          <Table size="small" sx={{ minWidth: 1100 }}>
-            <TableHead><TableRow sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
-              <TableCell sx={{ width: 44 }}>{t("sch_col_n")}</TableCell><TableCell sx={{ width: 120 }}>{t("sch_col_plate")}</TableCell>
-              <TableCell sx={{ width: 200 }}>{t("live_driver")}</TableCell><TableCell>{t("sch_col_mahallas")}</TableCell>
-              <TableCell sx={{ width: 170 }}>{t("sch_col_msp")}</TableCell><TableCell sx={{ width: 190 }}>{t("sch_col_kon")}</TableCell>
-              <TableCell sx={{ width: 180 }}>{t("sch_col_status")}</TableCell>
+          <Table size="small" sx={{ minWidth: 1040 }}>
+            <TableHead><TableRow sx={{ "& th": { fontWeight: 700, bgcolor: "background.paper",
+              backgroundImage: (th) => `linear-gradient(${th.palette.action.hover}, ${th.palette.action.hover})` } }}>
+              <TableCell sx={{ width: 44, ...STICK(0) }}>{t("sch_col_n")}</TableCell>
+              <TableCell sx={{ width: 120, ...STICK(44), ...EDGE }}>{t("sch_col_plate")}</TableCell>
+              <TableCell sx={{ width: 180 }}>{t("live_driver")}</TableCell><TableCell sx={{ minWidth: 200 }}>{t("sch_col_mahallas")}</TableCell>
+              <TableCell sx={{ width: 190 }}>{t("sch_col_msp")}</TableCell><TableCell sx={{ width: 220 }}>{t("sch_col_kon")}</TableCell>
+              <TableCell sx={{ width: 160 }}>{t("sch_col_status")}</TableCell>
             </TableRow></TableHead>
             <TableBody>
               {lines.map((l, n) => {
                 const st = status(l);
                 return (
                   <TableRow key={l.vehicle_id} data-sch-row={l.plate} data-changed={changed(l) || undefined}
-                    sx={{ "& td": { verticalAlign: "top", bgcolor: (th) => changed(l) ? alpha(th.palette.warning.main, 0.12) : undefined },
+                    sx={{ "& td": { verticalAlign: "top", bgcolor: "background.paper", // qotirilgan ustunlar ostidan matn ko'rinmasin — fon shaffof emas
+                      backgroundImage: (th) => changed(l) ? `linear-gradient(${alpha(th.palette.warning.main, 0.12)}, ${alpha(th.palette.warning.main, 0.12)})` : "none" },
                       "& td:first-of-type": { boxShadow: (th) => changed(l) ? `inset 3px 0 0 ${th.palette.warning.main}` : undefined },
                       opacity: l.mode === "off" ? 0.7 : 1 }}>
-                    <TableCell sx={{ color: "text.secondary" }}>{n + 1}</TableCell>
-                    <TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap" }}>{l.plate}</TableCell>
+                    <TableCell sx={{ color: "text.secondary", ...STICK(0) }}>{n + 1}</TableCell>
+                    <TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap", ...STICK(44), ...EDGE }}>{l.plate}</TableCell>
                     <TableCell>
                       <Select size="small" fullWidth displayEmpty value={l.driver_id ?? ""} disabled={l.mode === "off"}
                         onChange={(e) => set(l.vehicle_id, { driver_id: e.target.value === "" ? null : Number(e.target.value) })}>
