@@ -52,7 +52,7 @@ def clean(data: dict) -> dict:
             assert 1 <= out["vmax"] <= 60
         if "obj_vmax" in data:
             out["obj_vmax"] = float(data["obj_vmax"])
-            assert 0 <= out["obj_vmax"] <= 30
+            assert 1 <= out["obj_vmax"] <= 30  # 0 — turgan mashina GPS'i ham 1–3 km/soat ko'rsatadi, xizmat sanalmay qoladi
         if "obj_min_s" in data:
             out["obj_min_s"] = int(data["obj_min_s"])
             assert 0 <= out["obj_min_s"] <= 3600

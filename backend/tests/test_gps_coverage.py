@@ -180,7 +180,7 @@ async def test_coverage_settings(world, client_factory):
     assert s["vmax"] == 15 and s["checkpoints"] == ["09:00", "10:00", "12:00", "15:00", "18:00"]
     r = await admin.put("/api/v1/dispatch/coverage-settings", json={"vmax": 12, "checkpoints": ["9:00", "18:00", "13:30"]})
     assert r.status_code == 200 and (r.json()["vmax"], r.json()["checkpoints"]) == (12, ["09:00", "13:30", "18:00"])
-    for bad in ({"vmax": 0}, {"workday": "18:00-07:00"}, {"checkpoints": ["25:00"]}):
+    for bad in ({"vmax": 0}, {"obj_vmax": 0}, {"workday": "18:00-07:00"}, {"checkpoints": ["25:00"]}):
         r = await admin.put("/api/v1/dispatch/coverage-settings", json=bad)
         assert r.status_code == 422 and r.json()["error"]["code"] == "gps_bad_settings", bad
     assert (await gps.get("/api/v1/dispatch/coverage-settings")).status_code == 403
