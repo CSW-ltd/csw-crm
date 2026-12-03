@@ -22,15 +22,16 @@ import { InvoicesTab, OrderFormsTab } from "./InvoicesTab";
 import { UsersTab } from "./UsersTab";
 import { VehiclesTab } from "./VehiclesTab";
 import { GeozonesTab } from "./GeozonesTab";
+import { GpsWatchTab } from "./GpsWatchTab";
 
-const TABS = ["stats", "situation", "appeals", "companies", "contracts", "orderforms", "invoices", "payments", "customers", "users", "districts", "vehicles", "geozones", "settings"] as const;
+const TABS = ["stats", "situation", "gpswatch", "appeals", "companies", "contracts", "orderforms", "invoices", "payments", "customers", "users", "districts", "vehicles", "geozones", "settings"] as const;
 type TabId = (typeof TABS)[number];
 
 export interface RefData { regions: Region[]; districts: District[]; reload: () => Promise<void>; canWrite: boolean }
 
 // Yorliq → uni ko'rsatadigan ruxsat ("admin" — faqat admin)
 const TAB_PERM: Record<TabId, string[] | "admin"> = {
-  situation: "admin", stats: ["stats.view"], appeals: ["appeals.view", "orders.view", "requests.view"], customers: ["customers.view"], companies: ["accounting.view"], contracts: ["customers.contract", "accounting.payments"], orderforms: ["accounting.payments"], invoices: ["accounting.payments"], payments: ["accounting.payments"], users: ["staff.view"], districts: "admin",
+  situation: "admin", gpswatch: "admin", stats: ["stats.view"], appeals: ["appeals.view", "orders.view", "requests.view"], customers: ["customers.view"], companies: ["accounting.view"], contracts: ["customers.contract", "accounting.payments"], orderforms: ["accounting.payments"], invoices: ["accounting.payments"], payments: ["accounting.payments"], users: ["staff.view"], districts: "admin",
   vehicles: ["vehicles.view"], geozones: ["dispatch.import"], settings: ["settings.view", "settings.radius_edit"],
 };
 
@@ -44,6 +45,7 @@ export function AdminHome() {
   const statsOnly = role === "legal" || role === "accountant";
   const tabs = TABS.filter((x) => (x === "companies" ? statsOnly : x === "customers" ? !statsOnly : true))
     .filter((x) => x === "situation" ? role === "admin" || role === "manager" || role === "accountant"  // o'z tumanlari
+      : x === "gpswatch" ? role === "admin" || role === "manager"  // GPS nazorat (PR-G3) — manager o'z tumanlari
       : TAB_PERM[x] === "admin" ? role === "admin" : (TAB_PERM[x] as string[]).some(can));
   const [newContract, setNewContract] = useState(false);
   const loc = useLocation();
@@ -85,6 +87,7 @@ export function AdminHome() {
       {newContract && <ContractWizard districts={districts} onClose={() => setNewContract(false)} />}
       {tab === "situation" && <SituationTab {...ref} />}
       {tab === "stats" && <StatsTab {...ref} />}
+      {tab === "gpswatch" && <GpsWatchTab />}
       {tab === "appeals" && <OrdersTab {...ref} />}
       {tab === "customers" && <AdminCompaniesTab {...ref} />}
       {tab === "companies" && <CompaniesTab {...ref} />}

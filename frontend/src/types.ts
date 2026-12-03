@@ -501,6 +501,12 @@ export interface CoveragePanel { day: string; district_id: number; workday: stri
   timeline: { start: number; end: number; rows: { vehicle_id: number; plate: string; has_gps: boolean; segs: [number, number, SegState][] }[] };
   sticks: { mahalla_id: number; name: string; total: number; ok: string[]; tez: string[]; yoq: string[] }[] }
 
+// --- GPS PR-G3: tumanlar solishtiruvi ---
+export interface GpsCompareRow { district_id: number; name: string; pct: number | null; yesterday: number | null;
+  week: { day: string; pct: number | null }[]; vehicles: number; went: number; alerts: number; no_gps: number; unassigned: number;
+  idle: number; computed_at: string | null; stale: boolean; assigned: number }
+export interface GpsCompare { day: string; districts: GpsCompareRow[] }
+
 // --- GPS PR-G1: ogohlantirishlar ---
 export type GpsAlertKind = "no_entry" | "cov_same" | "out_long" | "no_gps";
 export interface GpsAlertItem { id: number; kind: GpsAlertKind; district_id: number; day: string; vehicle_id: number | null;

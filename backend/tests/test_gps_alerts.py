@@ -191,3 +191,38 @@ async def test_alert_settings(world, client_factory):
 @pytest.fixture(autouse=True)
 def _mock(fresh_mock):  # noqa: F811
     yield
+
+
+async def test_compare(world, client_factory, sessionmaker):
+    """«GPS nazorat» (PR-G3): admin/manager — tumanlar solishtiruvi; GPS xodimi — rad."""
+    admin, gps, manager = await client_factory("admin"), await client_factory("gps"), await client_factory("manager")
+    a, mid, _, _ = await _setup(admin, sessionmaker, world)
+    _day_track()
+    runner = coverage.Runner(LivePoller(transport=T))
+    async with sessionmaker() as db:
+        await runner.run_day(db, a, MON, utc(MON, 18, 15))
+    await runner.poller.close()
+    r = await admin.get("/api/v1/gps/compare", params={"day": MON.isoformat()})
+    assert r.status_code == 200
+    ds = r.json()["districts"]
+    assert [d["district_id"] for d in ds] == [a]  # faqat GPS ulangan tumanlar
+    d = ds[0]
+    assert (d["pct"], d["vehicles"], d["went"], d["alerts"], d["no_gps"], d["assigned"]) == (50.0, 1, 1, 4, 0, 1)
+    assert [w["pct"] for w in d["week"]] == [None] * 6 + [50.0] and d["yesterday"] is None and d["stale"] is False
+    assert (await manager.get("/api/v1/gps/compare", params={"day": MON.isoformat()})).json()["districts"][0]["district_id"] == a
+    assert (await gps.get("/api/v1/gps/compare")).status_code == 403
+    # manager tuman paneli — faqat o'qish (ochiq), «Ko'rdim» — rad
+    assert (await manager.get("/api/v1/gps/coverage/panel", params={"day": MON.isoformat(), "district_id": a})).status_code == 200
+
+
+def test_week_pcts():
+    """Hafta davomi: seshanba qiymati dushanba o'tilgan tayoqchalari bilan; yangi hafta — noldan."""
+    from datetime import date, datetime
+    from app.models import CoverageDay
+    from app.services.gps.compare_view import _week_pcts
+    mk = lambda d, ok: CoverageDay(mahalla_id=1, day=d, sticks=json.dumps({"ok": {str(k): 1 for k in ok}}),  # noqa: E731
+                                   computed_at=datetime(2026, 1, 1))
+    sun, mon, tue, nxt = date(2026, 3, 8), date(2026, 3, 9), date(2026, 3, 10), date(2026, 3, 16)
+    rows = [mk(sun, [1, 2, 3, 4]), mk(mon, [1]), mk(tue, [2]), mk(nxt, [3])]
+    assert _week_pcts(rows, {1: {1, 2, 3, 4}}, [sun, mon, tue, nxt, date(2026, 3, 11)]) == {
+        sun: 100.0, mon: 25.0, tue: 50.0, nxt: 25.0, date(2026, 3, 11): None}

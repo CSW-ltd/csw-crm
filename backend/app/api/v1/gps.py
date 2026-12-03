@@ -15,11 +15,12 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, mahalla_groups, schedule
-from app.services.gps import alerts_view, coverage_view, live_view, panel_view, svodka, texnika_view
+from app.services.gps import alerts_view, compare_view, coverage_view, live_view, panel_view, svodka, texnika_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
 Live = Depends(require_roles(Role.gps, Role.admin, Role.manager))  # jonli xarita — faqat o'qish
+Watch = Depends(require_roles(Role.admin, Role.manager))  # «GPS nazorat» — tumanlar solishtiruvi (PR-G3)
 
 
 def _district(user: User, district_id: int | None) -> int:
@@ -131,6 +132,12 @@ async def svodka_apply(file: UploadFile = File(...), days: str = Form(..., max_l
 async def coverage(day: date | None = None, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
     """«Соатлик»: jadvaldagi mahallalar, nazorat soatlari foizlari (hafta boshidan davom etuvchi), mashina vaqtlari."""
     return await coverage_view.hourly(db, _district(user, district_id), day or schedule.today())
+
+
+@router.get("/compare")
+async def compare(day: date | None = None, user: User = Watch, db: AsyncSession = DB) -> dict:
+    """«GPS nazorat» (PR-G3): admin — barcha GPS ulangan tumanlar, manager — o'z tumanlari; eng past qamrov yuqorida."""
+    return await compare_view.compare(db, user, day or schedule.today())
 
 
 @router.get("/coverage/panel")
