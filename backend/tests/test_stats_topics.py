@@ -1,4 +1,4 @@
-"""Statistika — mavzular (wireframe v3, S1): Murojaatlar va Tushum; doira, drill-down, eksport."""
+"""Statistika — mavzular (wireframe v3, S1/S1b): Murojaatlar, Tushum, Shartnomalar; doira, drill-down, eksport."""
 import io
 from datetime import date, timedelta
 
@@ -8,8 +8,8 @@ from sqlalchemy import update
 from app.core.security import hash_password
 from app.core.permissions import apply_template
 from app.db.base import utcnow
-from app.models import Invoice, Payment, Request, User, UserDistrict
-from app.models.enums import FailReason, RequestStatus, Role
+from app.models import Contract, Customer, Invoice, Payment, Request, User, UserDistrict
+from app.models.enums import ContractType, FailReason, RequestStatus, Role
 from app.services import stats_topics as st
 from tests.conftest import PASSWORD
 from tests.test_permissions import _manager_a
@@ -61,7 +61,7 @@ async def test_access_and_requests_topic(world, client_factory, sessionmaker):
     admin, legal, gps, acc = (await client_factory("admin"), await client_factory("legal"), await client_factory("gps"),
                               await client_factory("buxgalter"))
     assert [t["key"] for t in (await admin.get("/api/v1/stats/topics")).json()["topics"]] == list(st.TOPICS)
-    assert [(t["key"], t["ready"]) for t in (await legal.get("/api/v1/stats/topics")).json()["topics"]] == [("req", True), ("ident", False)]
+    assert [(t["key"], t["ready"]) for t in (await legal.get("/api/v1/stats/topics")).json()["topics"]] == [("ctr", True), ("req", True)]
     assert [t["key"] for t in (await acc.get("/api/v1/stats/topics")).json()["topics"]] == ["pay", "ident"]
     assert (await gps.get("/api/v1/stats/topics")).status_code == 403
     assert (await legal.get("/api/v1/stats/topics/pay")).status_code == 403
@@ -112,3 +112,53 @@ async def test_payments_topic_and_export(world, client_factory, sessionmaker):
     assert r.status_code == 200
     wb = load_workbook(io.BytesIO(r.content))
     assert wb.sheetnames == ["Ko'rsatkichlar", "Tumanlar"] and wb["Ko'rsatkichlar"]["B4"].value == 600_000
+
+
+async def test_contracts_topic(world, client_factory, sessionmaker):
+    """Shartnomalar: tuzilgan / tasdiqlangan / kutilmoqda / qaytarilgan / muddati tugayotgan; debet-kredit; yillik reja vs fakt."""
+    now = utcnow()
+    today = st.local(now).date()
+    u, a = world["users"], world["districts"]["a"]
+    async with sessionmaker() as s:
+        # mavjud shartnoma: bir martalik 200 000 (debet), 10 kunda tugaydi
+        await s.execute(update(Contract).where(Contract.customer_id == world["customer"].id).values(
+            type=ContractType.one_off, price=200_000, signed_on=today, valid_from=today - timedelta(days=30), valid_to=today + timedelta(days=10)))
+        c2 = Customer(fixed_no="A-0102", stir="305000002", name="Sinov MChJ", name_key="sinov mchj", district_id=a)
+        s.add(c2)
+        await s.flush()
+        base = {"customer_id": c2.id, "created_by_id": u["legal"], "valid_to": today + timedelta(days=300)}
+        s.add_all([
+            Contract(number="SH-T/2", type=ContractType.by_volume, annual_volume=120, status="approved", signed_on=today - timedelta(days=2),
+                     signed_at=now - timedelta(days=2), approved_at=now - timedelta(days=1), valid_from=today - timedelta(days=72), **base),
+            Contract(number="SH-T/3", type=ContractType.per_trip, status="signed", signed_on=today - timedelta(days=1), valid_from=today, **base),
+            Contract(number="SH-T/4", type=ContractType.monthly, status="returned", signed_on=today - timedelta(days=3), valid_from=today, **base),
+            Contract(number=None, type=ContractType.monthly, status="draft", valid_from=today, **base),
+            Payment(customer_id=c2.id, paid_on=today - timedelta(days=1), amount=50_000)])
+        await s.commit()
+    admin, legal = await client_factory("admin"), await client_factory("legal")
+    p = {"period": "range", "from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
+    d = (await legal.get("/api/v1/stats/topics/ctr", params=p)).json()
+    k = {x["key"]: x["value"] for x in d["kpis"]}
+    assert k == {"signed": 4, "approved": 1, "awaiting": 1, "returned": 1, "expiring": 1, "debit": 200_000, "credit": 50_000, "plan_pct": 0.0}
+    prev = {x["key"]: x["prev"] for x in d["kpis"]}
+    assert (prev["signed"], prev["debit"], prev["credit"], prev["awaiting"]) == (0, 200_000, 0, None)
+    row = next(x for x in d["districts"] if x["district_id"] == a)
+    assert row["values"]["signed"] == 4 and row["trend"][-1] == 4
+    assert next(x for x in d["charts"]["status"] if x["name"] == row["name"])["parts"] == [2, 1, 1, 1]
+    assert next(x for x in d["charts"]["plan"] if x["name"] == row["name"])["parts"] == [0, 0, 1]
+    assert next(x for x in d["charts"]["balance"] if x["name"] == row["name"])["parts"] == [200_000, 50_000]
+    assert sum(x["value"] for x in d["charts"]["type"]) == 4 and d["charts"]["oked"] is None
+    s = (await admin.get("/api/v1/stats/topics/ctr/drill", params={**p, "district_id": a})).json()
+    assert s["rows"] == [{"user_id": u["legal"], "name": "Yurist", "role": "legal",
+                          "values": {"signed": 3, "approved": 1, "awaiting": 1, "returned": 1, "approve_days": 1.0}}]
+    rec = (await admin.get("/api/v1/stats/topics/ctr/drill", params={**p, "district_id": a, "staff_id": u["legal"]})).json()
+    assert [x["number"] for x in rec["rows"]] == ["SH-T/3", "SH-T/2", "SH-T/4"]
+    # buxgalter va GPS xodimiga Shartnomalar ochiq emas
+    acc = User(username="bux2", password_hash=hash_password(PASSWORD), full_name="B", role=Role.accountant)
+    async with sessionmaker() as s:
+        apply_template(acc)
+        s.add(acc)
+        await s.commit()
+    assert (await (await client_factory("bux2")).get("/api/v1/stats/topics/ctr", params=p)).status_code == 403
+    r = await admin.get("/api/v1/stats/topics/ctr/export", params=p)
+    assert r.status_code == 200 and load_workbook(io.BytesIO(r.content))["Ko'rsatkichlar"]["A4"].value == "Tuzilgan shartnomalar"

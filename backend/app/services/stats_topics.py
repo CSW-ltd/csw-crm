@@ -1,10 +1,10 @@
 """Admin Statistika — mavzular bo'yicha (wireframe v3, 2026-12-03).
 
-Mavzular: cov (Qamrov), pay (Tushum), tex (Texnika), wrk (Ishchilar), ident (Abonentlar identifikatsiyasi), req (Murojaatlar).
-S1 — req va pay tayyor; qolganlari «tez orada» (S2–S4). Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
+Mavzular: cov (Qamrov), pay (Tushum), ctr (Shartnomalar), tex (Texnika), wrk (Ishchilar), ident (Abonentlar identifikatsiyasi),
+req (Murojaatlar). S1 — req va pay, S1b — ctr tayyor; qolganlari «tez orada» (S2–S4). Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
 grafik ma'lumotlari, tumanlar jadvali (8 haftalik trend bilan) va drill-down: Tuman → Xodim → Yozuv.
 
-Doira: admin — hammasi; manager — o'z tumanlari (stats.view); legal — req, ident; buxgalter — pay, ident (o'z tumanlari).
+Doira: admin — hammasi; manager — o'z tumanlari (stats.view); legal — ctr, req (identifikatsiya — billing'niki); buxgalter — pay, ident (o'z tumanlari).
 Davr: today | week (dushanbadan) | month | year | range (from..to, ikkalasi ham kiradi) — Toshkent vaqti bo'yicha.
 """
 from collections import defaultdict
@@ -16,14 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid
 from app.db.base import utcnow
-from app.models import Customer, District, Invoice, Payment, Request, User
-from app.models.enums import DONE_STATUSES, RequestStatus, Role
+from app.models import Contract, Customer, District, Invoice, Payment, Request, User
+from app.models.enums import DONE_STATUSES, ContractType, RequestStatus, Role
 from app.services import access
 
 TASHKENT = timezone(timedelta(hours=5))
-TOPICS = ("cov", "pay", "tex", "wrk", "ident", "req")
-READY = frozenset({"req", "pay"})
-ROLE_TOPICS: dict[Role, tuple[str, ...]] = {Role.legal: ("req", "ident"), Role.accountant: ("pay", "ident")}
+TOPICS = ("cov", "pay", "ctr", "tex", "wrk", "ident", "req")
+READY = frozenset({"req", "pay", "ctr"})
+ROLE_TOPICS: dict[Role, tuple[str, ...]] = {Role.legal: ("ctr", "req"), Role.accountant: ("pay", "ident")}
 PERIODS = ("today", "week", "month", "year", "range")
 MAX_RANGE_DAYS = 400
 RECORDS_LIMIT = 500
@@ -424,6 +424,162 @@ async def _pay_records(db: AsyncSession, district_id: int, staff_id: int, w: Win
 
 
 # =====================================================================
+# Shartnomalar (ctr) — legal'ning mavzusi
+# =====================================================================
+EXPIRING_DAYS = 30
+PLAN = ("normal", "over", "behind")  # fakt / kutilgan (muddatning o'tgan qismi): 90–110% — me'yorda, >110% — oshgan, <90% — orqada
+CT_STATUSES = ("approved", "signed", "returned", "draft")
+
+
+def ctr_day(c: Contract) -> date:
+    """Shartnoma sanasi: imzolangan sana, bo'lmasa kiritilgan kun (billing.new_contracts bilan bir xil)."""
+    return c.signed_on or local(c.created_at).date()
+
+
+async def _contracts(db: AsyncSession, scope) -> list[tuple[Contract, int]]:
+    q = (select(Contract, Customer.district_id).join(Customer, Customer.id == Contract.customer_id)
+         .where(Contract.status != "deleted"))
+    if scope is not None:
+        q = q.where(Customer.district_id.in_(scope))
+    return [(c, d) for c, d in (await db.execute(q)).all()]
+
+
+def _made(c: Contract, d0: date, d1: date) -> bool:
+    return c.status != "draft" and d0 <= ctr_day(c) < d1
+
+
+def _approved_in(c: Contract, d0: date, d1: date) -> bool:
+    return c.approved_at is not None and d0 <= local(c.approved_at).date() < d1
+
+
+def _plan(led, ct: Contract, today: date) -> tuple[float, float] | None:
+    """Yillik reja vs fakt: (fakt, kutilgan) — kutilgan = yillik reja × muddatning o'tgan qismi (kun / 365)."""
+    if ct.status != "approved" or not ct.is_active or not (ct.valid_from <= today <= ct.valid_to):
+        return None
+    part = ((today - ct.valid_from).days + 1) / 365
+    if ct.type == ContractType.per_trip and ct.annual_trips:
+        fact = sum(1 for g in led.greens[ct.customer_id] if g.contract is not None and g.contract.id == ct.id)
+        return float(fact), ct.annual_trips * part
+    if ct.annual_volume:
+        return float(led.usage[ct.id]), float(ct.annual_volume) * part
+    return None
+
+
+def _plan_level(fact: float, expected: float) -> str:
+    pct = 100 * fact / expected if expected else 0
+    return "behind" if pct < 90 else "normal" if pct <= 110 else "over"
+
+
+async def _ledger(db: AsyncSession, scope):
+    from app.services import billing
+    q = select(Customer).where(Customer.id.in_(select(Contract.customer_id).where(Contract.status.notin_(("draft", "deleted")))))
+    if scope is not None:
+        q = q.where(Customer.district_id.in_(scope))
+    return await billing.load(db, list((await db.execute(q)).scalars()))
+
+
+def _balances(led, at: date) -> dict[int, tuple[float, float]]:
+    """Korxona → (debit, kredit) `at` kuniga."""
+    out = {}
+    for cid in led.customers:
+        b = float(led.balance(cid, at))
+        out[cid] = (max(b, 0.0), max(-b, 0.0))
+    return out
+
+
+def _ctr_kpis(cts: list[tuple[Contract, int]], w: Window, today: date, bal: dict, plans: list[tuple[float, float]]) -> dict:
+    fact, exp = sum(p[0] for p in plans), sum(p[1] for p in plans)
+    return {"signed": sum(_made(c, w.d0, w.d1) for c, _ in cts), "approved": sum(_approved_in(c, w.d0, w.d1) for c, _ in cts),
+            "awaiting": sum(c.status == "signed" for c, _ in cts), "returned": sum(c.status == "returned" for c, _ in cts),
+            "expiring": sum(c.status == "approved" and c.is_active and today <= c.valid_to < today + timedelta(days=EXPIRING_DAYS) for c, _ in cts),
+            "debit": round(sum(v[0] for v in bal.values()), 2), "credit": round(sum(v[1] for v in bal.values()), 2),
+            "plan_pct": _pct(fact, exp)}
+
+
+async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
+    p = w.prev()
+    today = local(now).date()
+    cts = await _contracts(db, scope)
+    led = await _ledger(db, scope)
+    at_c, at_p = min(w.d1 - timedelta(days=1), today), min(p.d1 - timedelta(days=1), today)
+    bal_c, bal_p = _balances(led, at_c), _balances(led, at_p)
+    plans = {c.id: x for c, _ in cts if (x := _plan(led, c, today)) is not None and x[1] > 0}
+    a = _ctr_kpis(cts, w, today, bal_c, list(plans.values()))
+    b = _ctr_kpis(cts, p, today, bal_p, [])
+    kpis = [_kpi("signed", a["signed"], b["signed"], "cnt"), _kpi("approved", a["approved"], b["approved"], "cnt"),
+            _kpi("awaiting", a["awaiting"], None, "cnt", False), _kpi("returned", a["returned"], None, "cnt", False),
+            _kpi("expiring", a["expiring"], None, "cnt", False), _kpi("debit", a["debit"], b["debit"], "som", False),
+            _kpi("credit", a["credit"], b["credit"], "som"), _kpi("plan_pct", a["plan_pct"], None, "pct")]
+    sc, sp = defaultdict(int), defaultdict(int)
+    types = defaultdict(int)
+    for c, _ in cts:
+        if _made(c, w.d0, w.d1):
+            sc[_key(w, ctr_day(c))] += 1
+            types[c.type.value] += 1
+        if _made(c, p.d0, p.d1):
+            sp[_key(p, ctr_day(c))] += 1
+    ds = await _districts(db, scope)
+    by_d: dict[int, list] = defaultdict(list)
+    for x in cts:
+        by_d[x[1]].append(x)
+    cust_d = {cid: c.district_id for cid, c in led.customers.items()}
+    bal_d: dict[int, dict] = defaultdict(dict)
+    for cid, v in bal_c.items():
+        bal_d[cust_d[cid]][cid] = v
+    plan_d: dict[int, dict] = defaultdict(lambda: {k: 0 for k in PLAN})
+    plan_v: dict[int, list] = defaultdict(list)
+    for c, d in cts:
+        if c.id in plans:
+            plan_d[d][_plan_level(*plans[c.id])] += 1
+            plan_v[d].append(plans[c.id])
+    trend: dict[int, list[int]] = defaultdict(lambda: [0] * 8)
+    for c, d in cts:
+        if c.status != "draft" and (i := _week_idx(w.d1, ctr_day(c))) is not None:
+            trend[d][i] += 1
+    rows = []
+    for d in ds:
+        m = _ctr_kpis(by_d.get(d.id, []), w, today, bal_d.get(d.id, {}), plan_v.get(d.id, []))
+        rows.append({"district_id": d.id, "name": d.name, "values": m, "trend": trend[d.id],
+                     "parts": [sum(c.status == s for c, _ in by_d.get(d.id, [])) for s in CT_STATUSES]})
+    return {"kpis": kpis, "series": _series(w, sc, sp),
+            "charts": {"status": [{"name": r["name"], "parts": r.pop("parts")} for r in rows],
+                       "type": [{"key": k, "value": v} for k, v in sorted(types.items(), key=lambda x: -x[1])],
+                       "balance": [{"name": r["name"], "parts": [r["values"]["debit"], r["values"]["credit"]]} for r in rows],
+                       "plan": [{"name": d.name, "parts": [plan_d[d.id][k] for k in PLAN]} for d in ds],
+                       "oked": None},  # S1c: reestr (OKED) yuklangach
+            "districts": rows}
+
+
+async def _ctr_staff(db: AsyncSession, district_id: int, w: Window) -> list[dict]:
+    st: dict[int, dict] = defaultdict(lambda: {"signed": 0, "approved": 0, "awaiting": 0, "returned": 0, "days": []})
+    for c, _ in await _contracts(db, {district_id}):
+        if not c.created_by_id or not _made(c, w.d0, w.d1):
+            continue
+        s = st[c.created_by_id]
+        s["signed"] += 1
+        s["approved"] += c.status == "approved"
+        s["awaiting"] += c.status == "signed"
+        s["returned"] += c.status == "returned"
+        if c.approved_at and c.signed_at:
+            s["days"].append((c.approved_at - c.signed_at).total_seconds() / 86400)
+    users = await _users(db, set(st))
+    out = [{"user_id": uid, "name": users[uid].full_name if uid in users else f"#{uid}", "role": users[uid].role.value if uid in users else None,
+            "values": {k: v for k, v in s.items() if k != "days"} | {"approve_days": round(sum(s["days"]) / len(s["days"]), 1) if s["days"] else None}}
+           for uid, s in st.items()]
+    return sorted(out, key=lambda x: -x["values"]["signed"])
+
+
+async def _ctr_records(db: AsyncSession, district_id: int, staff_id: int, w: Window) -> list[dict]:
+    rows = [c for c, _ in await _contracts(db, {district_id}) if c.created_by_id == staff_id and _made(c, w.d0, w.d1)]
+    rows.sort(key=lambda c: (ctr_day(c), c.id), reverse=True)
+    rows = rows[:RECORDS_LIMIT]
+    custs = {c.id: c for c in (await db.execute(select(Customer).where(Customer.id.in_({c.customer_id for c in rows} or {-1})))).scalars()}
+    return [{"id": c.id, "number": c.display_number, "customer_id": c.customer_id, "customer": custs[c.customer_id].name if c.customer_id in custs else "",
+             "day": ctr_day(c).isoformat(), "type": c.type.value, "status": c.status, "source": c.source,
+             "valid_to": c.valid_to.isoformat()} for c in rows]
+
+
+# =====================================================================
 # Umumiy kirish nuqtalari
 # =====================================================================
 async def overview(user: User) -> dict:
@@ -436,7 +592,7 @@ async def topic(db: AsyncSession, user: User, key: str, period: str, d_from: dat
     now = now or utcnow()
     w = window(period, d_from, d_to, now)
     scope = _scope(user, district_id)
-    body = await (_req_topic if key == "req" else _pay_topic)(db, scope, w, now)
+    body = await {"req": _req_topic, "pay": _pay_topic, "ctr": _ctr_topic}[key](db, scope, w, now)
     return {"topic": key, "period": period, "from": w.d0.isoformat(), "to": (w.d1 - timedelta(days=1)).isoformat(),
             "prev_from": w.prev().d0.isoformat(), "prev_to": (w.prev().d1 - timedelta(days=1)).isoformat(), **body}
 
@@ -449,7 +605,9 @@ async def drill(db: AsyncSession, user: User, key: str, period: str, district_id
     w = window(period, d_from, d_to, now)
     access.check_scope(user, district_id)
     if staff_id is None:
-        staff = await (_req_staff(db, district_id, w, now) if key == "req" else _pay_staff(db, district_id, w))
+        staff = await (_req_staff(db, district_id, w, now) if key == "req" else _ctr_staff(db, district_id, w) if key == "ctr"
+                       else _pay_staff(db, district_id, w))
         return {"level": "staff", "rows": staff}
-    recs = await (_req_records(db, district_id, staff_id, w, now) if key == "req" else _pay_records(db, district_id, staff_id, w))
+    recs = await (_req_records(db, district_id, staff_id, w, now) if key == "req" else _ctr_records(db, district_id, staff_id, w) if key == "ctr"
+                  else _pay_records(db, district_id, staff_id, w))
     return {"level": "records", "rows": recs, "limit": RECORDS_LIMIT}

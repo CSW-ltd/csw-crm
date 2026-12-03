@@ -502,7 +502,7 @@ export interface CoveragePanel { day: string; district_id: number; workday: stri
   sticks: { mahalla_id: number; name: string; total: number; ok: string[]; tez: string[]; yoq: string[] }[] }
 
 // --- Statistika — mavzular (wireframe v3, S1) ---
-export type StatTopic = "cov" | "pay" | "tex" | "wrk" | "ident" | "req";
+export type StatTopic = "cov" | "pay" | "ctr" | "tex" | "wrk" | "ident" | "req";
 export type StatPeriod3 = "today" | "week" | "month" | "year" | "range";
 export type StatUnit = "cnt" | "pct" | "som" | "day";
 export interface StatKpi { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }
@@ -512,7 +512,9 @@ export interface StatTopicData { topic: StatTopic; period: StatPeriod3; from: st
   kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[];
   charts: { status?: { name: string; parts: number[] }[]; source?: { key: string; value: number; count?: number }[];
     close?: { key: string; value: number }[]; fail?: { key: string; value: number }[]; aging?: { name: string; parts: number[] }[];
-    top_debtors?: { customer_id: number; name: string; value: number }[] } }
+    top_debtors?: { customer_id: number; name: string; value: number }[];
+    type?: { key: string; value: number }[]; balance?: { name: string; parts: number[] }[]; plan?: { name: string; parts: number[] }[];
+    oked?: null } }
 export interface StatStaffRow { user_id: number; name: string; role: string | null; values: Record<string, number | null> }
 export type StatRecord = Record<string, string | number | boolean | null>;
 export interface StatDrill { level: "staff" | "records"; rows: (StatStaffRow | StatRecord)[]; limit?: number }

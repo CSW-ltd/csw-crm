@@ -4,10 +4,12 @@ import io
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-TOPIC = {"req": "Murojaatlar", "pay": "Tushum", "cov": "Qamrov", "tex": "Texnika", "wrk": "Ishchilar", "ident": "Abonentlar identifikatsiyasi"}
+TOPIC = {"req": "Murojaatlar", "pay": "Tushum", "ctr": "Shartnomalar", "cov": "Qamrov", "tex": "Texnika", "wrk": "Ishchilar", "ident": "Abonentlar identifikatsiyasi"}
 KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilmoqda", "overdue": "72 soatdan oshgan", "done": "Bajarildi",
        "close_days": "O'rtacha yopilish, kun", "paid": "Tushum, so'm", "count": "To'lovlar soni", "avg": "O'rtacha to'lov, so'm",
-       "collection": "Yig'ilish, %", "cancelled": "Bekor qilingan to'lovlar", "debt": "Debitorlik, so'm"}
+       "collection": "Yig'ilish, %", "cancelled": "Bekor qilingan to'lovlar", "debt": "Debitorlik, so'm",
+       "signed": "Tuzilgan shartnomalar", "approved": "Tasdiqlangan", "awaiting": "Tasdiq kutilmoqda", "returned": "Qaytarilgan",
+       "expiring": "30 kunda muddati tugaydi", "debit": "Debet, so'm", "credit": "Kredit, so'm", "plan_pct": "Yillik reja bajarilishi, %"}
 HEAD = Font(bold=True)
 FILL = PatternFill("solid", fgColor="E8EFF8")
 

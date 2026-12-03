@@ -15,21 +15,23 @@ import type { RefData } from "./AdminHome";
 
 /**
  * Admin Statistika — mavzular bo'yicha (wireframe v3, S1): yuqorida mavzular orolchasi, KPI'lar (oldingi davrga solishtirish),
- * grafiklar va jadval Tuman → Xodim → Yozuv. S1: Murojaatlar va Tushum; qolgan mavzular «tez orada».
+ * grafiklar va jadval Tuman → Xodim → Yozuv. S1: Murojaatlar va Tushum, S1b: Shartnomalar (legal); qolgan mavzular «tez orada».
  * «Xodimlar bo'yicha ko'rish» — S5.
  */
-const TOPIC_COLOR: Record<StatTopic, string> = { cov: "#2e7d32", pay: "#8d5b00", tex: "#37474f", wrk: "#00838f", ident: "#5e35b1", req: "#6a1b9a" };
+const TOPIC_COLOR: Record<StatTopic, string> = { cov: "#2e7d32", pay: "#8d5b00", ctr: "#00796b", tex: "#37474f", wrk: "#00838f", ident: "#5e35b1", req: "#6a1b9a" };
 const PERIODS: StatPeriod3[] = ["today", "week", "month", "year", "range"];
 // Tumanlar jadvali ustunlari (kalit — KPI nomi bilan bir xil bo'lsa, KPI bosilganda shu ustun bo'yicha tartiblanadi)
 const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["pending", "cnt"], ["overdue", "cnt"], ["repeat", "pct"]],
   pay: [["paid", "som"], ["count", "cnt"], ["collection", "pct"], ["debt", "som"]],
+  ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["expiring", "cnt"], ["debit", "som"], ["credit", "som"], ["plan_pct", "pct"]],
 };
 const SCOLS: Partial<Record<StatTopic, [string, StatUnit | "h"][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["avg_hours", "h"]],
   pay: [["count", "cnt"], ["sum", "som"], ["imported", "cnt"], ["cancelled", "cnt"]],
+  ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["returned", "cnt"], ["approve_days", "day"]],
 };
-const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled"]);
+const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit"]);
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
@@ -66,8 +68,8 @@ export function StatsTab({ districts: allDistricts }: RefData) {
   useEffect(() => {
     topicsApi.list().then((r) => {
       setTopics(r.topics);
-      const first = r.topics.find((x) => x.ready);
-      if (first && !r.topics.some((x) => x.key === topic && x.ready)) setTopic(first.key);
+      const first = r.topics.find((x) => x.ready);  // birinchi tayyor mavzu: legal — Shartnomalar, buxgalter — Tushum
+      if (first) setTopic(first.key);
     }).catch(fail);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -244,6 +246,21 @@ function Charts({ topic, data, fmt }: { topic: StatTopic; data: StatTopicData; f
   const grid2 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, mb: 1.5 };
   const grid3 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "repeat(3, 1fr)" } };
   const k = (p: string, x: string) => t(`${p}${x}` as MessageKey);
+  if (topic === "ctr") return <>
+    <Box sx={grid2}>
+      <Card title={t("st3_c_ctr_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_ctr_status")}><StackBars rows={c.status ?? []} parts={["approved", "signed", "returned", "draft"].map((x) => k("cs_", x))} colors={SEG} fmt={fmt} unit="cnt" /></Card>
+    </Box>
+    <Box sx={{ ...grid2, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" } }}>
+      <Card title={t("st3_c_balance")}><StackBars rows={c.balance ?? []} parts={[t("st3_k_debit"), t("st3_k_credit")]} colors={["#d93a30", "#2e9b58"]} fmt={fmt} unit="som" /></Card>
+      <Card title={t("st3_c_plan")}><StackBars rows={c.plan ?? []} parts={["normal", "over", "behind"].map((x) => k("st3_pl_", x))} colors={SEG} fmt={fmt} unit="cnt" />
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>{t("st3_plan_hint")}</Typography></Card>
+    </Box>
+    <Box sx={{ ...grid3, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" } }}>
+      <Card title={t("st3_c_type")}><Bars items={(c.type ?? []).map((x) => ({ label: k("ct_", x.key), value: x.value }))} color={color} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_oked")} id="chart-oked"><Alert severity="info" variant="outlined">{t("st3_oked_none")}</Alert></Card>
+    </Box>
+  </>;
   if (topic === "req") return <>
     <Box sx={grid2}>
       <Card title={t("st3_c_req_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
@@ -324,9 +341,17 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const recs = drillData.rows as StatRecord[];
   const company = (r: StatRecord) => <Link component={RouterLink} to={`/admin/korxona/${r.customer_id}`}>{String(r.customer)}</Link>;
   const KIND_COLOR: Record<string, "success" | "warning" | "error" | "default"> = { done: "success", progress: "warning", overdue: "error", failed: "default" };
+  const CT_COLOR: Record<string, "success" | "warning" | "error" | "default"> = { approved: "success", signed: "warning", returned: "error" };
   return <>{crumbs}{!recs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
     <TableContainer><Table size="small" sx={sx} id="stats-records">
-      {topic === "req" ? <>
+      {topic === "ctr" ? <>
+        <TableHead><TableRow>{["ctr_number", "customer", "day", "type", "status", "valid_to"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+        <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
+          <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>
+          <TableCell>{dmy(String(r.day))}</TableCell><TableCell>{t(`ct_${r.type}` as MessageKey)}</TableCell>
+          <TableCell><Chip size="small" color={CT_COLOR[String(r.status)] ?? "default"} label={t(`cs_${r.status}` as MessageKey)} /></TableCell>
+          <TableCell>{dmy(String(r.valid_to))}</TableCell>
+        </TableRow>)}</TableBody></> : topic === "req" ? <>
         <TableHead><TableRow>{["number", "customer", "created", "status", "finished", "as"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
         <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
           <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>
