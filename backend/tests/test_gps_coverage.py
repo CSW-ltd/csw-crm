@@ -62,15 +62,6 @@ def test_zone_status_slow_fast_far():
     assert geometry.zone_status(STICK, [geometry.Track(cross(8)[:1] + [(2000, 70.5018, 40.5012, 8)], 40.5, 600)], 15)[0] == "yoq"
 
 
-def test_visit_rule():
-    c = (70.51, 40.51)
-    stay = lambda n, v=0: [(i * 30, 70.51, 40.51, v) for i in range(n)]  # noqa: E731
-    assert geometry.visit(stay(4), c, 25, None, 5, 60, 600) == {"entered": 0, "stay": 90, "ok": True}
-    assert geometry.visit(stay(2), c, 25, None, 5, 60, 600)["ok"] is False  # 30 s — qisqa
-    assert geometry.visit(stay(4, v=20), c, 25, None, 5, 60, 600)["stay"] == 0  # tez o'tib ketgan
-    assert geometry.visit([(0, 70.52, 40.52, 0)], c, 25, None, 5, 60, 600) is None
-
-
 # --- worker → baza → API ---
 async def _setup(admin, sessionmaker, world):
     a = world["districts"]["a"]
@@ -115,10 +106,10 @@ async def test_worker_and_api(world, client_factory, sessionmaker):
     runner = coverage.Runner(LivePoller(transport=T))
     async with sessionmaker() as db:  # kun davomida: 12:00 holati, keyin 19:00
         r = await runner.run_day(db, a, MON, utc(MON, 12, 0))
-    assert r == {"mahallas": 1, "vehicles": 1, "visits": 0, "final": False, "alerts": 2}  # 09:00 gacha kirmagan, 12:00 da qamrov o'zgarmagan
+    assert r == {"mahallas": 1, "vehicles": 1, "final": False, "alerts": 2}  # 09:00 gacha kirmagan, 12:00 da qamrov o'zgarmagan
     async with sessionmaker() as db:
         r = await runner.run_day(db, a, MON, utc(TUE, 10, 10))  # ertasi 10:05 dan keyin — yakun
-    assert r["final"] is True and r["visits"] == 1
+    assert r["final"] is True
     loads = [c for c in mock_server.STATE["calls"] if c == "messages/load_interval"]
     assert len(loads) == 2  # ikkinchi marta faqat yangi bo'lak so'raldi
     async with sessionmaker() as db:
@@ -144,12 +135,6 @@ async def test_worker_and_api(world, client_factory, sessionmaker):
     d = (await gps.get(f"/api/v1/gps/coverage/mahallas/{mid}", params=day(MON))).json()
     tez = next(s for s in d["sticks"] if s["id"] == z[2])
     assert tez["status"] == "tez" and round(tez["speed"]) == 40
-
-    o = (await gps.get("/api/v1/gps/objects/status", params=day(MON))).json()
-    items = {i["name"]: i for i in o["items"]}
-    assert (items["Test МСП-1"]["status"], items["Test МСП-1"]["entered"], items["Test МСП-1"]["stay_s"]) == ("ok", "13:00", 90)
-    assert items["Test МСП-2"]["status"] == "none" and o["kpi"]["msp"] == {"total": 2, "ok": 1}
-    assert {(g["group"], g["ok"], g["none"]) for g in o["groups"]} == {("Test МСП guruhi", 1, 1)}
 
     x = await gps.get("/api/v1/gps/coverage/export", params=day(TUE))
     assert x.status_code == 200 and x.headers["content-disposition"].endswith('qamrov-2026-03.xlsx"')
@@ -192,7 +177,7 @@ async def test_coverage_settings(world, client_factory):
     assert s["vmax"] == 15 and s["checkpoints"] == ["09:00", "10:00", "12:00", "15:00", "18:00"]
     r = await admin.put("/api/v1/dispatch/coverage-settings", json={"vmax": 12, "checkpoints": ["9:00", "18:00", "13:30"]})
     assert r.status_code == 200 and (r.json()["vmax"], r.json()["checkpoints"]) == (12, ["09:00", "13:30", "18:00"])
-    for bad in ({"vmax": 0}, {"obj_vmax": 0}, {"workday": "18:00-07:00"}, {"checkpoints": ["25:00"]}):
+    for bad in ({"vmax": 0}, {"visit_min_s": -1}, {"visit_day": "14:00"}, {"workday": "18:00-07:00"}, {"checkpoints": ["25:00"]}):
         r = await admin.put("/api/v1/dispatch/coverage-settings", json=bad)
         assert r.status_code == 422 and r.json()["error"]["code"] == "gps_bad_settings", bad
     assert (await gps.get("/api/v1/dispatch/coverage-settings")).status_code == 403

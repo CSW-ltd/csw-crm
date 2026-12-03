@@ -233,38 +233,3 @@ def compute(mahallas: dict, assign: list[tuple], msgs: dict, window: tuple[int, 
                   "vaqt": {i: full[i][3] for i in ids if st[i] == "ok"},
                   "gps": sum(1 for t in trs if t.seg) > 0, "hisoblandi": bool(b["uid"])}
     return {"mahallalar": res, "tashqari": tashqari, "kirgan": kirgan, "ichida": ichida}
-
-
-def visit(msgs, center: tuple[float, float], radius: float | None, poly, vmax: float, min_s: int, gap: int) -> dict | None:
-    """МСП / konteyner tashrifi: doira (markaz [lng, lat] + radius m) yoki poligon ichida, tezlik ≤vmax bo'lgan ketma-ket
-    nuqtalar orasidagi eng uzun turish. Qaytaradi: {"entered": t, "stay": s, "ok": stay ≥ min_s} yoki None (kirmagan)."""
-    if not msgs:
-        return None
-    kx = 111320.0 * math.cos(math.radians(center[1]))
-    ky = 110540.0
-
-    def inside(m):
-        if poly:
-            return in_poly(m[1], m[2], poly)
-        dx, dy = (m[1] - center[0]) * kx, (m[2] - center[1]) * ky
-        return math.sqrt(dx * dx + dy * dy) <= (radius or 0)
-
-    entered, best, run_start, run = None, 0, None, 0
-    prev = None
-    for m in msgs:
-        ins = inside(m)
-        if ins and entered is None:
-            entered = m[0]
-        if prev is not None and ins and prev[1] and m[0] - prev[0][0] <= gap and m[3] <= vmax and prev[0][3] <= vmax:
-            run += m[0] - prev[0][0]
-            if run_start is None:
-                run_start = prev[0][0]
-        elif not ins or (prev is not None and m[0] - prev[0][0] > gap):
-            run, run_start = 0, None
-        else:
-            run, run_start = 0, None
-        best = max(best, run)
-        prev = (m, ins)
-    if entered is None:
-        return None
-    return {"entered": int(entered), "stay": int(best), "ok": best >= min_s}

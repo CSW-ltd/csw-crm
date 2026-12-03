@@ -56,6 +56,14 @@ export const gpsApi = {
   ackAlert: (id: number, note: string) => api.post<GpsAlertItem>(`/gps/alerts/${id}/ack`, { note: note || null }).then((r) => r.data),
   objectsStatus: (day: string, district_id: number) =>
     api.get<ObjectsStatusData>("/gps/objects/status", { params: { day, district_id } }).then((r) => r.data),
+  objectsExport: async (kind: "msp" | "kon", day: string, district_id: number) => {
+    const r = await api.get<Blob>("/gps/objects/export", { params: { kind, day, district_id }, responseType: "blob", timeout: 120_000 });
+    const name = /filename="([^"]+)"/.exec(r.headers["content-disposition"] ?? "")?.[1] ?? `${kind}.xlsx`;
+    const url = URL.createObjectURL(r.data);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
   // mahalla guruhlari (PR-E1)
   createMahallaGroup: (body: { name: string; mahalla_ids: number[] }, district_id: number) =>
     api.post<MahallaGroup>("/gps/mahalla-groups", body, { params: { district_id } }).then((r) => r.data),

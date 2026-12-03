@@ -5,6 +5,7 @@ gps-worker konteynerida (SmartGPS'ga faqat u chiqadi):
     ../dc cp kesh.zip gps-worker:/tmp/kesh.zip
     ../dc exec gps-worker python -m app.gps.compare --source <ulanish_id> --kesh /tmp/kesh.zip [--days 2026-11-24,2026-11-25]
     ../dc exec gps-worker python -m app.gps.compare --texnika --source <ulanish_id> --kesh /tmp/texnika_kesh.zip   # PR-F
+    ../dc exec gps-worker python -m app.gps.compare --msp --source <ulanish_id> --kesh /tmp/msp_kesh.zip           # H3
 
 kesh.zip — agentning `kesh\\<tuman>` papkasidagi kunlik JSON fayllar (repoga qo'yilmaydi, faqat serverda vaqtincha).
 Har kun uchun agentning o'z biriktirishi (`biriktirish`: texnika → mahallalar) olinadi, o'sha kunning GPS xabarlari
@@ -213,15 +214,70 @@ async def run_texnika(source_id: int, kesh: str, days: list[date] | None) -> int
     return 0 if diffs_n == 0 else 1
 
 
+def diff_visits(agent: list[dict], crm: list[dict]) -> list[str]:
+    """Tashriflar (H3): kalit — (tur, geozona nomi kaliti, davlat raqami, kirish); davomiylik ±60 s."""
+    from app.gps.visits import nkey
+    from app.services.gps.names import plate_key
+    tur = {"МСП": "msp", "Контейнер": "kon"}
+    key = lambda v: (tur.get(v.get("tur"), v.get("tur")), nkey(v["geozona"]), plate_key(v["mashina"]), v["kirish"])  # noqa: E731
+    a, c = {key(v): v for v in agent}, {key(v): v for v in crm}
+    out = [f"  faqat agent: {v['geozona']} / {v['mashina']} / {v['kirish']}" for k, v in a.items() if k not in c]
+    out += [f"  faqat CRM: {v['geozona']} / {v['mashina']} / {v['kirish']}" for k, v in c.items() if k not in a]
+    out += [f"  {v['geozona']} / {v['mashina']}: davom agent {v['davom']}, CRM {c[k]['davom']}"
+            for k, v in a.items() if k in c and abs((v["davom"] or 0) - (c[k]["davom"] or 0)) > TIME_TOL]
+    return out
+
+
+async def run_msp(source_id: int, kesh: str, days: list[date] | None) -> int:
+    from app.db.session import SessionLocal
+    from app.gps import visits
+    data = read_kesh(kesh)
+    if days:
+        data = {d: v for d, v in data.items() if d in days}
+    if not data:
+        print("Kesh'da kun topilmadi")
+        return 2
+    runner = visits.Runner(LivePoller())
+    total, diffs_n = 0, 0
+    try:
+        async with SessionLocal() as db:
+            src = await db.get(GpsSource, source_id)
+            if not src or not src.district_id:
+                print("Ulanish topilmadi yoki tumanga bog'lanmagan")
+                return 2
+            st = await cov_settings.get(db)
+            for day in sorted(data):
+                a = data[day]
+                try:
+                    cut = int(datetime.fromisoformat(a["hisoblangan"]).timestamp())
+                except (KeyError, ValueError):
+                    cut = visits.window(day, st["visit_day"])[1]
+                crm, err = await runner.fetch(db, src.district_id, day, cut, st["visit_day"])
+                if err:
+                    print(f"{day}: xato — {err}")
+                lines = diff_visits(a.get("tashriflar") or [], crm)
+                total += len(crm)
+                diffs_n += len(lines)
+                print(f"{day}: agent {len(a.get('tashriflar') or [])}, CRM {len(crm)} tashrif — " +
+                      ("bir xil" if not lines else f"{len(lines)} farq"))
+                for line in lines:
+                    print(line)
+    finally:
+        await runner.poller.close()
+    print(f"Jami: {len(data)} kun, {total} tashrif, {diffs_n} farq")
+    return 0 if diffs_n == 0 else 1
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="CRM qamrovi ↔ agent kesh solishtirish (faqat o'qish)")
     p.add_argument("--source", type=int, required=True, help="GPS ulanish id (admin › GPS ulanishlari)")
     p.add_argument("--kesh", required=True, help="agent kesh papkasining zip fayli")
     p.add_argument("--days", default="", help="vergul bilan YYYY-MM-DD (bo'sh — kesh'dagi hamma kunlar)")
     p.add_argument("--texnika", action="store_true", help="texnika hisoboti kesh'ini solishtirish (PR-F)")
+    p.add_argument("--msp", action="store_true", help="МСП/konteyner tashriflari kesh'ini solishtirish (H3, kesh/msp/<tuman>)")
     a = p.parse_args()
     days = [date.fromisoformat(x.strip()) for x in a.days.split(",") if x.strip()] or None
-    sys.exit(asyncio.run((run_texnika if a.texnika else run)(a.source, a.kesh, days)))
+    sys.exit(asyncio.run((run_msp if a.msp else run_texnika if a.texnika else run)(a.source, a.kesh, days)))
 
 
 if __name__ == "__main__":

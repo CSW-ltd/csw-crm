@@ -8,10 +8,11 @@ sinxronlash», kunlik GPS_SYNC_TIME). API jarayoni SmartGPS'ga chiqmaydi — faq
 Jonli joylashuv (PR-C, alohida aylanish): har 60 soniyada har bir ulangan manbadan mashinalarning oxirgi pozitsiyasi →
 vehicle_positions + vehicle_tracks (app/gps/live.py); kuniga bir marta 6 oydan eski izlar o'chiriladi. Sinxronlash uzoq
 davom etsa ham jonli joylashuv to'xtamaydi.
-MFY qamrovi va МСП/konteyner tashriflari (PR-E, alohida aylanish, o'z sessiyasi bilan): har 5 daqiqada jadvaldagi mashinalar
-xabarlari → coverage_days / coverage_vehicles / object_visits (app/gps/coverage.py), keyin ogohlantirishlar (app/gps/alerts.py;
+MFY qamrovi (PR-E, alohida aylanish, o'z sessiyasi bilan): har 5 daqiqada jadvaldagi mashinalar
+xabarlari → coverage_days / coverage_vehicles (app/gps/coverage.py), keyin ogohlantirishlar (app/gps/alerts.py;
 «GPS signali yo'q» — jonli aylanishdan keyin har daqiqada).
-Texnika hisoboti (PR-F, alohida aylanish): soatda bir marta smena va SmartGPS shablonlari → vehicle_days (app/gps/texnika.py)."""
+Texnika hisoboti (PR-F, alohida aylanish): soatda bir marta smena va SmartGPS shablonlari → vehicle_days (app/gps/texnika.py).
+МСП/konteyner tashriflari (H3, alohida aylanish): har 30 daqiqada SmartGPS tashrif shablonlari → gps_visits (app/gps/visits.py)."""
 import asyncio
 import logging
 import signal
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core import secretbox
 from app.core.config import get_settings
 from app.db.base import utcnow
-from app.gps import alerts, coverage, live, texnika, tokens
+from app.gps import alerts, coverage, live, texnika, tokens, visits
 from app.gps.sync import due, sync_source
 from app.models import AppSetting, GpsSource
 
@@ -155,6 +156,25 @@ async def texnika_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) ->
         await runner.poller.close()
 
 
+async def visits_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
+    """МСП/konteyner tashriflari (H3): har 5 daqiqada tekshiradi, SmartGPS'dan esa har 30 daqiqada (agent msp_qamrov.py)."""
+    runner = visits.Runner(live.LivePoller())
+    try:
+        while not stop.is_set():
+            try:
+                n = await visits.tick(sessionmaker, runner)
+                if n:
+                    log.info("tashriflar: %s tuman-kun hisoblandi", n)
+            except Exception:
+                log.exception("tashrif aylanishi xatosi")
+            try:
+                await asyncio.wait_for(stop.wait(), coverage.EVERY.total_seconds())
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await runner.poller.close()
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # har daqiqalik jonli so'rovlar jurnalni to'ldirmasin
@@ -182,6 +202,7 @@ async def main() -> None:
     live_task = asyncio.create_task(live_loop(SessionLocal, stop))
     cov_task = asyncio.create_task(coverage_loop(SessionLocal, stop))
     tex_task = asyncio.create_task(texnika_loop(SessionLocal, stop))
+    vis_task = asyncio.create_task(visits_loop(SessionLocal, stop))
     while not stop.is_set():
         try:
             await tick(SessionLocal)
@@ -191,7 +212,7 @@ async def main() -> None:
             await asyncio.wait_for(stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
-    await asyncio.gather(live_task, cov_task, tex_task, return_exceptions=True)
+    await asyncio.gather(live_task, cov_task, tex_task, vis_task, return_exceptions=True)
     # Baza ulanishlari sikl yopilishidan OLDIN yopiladi — aks holda to'xtashda «Event loop is closed» traceback chiqadi
     from app.db.session import engine
     await engine.dispose()

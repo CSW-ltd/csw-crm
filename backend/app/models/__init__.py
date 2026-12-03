@@ -685,19 +685,35 @@ class GpsAlert(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
-class ObjectVisit(Base):
-    """МСП / konteyner tashrifi (PR-E): kun bo'yicha eng yaxshi tashrif — biriktirilgan mashina doiraga kirib, tezlik ≤5 km/soat
-    bilan kamida 1 daqiqa turgan bo'lsa ok=True (aks holda «qisqa»). Kirmagan bo'lsa — yozuv yo'q."""
-    __tablename__ = "object_visits"
-    __table_args__ = (UniqueConstraint("day", "object_id", name="uq_object_visits_day_object"),)
+class GpsVisit(Base):
+    """МСП / konteyner tashrifi (H3, agent msp_qamrov.py): SmartGPS tashrif shablonidan (tumanning mashinalar guruhi) —
+    barcha tashriflar, kun 05:00 dan ertasi 05:00 gacha. Har hisobda kun bo'yicha qaytadan yoziladi. object_id — nom kaliti
+    bo'yicha topilgan obyekt (ro'yxatda yo'q geozona — null); vehicle_id — davlat raqami bo'yicha CRM mashinasi (yo'q — null)."""
+    __tablename__ = "gps_visits"
+    __table_args__ = (Index("ix_gps_visits_district_day", "district_id", "day"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
     day: Mapped[date] = mapped_column(Date)
-    object_id: Mapped[int] = mapped_column(ForeignKey("gps_objects.id", ondelete="CASCADE"), index=True)
-    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
-    entered_at: Mapped[datetime] = mapped_column(DateTime)
-    stay_s: Mapped[int] = mapped_column(Integer, default=0)
-    ok: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    kind: Mapped[str] = mapped_column(String(10))  # msp | kon — qaysi tashrif shablonidan
+    zone_name: Mapped[str] = mapped_column(String(200))
+    object_id: Mapped[int | None] = mapped_column(ForeignKey("gps_objects.id", ondelete="SET NULL"))
+    unit_name: Mapped[str] = mapped_column(String(150), default="")
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id", ondelete="SET NULL"))
+    entered_at: Mapped[datetime | None] = mapped_column(DateTime)
+    exited_at: Mapped[datetime | None] = mapped_column(DateTime)
+    dur_s: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class GpsVisitDay(Base):
+    """Tuman × kun tashrif hisobi holati (H3): yakuniy — kun oxiridan 1 soat o'tgach; error — oxirgi xato (bo'lsa)."""
+    __tablename__ = "gps_visit_days"
+    __table_args__ = (UniqueConstraint("district_id", "day", name="uq_gps_visit_days_district_day"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    day: Mapped[date] = mapped_column(Date)
+    final: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    visits: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(300))
     computed_at: Mapped[datetime] = mapped_column(DateTime)
 
 
@@ -995,7 +1011,7 @@ class RegistryEntity(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "ObjectVisit", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
     "RegistryBatch", "RegistryEntity",
 ]
 

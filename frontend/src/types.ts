@@ -381,7 +381,7 @@ export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; serve
   token_set_at: string | null; sync_requested: boolean; last_sync_at: string | null; last_error: string | null; zones: number; groups: number;
   vehicles_linked: number; last_stats: GpsSyncStats | null;
   /** PR-E1: tuman hisobot shablonlari va SmartGPS'dagi shablonlar ro'yxati; faol МСП / konteynerlar soni */
-  templates: Partial<Record<"mahalla" | "msp" | "kon" | "texnika" | "tezlik", string>>; seen_templates: string[]; poligon?: number[]; objects: { msp: number; kon: number };
+  templates: Partial<Record<"mahalla" | "msp" | "msp_tashrif" | "kon" | "kon_tashrif" | "texnika" | "tezlik", string>>; seen_templates: string[]; poligon?: number[]; objects: { msp: number; kon: number };
   backup_account: string | null; backup_token_status: GpsTokenStatus; backup_token_user: string | null; backup_token_set_at: string | null;
   active_slot: GpsSlot; token_checked_at: string | null; alert_state: string }
 export type GpsSlot = "main" | "backup";
@@ -480,14 +480,16 @@ export interface CoverageStick { id: number; name: string | null; coords: [numbe
 export interface CoverageMahalla { mahalla_id: number; name: string; day: string; total: number; counts: Record<StickStatus, number>;
   pct: number | null; boundary: [number, number][] | null; sticks: CoverageStick[]; history: { day: string; pct: number | null }[];
   vehicles: string[]; computed_at: string | null }
-export type ObjectStatus = "ok" | "short" | "miss" | "wait" | "none";
-export interface ObjectStatusItem { id: number; kind: GpsObjectKind; name: string; group: string; mahalla: string | null; vehicles: string[];
-  status: ObjectStatus; entered: string | null; stay_s: number | null; by: string | null }
-export interface ObjectsStatusData { day: string; district_id: number; items: ObjectStatusItem[];
-  groups: ({ kind: GpsObjectKind; group: string; total: number } & Record<ObjectStatus, number>)[];
-  kpi: { msp: { total: number; ok: number }; kon: { total: number; ok: number }; miss: number; none: number };
-  rule: { vmax: number; min_s: number } }
-export interface CoverageSettings { vmax: number; checkpoints: string[]; workday: string; gap_s: number; obj_vmax: number; obj_min_s: number;
+/** H3 — agentdagi 5 holat: Борилди / Бошқа техника борди / Борилмади / Режада йўқ, борилган / Режада йўқ. */
+export type ObjectStatus = "bordi" | "boshqa" | "bormadi" | "qoshimcha" | "yoq";
+export interface ObjectVisitRow { unit: string; in: string | null; out: string | null; dur_s: number }
+export interface ObjectStatusItem { id: number | null; name: string; mahalla: string | null; groups: string[]; plan: string[];
+  status: ObjectStatus; other: string[]; served: number; short: number; visits: ObjectVisitRow[] }
+export interface ObjectKindData { kpi: { plan: number; done: number; other: number; missed: number; extra: number; pct: number | null };
+  items: ObjectStatusItem[]; groups: { group: string; total: number; done: number }[] }
+export interface ObjectsStatusData { day: string; district_id: number; final: boolean; error: string | null; computed_at: string | null;
+  rule: { min_s: number; day_start: string }; kinds: Record<GpsObjectKind, ObjectKindData> }
+export interface CoverageSettings { vmax: number; checkpoints: string[]; workday: string; gap_s: number; visit_min_s: number; visit_day: string;
   final_at: string; tex_min_km: number; tex_hours: string; alert_out_min: number; alert_nogps_min: number; alert_entry: string;
   alert_same: boolean }
 

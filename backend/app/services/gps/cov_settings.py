@@ -14,8 +14,8 @@ DEFAULTS = {
     "checkpoints": ["09:00", "10:00", "12:00", "15:00", "18:00"],
     "workday": "07:00-18:00",   # hududdan tashqari / ichida vaqt shu oraliqda
     "gap_s": 600,               # bundan uzun GPS uzilishi — iz segmenti emas
-    "obj_vmax": 5,              # МСП / konteyner: doira ichida shu tezlikdan sekin
-    "obj_min_s": 60,            # ... kamida shuncha soniya turish — «xizmat ko'rsatildi»
+    "visit_min_s": 120,         # МСП / konteyner (H3, agent min_turish_daqiqa): geozonada shuncha turilgan tashrif — xizmat
+    "visit_day": "05:00",       # ... tashrif kuni shu vaqtdan ertasi shu vaqtgacha (agent kun_boshi)
     "final_at": "10:05",        # kun yakuni ertasi shu vaqtda qotiriladi
     "tex_min_km": 1,            # texnika: kunlik shundan kam yurgan — «turgan»; smena tugashi ham shu chegara bilan
     "tex_hours": "06:05-18:05", # texnika hisobi kun ichida shu oraliqda har soatda
@@ -57,12 +57,12 @@ def clean(data: dict) -> dict:
         if "vmax" in data:
             out["vmax"] = float(data["vmax"])
             assert 1 <= out["vmax"] <= 60
-        if "obj_vmax" in data:
-            out["obj_vmax"] = float(data["obj_vmax"])
-            assert 1 <= out["obj_vmax"] <= 30  # 0 — turgan mashina GPS'i ham 1–3 km/soat ko'rsatadi, xizmat sanalmay qoladi
-        if "obj_min_s" in data:
-            out["obj_min_s"] = int(data["obj_min_s"])
-            assert 0 <= out["obj_min_s"] <= 3600
+        if "visit_min_s" in data:
+            out["visit_min_s"] = int(data["visit_min_s"])
+            assert 0 <= out["visit_min_s"] <= 3600
+        if "visit_day" in data:
+            out["visit_day"] = "%02d:%02d" % hm(data["visit_day"])
+            assert out["visit_day"] <= "12:00"
         if "gap_s" in data:
             out["gap_s"] = int(data["gap_s"])
             assert 60 <= out["gap_s"] <= 7200

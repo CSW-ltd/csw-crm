@@ -15,7 +15,7 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, mahalla_groups, schedule
-from app.services.gps import alerts_view, compare_view, coverage_view, live_view, panel_view, svodka, texnika_view
+from app.services.gps import alerts_view, compare_view, coverage_view, live_view, panel_view, svodka, texnika_view, visits_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -219,8 +219,19 @@ async def alert_ack(alert_id: int, body: AckIn, user: User = Gps, db: AsyncSessi
 @router.get("/objects/status")
 async def objects_status(day: date | None = None, district_id: int | None = Query(None), user: User = Live,
                          db: AsyncSession = DB) -> dict:
-    """МСП va konteynerlar: xizmat ko'rsatildi / qisqa / ko'rsatilmadi / kutilmoqda / biriktirilmagan; guruhlar bo'yicha."""
-    return await coverage_view.objects_status(db, _district(user, district_id), day or schedule.today())
+    """МСП va konteynerlar (H3, agentdagidek): Борилди / Бошқа техника борди / Борилмади / Режада йўқ, борилган / Режада йўқ."""
+    return await visits_view.status(db, _district(user, district_id), day or schedule.today())
+
+
+@router.get("/objects/export")
+async def objects_export(kind: str = Query(..., pattern="^(msp|kon)$"), day: date | None = None,
+                         district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> Response:
+    """«МСП қамрови» / «Контейнерлар қамрови» Excel (agent formatida) — tanlangan kun oyi, shu kungacha."""
+    day = day or schedule.today()
+    data = await visits_view.export_month(db, _district(user, district_id), day, kind)
+    fname = f"{'msp' if kind == 'msp' else 'konteyner'}-{day:%Y-%m}.xlsx"
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @router.get("/requests", response_model=list[RequestOut])

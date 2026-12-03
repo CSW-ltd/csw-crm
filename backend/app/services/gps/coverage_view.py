@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import not_found
 from app.db.base import utcnow
-from app.models import (CoverageDay, CoverageVehicle, Geozone, GpsObject, GpsSource, Mahalla, MahallaGeozone, ObjectVisit, Vehicle,
-                        VehicleLink, WorkSchedule)
+from app.models import (CoverageDay, CoverageVehicle, Geozone, GpsSource, Mahalla, MahallaGeozone, Vehicle, VehicleLink,
+                        WorkSchedule)
 from app.services.gps import cov_settings
 
 TZ = timezone(timedelta(hours=5))
@@ -204,42 +204,6 @@ async def mahalla_detail(db: AsyncSession, district_id: int, mahalla_id: int, da
             "pct": round(100 * (counts["ok"] + counts["prev"]) / len(lines), 1) if lines and row else None,
             "boundary": boundary, "sticks": out_sticks, "history": hist, "vehicles": list(plates.values()),
             "computed_at": row.computed_at.isoformat(timespec="seconds") if row else None}
-
-
-async def objects_status(db: AsyncSession, district_id: int, day: date, now: datetime | None = None) -> dict:
-    now = now or utcnow()
-    st = await cov_settings.get(db)
-    over = day < datetime.fromtimestamp(_epoch(now), TZ).date() or _epoch(now) > _ts(day, st["workday"].split("-")[1])
-    objs = list((await db.execute(select(GpsObject).where(GpsObject.district_id == district_id, GpsObject.is_active.is_(True))
-                                  .order_by(GpsObject.kind.desc(), GpsObject.group_name, GpsObject.name))).scalars())
-    rows = list((await db.execute(select(WorkSchedule).where(WorkSchedule.district_id == district_id,
-                                                             WorkSchedule.day == day))).scalars())
-    plates = {v.id: v.plate for v in (await db.execute(select(Vehicle).where(Vehicle.district_id == district_id))).scalars()}
-    names = {m.id: m.name for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == district_id))).scalars()}
-    who: dict[int, list[int]] = {}
-    for r in rows:
-        for oid in r.object_ids:
-            who.setdefault(oid, []).append(r.vehicle_id)
-    visits = {v.object_id: v for v in (await db.execute(select(ObjectVisit).where(ObjectVisit.district_id == district_id,
-                                                                                  ObjectVisit.day == day))).scalars()}
-    items, groups = [], {}
-    for o in objs:
-        v = visits.get(o.id)
-        status = ("none" if o.id not in who else "ok" if v and v.ok else "short" if v else "miss" if over else "wait")
-        items.append({"id": o.id, "kind": o.kind, "name": o.name, "group": o.group_name, "mahalla": names.get(o.mahalla_id),
-                      "vehicles": [plates.get(x, f"#{x}") for x in who.get(o.id, [])], "status": status,
-                      "entered": datetime.fromtimestamp(_epoch(v.entered_at), TZ).strftime("%H:%M") if v else None,
-                      "stay_s": v.stay_s if v else None, "by": plates.get(v.vehicle_id) if v else None})
-        g = groups.setdefault((o.kind, o.group_name), {"kind": o.kind, "group": o.group_name, "total": 0,
-                                                       "ok": 0, "short": 0, "miss": 0, "wait": 0, "none": 0})
-        g["total"] += 1
-        g[status] += 1
-    kpi = {k: {"total": sum(1 for i in items if i["kind"] == k), "ok": sum(1 for i in items if i["kind"] == k and i["status"] == "ok")}
-           for k in ("msp", "kon")}
-    kpi["miss"] = sum(1 for i in items if i["status"] == "miss")
-    kpi["none"] = sum(1 for i in items if i["status"] == "none")
-    return {"day": day, "district_id": district_id, "items": items, "groups": list(groups.values()), "kpi": kpi,
-            "rule": {"vmax": st["obj_vmax"], "min_s": st["obj_min_s"]}}
 
 
 def _hms(s: int | None) -> str:

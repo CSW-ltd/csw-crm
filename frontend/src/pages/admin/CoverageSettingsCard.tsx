@@ -9,7 +9,7 @@ import type { CoverageSettings } from "@/types";
 type Form = Omit<CoverageSettings, "checkpoints"> & { checkpoints: string };
 /** Windows agentidagi qiymatlar (backend cov_settings.DEFAULTS bilan bir xil). */
 const DEFAULTS: CoverageSettings = { vmax: 15, checkpoints: ["09:00", "10:00", "12:00", "15:00", "18:00"], workday: "07:00-18:00",
-  gap_s: 600, obj_vmax: 5, obj_min_s: 60, final_at: "10:05", tex_min_km: 1, tex_hours: "06:05-18:05",
+  gap_s: 600, visit_min_s: 120, visit_day: "05:00", final_at: "10:05", tex_min_km: 1, tex_hours: "06:05-18:05",
   alert_out_min: 60, alert_nogps_min: 30, alert_entry: "09:00", alert_same: true };
 
 /** Qamrov sozlamalari (GPS PR-E): standart qiymatlar — Windows agentidagidek. O'zgarish keyingi 5 daqiqalik hisobdan amal qiladi. */
@@ -24,8 +24,8 @@ export function CoverageSettingsCard() {
   const save = async () => {
     setBusy(true);
     try {
-      fill(await dispatchApi.saveCoverageSettings({ ...f, vmax: Number(f.vmax), gap_s: Number(f.gap_s), obj_vmax: Number(f.obj_vmax),
-        obj_min_s: Number(f.obj_min_s), tex_min_km: Number(f.tex_min_km), alert_out_min: Number(f.alert_out_min),
+      fill(await dispatchApi.saveCoverageSettings({ ...f, vmax: Number(f.vmax), gap_s: Number(f.gap_s),
+        visit_min_s: Number(f.visit_min_s), tex_min_km: Number(f.tex_min_km), alert_out_min: Number(f.alert_out_min),
         alert_nogps_min: Number(f.alert_nogps_min), checkpoints: f.checkpoints.split(",").map((x) => x.trim()).filter(Boolean) }));
       toast(t("saved"));
     } catch (e) { fail(e); } finally { setBusy(false); }
@@ -44,8 +44,8 @@ export function CoverageSettingsCard() {
         {field("checkpoints", t("covs_checkpoints"), t("covs_h_std", { d: d.checkpoints.join(", ") }), 320, false)}
         {field("workday", t("covs_workday"), t("covs_h_std", { d: d.workday }), 170, false)}
         {field("gap_s", t("covs_gap"), t("covs_h_s", { d: d.gap_s }), 170)}
-        {field("obj_vmax", t("covs_obj_vmax"), t("covs_h_kmh_min", { d: d.obj_vmax }), 190)}
-        {field("obj_min_s", t("covs_obj_min"), t("covs_h_s", { d: d.obj_min_s }), 170)}
+        {field("visit_min_s", t("covs_visit_min"), t("covs_h_s", { d: d.visit_min_s }), 190)}
+        {field("visit_day", t("covs_visit_day"), t("covs_h_std", { d: d.visit_day }), 190, false)}
         {field("final_at", t("covs_final"), t("covs_h_std", { d: d.final_at }), 190, false)}
         {field("tex_min_km", t("covs_tex_min_km"), t("covs_h_km", { d: d.tex_min_km }), 190)}
         {field("tex_hours", t("covs_tex_hours"), t("covs_h_std", { d: d.tex_hours }), 190, false)}

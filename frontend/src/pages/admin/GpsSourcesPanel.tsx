@@ -16,9 +16,9 @@ import type { District, GpsSlot, GpsSourceRow, GpsSourcesOverview, GpsSyncLogRow
 const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent" }).slice(0, 17) : "—");
 const TOKEN_COLOR: Record<GpsTokenStatus, "default" | "warning" | "success" | "error"> = { none: "default", pending: "warning", ok: "success", invalid: "error" };
 /** Tuman hisobot shablonlari (PR-E1): Windows agentidagi kabi har tur alohida; nomlar bazada, repoda emas. */
-const TPL_KEYS = ["mahalla", "msp", "kon", "texnika", "tezlik"] as const;
+const TPL_KEYS = ["mahalla", "msp", "msp_tashrif", "kon", "kon_tashrif", "texnika", "tezlik"] as const;
 type Tpl = Record<(typeof TPL_KEYS)[number], string>;
-const NO_TPL: Tpl = { mahalla: "", msp: "", kon: "", texnika: "", tezlik: "" };
+const NO_TPL: Tpl = { mahalla: "", msp: "", msp_tashrif: "", kon: "", kon_tashrif: "", texnika: "", tezlik: "" };
 type Form = { id?: number; system: string; server: string; account: string; backup_account: string; district_id: number | ""; unit_group: string;
   templates: Tpl; seen: string[]; poligon: number[] };
 const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "", templates: NO_TPL, seen: [],

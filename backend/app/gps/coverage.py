@@ -1,6 +1,6 @@
-"""MFY qamrovi va МСП/konteyner tashriflari (GPS PR-E) — gps-worker, har 5 daqiqada. FAQAT O'QISH (SmartGPS).
+"""MFY qamrovi (GPS PR-E) — gps-worker, har 5 daqiqada (МСП/konteyner tashriflari — app/gps/visits.py, H3). FAQAT O'QISH (SmartGPS).
 
-Biriktirish manbai — CRM ish jadvali (`work_schedule_mahallas`, `work_schedule_objects`). Har aylanishda faqat jadvaldagi
+Biriktirish manbai — CRM ish jadvali (`work_schedule_mahallas`). Har aylanishda faqat jadvaldagi
 mashinalar uchun SmartGPS xabarlari olinadi (`messages/load_interval`, agentdagi bilan bir xil), faqat oxirgi olingan
 nuqtadan keyingi yangi bo'lak; kun izi worker xotirasida saqlanadi va natija butun kun bo'yicha qayta hisoblanadi
 (app/gps/geometry.py — agent bilan aynan bir xil). Kecha kuni sozlamadagi vaqtgacha (standart 10:05) hisoblanadi va
@@ -15,8 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.db.base import utcnow
 from app.gps import alerts, geometry, tokens
 from app.gps.client import GpsError
-from app.models import (CoverageDay, CoverageVehicle, Geozone, GpsObject, GpsSource, Mahalla, MahallaGeozone, ObjectVisit,
-                        VehicleLink, WorkSchedule)
+from app.models import CoverageDay, CoverageVehicle, Geozone, GpsSource, Mahalla, MahallaGeozone, VehicleLink, WorkSchedule
 from app.services.gps import cov_settings
 
 log = logging.getLogger("gps_worker.coverage")
@@ -112,11 +111,7 @@ class Runner:
         rows = list((await db.execute(select(WorkSchedule).where(WorkSchedule.district_id == district_id,
                                                                  WorkSchedule.day == day))).scalars())
         assign = [(r.vehicle_id, r.mahalla_ids) for r in rows if r.service == "individual" and r.mahalla_ids]
-        obj_assign: dict[int, list[int]] = {}
-        for r in rows:
-            for oid in r.object_ids:
-                obj_assign.setdefault(oid, []).append(r.vehicle_id)
-        vids = {v for v, _ in assign} | {v for vs in obj_assign.values() for v in vs}
+        vids = {v for v, _ in assign}
         sources = list((await db.execute(select(GpsSource).where(GpsSource.district_id == district_id,
                                                                  GpsSource.is_active.is_(True)))).scalars())
         now_ts = int(now.replace(tzinfo=timezone.utc).timestamp())
@@ -132,13 +127,13 @@ class Runner:
                 msgs[v] = self.msgs.get((v, day), [])
         fin_h, fin_m = cov_settings.hm(st["final_at"])
         final = now_ts >= at(day + timedelta(days=1), fin_h, fin_m)
-        r = await write(db, district_id, day, assign, obj_assign, msgs, st, now, final)
+        r = await write(db, district_id, day, assign, msgs, st, now, final)
         if day == local_now(now).date():  # ogohlantirishlar (PR-G1) — faqat bugun uchun
             r["alerts"] = (await alerts.after_coverage(db, district_id, day, now))["open"]
         return r
 
 
-async def write(db: AsyncSession, district_id: int, day: date, assign, obj_assign, msgs, st: dict, now: datetime,
+async def write(db: AsyncSession, district_id: int, day: date, assign, msgs, st: dict, now: datetime,
                 final: bool) -> dict:
     """Hisob va yozuv (tarmoqsiz — testlar va solishtirish buyrug'i ham ishlatadi)."""
     now_ts = int(now.replace(tzinfo=timezone.utc).timestamp())
@@ -179,40 +174,8 @@ async def write(db: AsyncSession, district_id: int, day: date, assign, obj_assig
         db.add(row)
     for row in oldv.values():
         await db.delete(row)
-    # МСП / konteynerlar
-    objs = {o.id: o for o in (await db.execute(select(GpsObject).where(GpsObject.id.in_(list(obj_assign) or [-1])))).scalars()}
-    zones = {z.id: z for z in (await db.execute(select(Geozone).where(
-        Geozone.id.in_([o.geozone_id for o in objs.values()] or [-1])))).scalars()}
-    oldo = {r.object_id: r for r in (await db.execute(select(ObjectVisit).where(ObjectVisit.district_id == district_id,
-                                                                                ObjectVisit.day == day))).scalars()}
-    visits = 0
-    for oid, vs in obj_assign.items():
-        o = objs.get(oid)
-        z = zones.get(o.geozone_id) if o else None
-        best = None
-        if z is not None:
-            c = json.loads(z.coords)
-            center = (float(c[0]), float(c[1])) if z.kind == "circle" else (sum(p[0] for p in c) / len(c), sum(p[1] for p in c) / len(c))
-            poly = geometry.boundary(c) if z.kind == "polygon" and len(c) >= 3 else None
-            for vid in vs:
-                v = geometry.visit(with_gps.get(vid) or [], center, z.radius_m, poly, float(st["obj_vmax"]),
-                                   int(st["obj_min_s"]), int(st["gap_s"]))
-                if v and (best is None or (v["ok"], v["stay"], -v["entered"]) > (best[1]["ok"], best[1]["stay"], -best[1]["entered"])):
-                    best = (vid, v)
-        row = oldo.pop(oid, None)
-        if best is None:
-            if row is not None:
-                await db.delete(row)
-            continue
-        row = row or ObjectVisit(district_id=district_id, day=day, object_id=oid)
-        row.vehicle_id, row.stay_s, row.ok, row.computed_at = best[0], best[1]["stay"], best[1]["ok"], now
-        row.entered_at = datetime.fromtimestamp(best[1]["entered"], tz=timezone.utc).replace(tzinfo=None)
-        db.add(row)
-        visits += 1
-    for row in oldo.values():
-        await db.delete(row)
     await db.commit()
-    return {"mahallas": len(res["mahallalar"]), "vehicles": len(with_gps), "visits": visits, "final": final}
+    return {"mahallas": len(res["mahallalar"]), "vehicles": len(with_gps), "final": final}
 
 
 async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime | None = None) -> int:

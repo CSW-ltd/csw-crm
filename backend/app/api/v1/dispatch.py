@@ -86,11 +86,12 @@ class CoverageSettingsIn(BaseModel):
     checkpoints: list[str] | None = Field(default=None, max_length=8)
     workday: str | None = Field(default=None, max_length=20)
     gap_s: int | None = None
-    obj_vmax: float | None = None
-    obj_min_s: int | None = None
+    visit_min_s: int | None = None
+    visit_day: str | None = Field(default=None, max_length=5)
     final_at: str | None = Field(default=None, max_length=5)
     tex_min_km: float | None = None
     tex_hours: str | None = Field(default=None, max_length=20)
+    tex_speed_limit: float | None = None
     alert_out_min: int | None = None
     alert_nogps_min: int | None = None
     alert_entry: str | None = Field(default=None, max_length=5)

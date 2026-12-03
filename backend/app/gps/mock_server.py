@@ -79,6 +79,9 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
             {"n": "unit_group_zones_visit", "l": "Konteynerlar", "p": json.dumps({"geozones": f"gr{RID}_2,gr{RID}_3"})}]},
         4: {"id": 4, "n": "Test motochas hisoboti", "tbl": []},
         5: {"id": 5, "n": "Test tezlik hisoboti", "tbl": []},
+        # tashrif shablonlari (H3): mashinalar guruhi uchun «Геозоны» jadvali — МСП guruhi va konteyner guruhlari
+        6: {"id": 6, "n": "Test МСП tashrif", "tbl": [], "_groups": [1]},
+        7: {"id": 7, "n": "Test konteyner tashrif", "tbl": [], "_groups": [2, 3]},
     },
     "report_result": None,  # oxirgi exec_report natijasi (select_result_rows uchun)
     "units": {9001: "01 001 AAA (test)", 9002: "60 101 AB", 9003: "99 999 ZZZ"},
@@ -86,6 +89,7 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     "unit_groups": {7001: {"id": 7001, "nm": "Test tumani mashinalari", "u": [9001, 9002]}},
     "messages": {},  # {unit_id: [{"t", "pos": {"x", "y", "s"}}]} — testlar beradi; yo'q bo'lsa sun'iy iz (har 30 s)
     "synthetic_messages": True,
+    "visits": None,  # [{"zone", "unit", "t_in", "t_out"}] — testlar beradi; None va sun'iy rejim — har kun sun'iy tashriflar
     "calls": [],
     "sids": set(),  # ochiq sessiyalar; testlar tozalasa — sessiya eskirgan (xato 1)
 }
@@ -216,6 +220,8 @@ def _exec_report(tpl: int, interval: dict) -> list[dict]:
             {"label": "Стоянка более 10 минут", "rows": 1, "header": ["№", "Кол-во", "Длительность"],
              "total": ["", v.get("toxtash_soni", "2"), v.get("toxtash_vaqt", "0:35:00")]},
         ]
+    if tpl in (6, 7):
+        return _visit_table(tpl, int(interval.get("from", 0)), int(interval.get("to", 0)))
     if tpl == 5:
         # 2 darajali: kun qatori → har bir buzilish (eng katta tezligi bilan); STATE["report_values"]["tezlik_qator"] — tezliklar
         sp = v.get("tezlik_qator", [72])
@@ -224,6 +230,45 @@ def _exec_report(tpl: int, interval: dict) -> list[dict]:
                  "total": ["", v.get("tezlik_soni", str(len(sp))), v.get("maxv", f"{max(sp, default=0)} км/ч")],
                  "_rows": [{"c": ["1", str(len(sp)), f"{max(sp, default=0)} км/ч"], "r": leaves}]}]
     return []
+
+
+def _synthetic_visits(zones: list[int], t0: int, t1: int) -> list[dict]:
+    """Har obyekt × kun uchun barqaror «tasodifiy» holat (test server): yo'q / qisqa / ikki marta / boshqa mashina / bir marta."""
+    out = []
+    day0 = (t0 + 5 * 3600) // 86400
+    for dn in range(day0 - 1, (t1 + 5 * 3600) // 86400 + 1):
+        base = dn * 86400 - 5 * 3600  # mahalliy yarim tun
+        for z in zones:
+            h = (z * 7919 + dn * 104729) % 10
+            plan = {2: [(9, 60, 9002)], 3: [(9, 400, 9002), (13, 260, 9002)], 4: [(10, 300, 9001)]}.get(
+                h, [] if h < 2 else [(8 + h % 6, 180 + 60 * h, 9002)])
+            for hh, dur, uid in plan:
+                tin = base + hh * 3600 + (z * 97) % 1800
+                out.append({"zone": z, "unit": uid, "t_in": tin, "t_out": tin + dur})
+    return out
+
+
+def _visit_table(tpl: int, t0: int, t1: int) -> list[dict]:
+    """«Геозоны» jadvali (SmartGPS ko'rinishida): 1-daraja — mashina, 2-daraja — har bir tashrif."""
+    from datetime import datetime, timedelta, timezone
+    tz = timezone(timedelta(hours=5))
+    f = lambda t: datetime.fromtimestamp(int(t), tz).strftime("%d.%m.%Y %H:%M:%S")  # noqa: E731
+    dur = lambda s: f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"  # noqa: E731
+    zones = [z for g in STATE["reports"][tpl]["_groups"] for z in STATE["zgroups"][g]["zns"]]
+    src = STATE["visits"] if STATE["visits"] is not None else (
+        _synthetic_visits(zones, t0, t1) if STATE["synthetic_messages"] else [])
+    vs = sorted((v for v in src if v["zone"] in zones and t0 <= v["t_in"] < t1 and v["t_out"] <= max(t1, v["t_in"])),
+                key=lambda v: (v["unit"], v["t_in"]))
+    by_unit: dict[int, list] = {}
+    for v in vs:
+        by_unit.setdefault(v["unit"], []).append(v)
+    rows = [{"c": [str(i), STATE["units"].get(u, str(u)), "-----", f(lst[0]["t_in"]), f(lst[-1]["t_out"]),
+                   dur(sum(v["t_out"] - v["t_in"] for v in lst))],
+             "r": [{"c": [f"{i}.{j}", "", STATE["zones"][v["zone"]]["n"], f(v["t_in"]), f(v["t_out"]), dur(v["t_out"] - v["t_in"])]}
+                   for j, v in enumerate(lst, 1)]} for i, (u, lst) in enumerate(sorted(by_unit.items()), 1)]
+    return [{"label": "Геозоны", "rows": len(rows), "level": 3, "header": ["№", "Группировка", "Геозона", "Время входа",
+                                                                          "Время выхода", "Общее время"],
+             "total": ["", "", "", "", "", dur(sum(v["t_out"] - v["t_in"] for v in vs))], "_rows": rows}] if rows else []
 
 
 async def login_page(request: Request):

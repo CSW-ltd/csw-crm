@@ -17,7 +17,8 @@ from app.models import Geozone, GpsObject, GpsSource, Mahalla, MahallaGeozone
 from app.services.geo import in_polygon
 
 KINDS = ("msp", "kon")
-TEMPLATE_KEYS = ("mahalla", "msp", "kon", "texnika", "tezlik")  # texnika — motochas, tezlik — tezlik buzilishi (PR-F)
+TEMPLATE_KEYS = ("mahalla", "msp", "kon", "texnika", "tezlik", "msp_tashrif", "kon_tashrif")
+# texnika — motochas, tezlik — tezlik buzilishi (PR-F); *_tashrif — МСП / konteyner tashrif shablonlari (H3, agent hisobot_tashrif)
 F_REPORTS = 0x2000
 MAX_SEEN = 500
 _REF = re.compile(r"(gr)?(?:(\d+)_)?(\d+)")
