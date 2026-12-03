@@ -68,7 +68,7 @@ async def test_failover_alert_once_and_return(world, client_factory, sessionmake
     assert await tick(sessionmaker, transport=T) == 1
     row = await _src(admin, sid)
     assert (row["token_status"], row["backup_token_status"], row["backup_token_user"]) == ("ok", "ok", BACKUP_USER)
-    assert (row["active_slot"], row["alert_state"], row["zones"]) == ("main", "ok", 8) and row["token_checked_at"]
+    assert (row["active_slot"], row["alert_state"], row["zones"]) == ("main", "ok", 15) and row["token_checked_at"]
 
     # Bir soat ichida qayta tekshirilmaydi
     calls = len(mock_server.STATE["calls"])

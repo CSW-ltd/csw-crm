@@ -87,9 +87,8 @@ def _color(c) -> str:
         return "#3388ff"
 
 
-def zone_from_wialon(z: dict, resource_id: int) -> Zone | None:
-    """Wialon `resource/get_zone_data` (flags 0x1F) natijasidan Zone — gps_eksport.py bilan aynan bir xil GeoJSON va xesh
-    (zip importi va jonli sinxron bir-birini «o'zgardi» deb ko'rmasligi uchun)."""
+def wialon_feature(z: dict, resource_id: int) -> dict | None:
+    """Wialon `resource/get_zone_data` (flags 0x1F) geozonasi → gps_eksport.py dagi GeoJSON Feature."""
     pts = [[p["x"], p["y"]] for p in z.get("p") or [] if "x" in p and "y" in p]
     t = z.get("t")
     if not pts:
@@ -104,7 +103,14 @@ def zone_from_wialon(z: dict, resource_id: int) -> Zone | None:
         return None
     props = {"resurs_id": resource_id, "id": z.get("id"), "nom": z.get("n"), "kenglik_m": z.get("w") if t == 1 else None,
              "radius_m": (z.get("p") or [{}])[0].get("r") if t == 3 else None, "rang": _color(z.get("c"))}
-    return _zone({"geometry": geom, "properties": props})
+    return {"type": "Feature", "geometry": geom, "properties": props}
+
+
+def zone_from_wialon(z: dict, resource_id: int) -> Zone | None:
+    """Wialon geozonasidan Zone — gps_eksport.py bilan aynan bir xil GeoJSON va xesh
+    (zip importi va jonli sinxron bir-birini «o'zgardi» deb ko'rmasligi uchun)."""
+    f = wialon_feature(z, resource_id)
+    return _zone(f) if f else None
 
 
 async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, int], Zone]) -> tuple[dict, dict]:

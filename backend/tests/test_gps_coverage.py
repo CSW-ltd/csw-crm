@@ -228,3 +228,43 @@ def test_calc_flag():
     assert _calc(CoverageDay(sticks='{"ok": {}, "h": false}', has_gps=True)) is False
     assert _calc(CoverageDay(sticks='{"ok": {}, "h": true}', has_gps=False)) is True
     assert _calc(CoverageDay(sticks='{"ok": {}}', has_gps=True)) is True
+
+
+async def test_mock_sample_zip(world, client_factory, sessionmaker):
+    """docs/samples/gps-eksport-namuna.zip generatori: import → «Test MFY-2» tayoqchalari jonli sinxronda «o'zgarmagan»,
+    sun'iy mashinalar yo'lida — qamrov hisoblanadi (sekin yarim — o'tilgan, tez yarim — «tez»), Excel'da haftalik varaq."""
+    import json as _json
+
+    from app.gps import mock_sample
+    from app.models import CoverageDay
+    from app.services.gps import coverage_view
+    admin = await client_factory("admin")
+    a = world["districts"]["a"]
+    r = await admin.post("/api/v1/dispatch/sources", json={"system": "smartgps", "server": SERVER, "account": mock_server.MOCK_USER,
+                                                           "district_id": a, "unit_group": "Test tumani mashinalari"})
+    sid = r.json()["id"]
+    await admin.put(f"/api/v1/dispatch/sources/{sid}/token", json={"token": mock_server.MOCK_TOKEN})
+    assert await sync_tick(sessionmaker, transport=T) == 1
+    files = {"file": ("namuna.zip", mock_sample.build(SERVER), "application/zip")}
+    p = (await admin.post("/api/v1/dispatch/import/preview", files=files)).json()
+    assert p["source_id"] == sid and (p["zones"]["new"], p["zones"]["changed"], p["zones"]["deactivated"]) == (0, 0, 0)
+    res = (await admin.post("/api/v1/dispatch/import/apply", files=files, data={"mapping": _json.dumps({"Test tumani": a})})).json()
+    assert res["stats"]["mahallas_created"] == 2
+
+    mock_server.STATE["synthetic_messages"] = True  # sun'iy iz real vaqt bo'yicha (oxirgi 24 soat)
+    loc = datetime.now(TZ)
+    day = loc.date() if loc.hour >= 10 else loc.date() - timedelta(days=1)
+    async with sessionmaker() as db:
+        m2 = (await db.execute(select(Mahalla).where(Mahalla.district_id == a, Mahalla.name == "Test MFY-2"))).scalar_one()
+        await schedule.save_day(db, None, a, day, [{"vehicle_id": world["vehicles"]["v1"], "service": "individual",
+                                                    "mahalla_ids": [m2.id], "object_ids": []}])
+    runner = coverage.Runner(LivePoller(transport=T))
+    async with sessionmaker() as db:
+        await runner.run_day(db, a, day)
+    await runner.poller.close()
+    async with sessionmaker() as db:
+        row = (await db.execute(select(CoverageDay).where(CoverageDay.mahalla_id == m2.id, CoverageDay.day == day))).scalar_one()
+        data = _json.loads(row.sticks)
+        assert data["h"] is True and data["ok"] and data.get("tez")
+        xb = await coverage_view.export_month(db, a, "Test", day)
+    assert len(load_workbook(io.BytesIO(xb)).sheetnames) >= 2  # «Соатлик» + hafta

@@ -40,6 +40,20 @@ def _circle(n: str, dlat: float, dlng: float, r: int, c: int) -> dict:
     return {"n": n, "t": 3, "c": c, "p": [{"x": round(lng + dlng, 6), "y": round(lat + dlat, 6), "r": r}]}
 
 
+def _mfy2() -> dict:
+    """«Test MFY-2» (test server namunasi — docs/samples/gps-eksport-namuna.zip): markaz atrofida chegara (9) va sun'iy
+    mashinalar aylanasini kesib o'tadigan 6 ta radial tayoqcha (10–15, 30°+60°·k)."""
+    lat, lng = _center()
+    d = 0.013
+    out = {9: {"id": 9, "n": "Test MFY-2 chegara", "t": 2, "c": 0x3388FF,
+               "p": [{"x": round(lng + dx, 6), "y": round(lat + dy, 6)} for dx, dy in ((-d, -d), (d, -d), (d, d), (-d, d))]}}
+    for k in range(6):
+        a = math.radians(30 + 60 * k)
+        out[10 + k] = {"id": 10 + k, "n": str(k + 1), "t": 1, "w": 30, "c": 0x00FF00,
+                       "p": [{"x": round(lng + r * math.cos(a), 6), "y": round(lat + r * math.sin(a), 6)} for r in (0.0082, 0.0108)]}
+    return out
+
+
 STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     "tokens": {MOCK_TOKEN: {"user": MOCK_USER, "at": 0x300}},
     "zones": {
@@ -52,6 +66,7 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
         6: {"id": 6, **_circle("Test МСП-2", 0.004, -0.006, 25, 0xFF0000)},
         7: {"id": 7, **_circle("Test konteyner-2", -0.003, 0.004, 15, 0xFF8800)},
         8: {"id": 8, **_circle("Test konteyner-3", 0.006, 0.006, 15, 0xFF8800)},
+        **_mfy2(),
     },
     "zgroups": {1: {"id": 1, "n": "Test МСП guruhi", "zns": [4, 6]}, 2: {"id": 2, "n": "Test konteynerlar — 1-zona", "zns": [5, 7]},
                 3: {"id": 3, "n": "Test konteynerlar — 2-zona", "zns": [8]}},
@@ -89,9 +104,10 @@ def _pos_at(uid: int, t: int) -> dict:
     if LUNCH[0] <= m < LUNCH[1]:
         t = t - (m - LUNCH[0]) * 60  # tushlik boshlangan nuqtada turadi
         speed = 0
-    else:
-        speed = 18 + uid % 10
     a = (t / 600 + uid % 7) % 1 * 2 * math.pi  # 10 daqiqada bir aylana
+    if not LUNCH[0] <= m < LUNCH[1]:  # aylananing yarmi sekin (≤15 km/s), yarmi tez; sekin yarim har kuni 60° buriladi —
+        ph = (t + 5 * 3600) // 86400 % 6 * math.pi / 3  # «Test MFY-2» qamrovi hafta davomida o'sib boradi
+        speed = 10 if math.sin(a - ph) >= 0 else 18 + uid % 10
     return {"t": t, "x": round(lng + r * math.cos(a), 6), "y": round(lat + r * math.sin(a), 6),
             "s": speed, "c": int((math.degrees(a) + 360) % 360), "z": 0, "sc": 9}
 
