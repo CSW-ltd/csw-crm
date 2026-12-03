@@ -1,5 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Box, Button, Paper, Stack, Tab, Tabs, Typography } from "@mui/material";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
+import StatsIcon from "@mui/icons-material/Insights";
+import SituationIcon from "@mui/icons-material/NotificationImportant";
+import GpsWatchIcon from "@mui/icons-material/SatelliteAlt";
+import AppealsIcon from "@mui/icons-material/AssignmentLate";
+import CompaniesIcon from "@mui/icons-material/Business";
+import ContractsIcon from "@mui/icons-material/Description";
+import OrderFormsIcon from "@mui/icons-material/ReceiptLong";
+import InvoicesIcon from "@mui/icons-material/RequestQuote";
+import PaymentsIcon from "@mui/icons-material/Payments";
+import UsersIcon from "@mui/icons-material/People";
+import DistrictsIcon from "@mui/icons-material/Map";
+import VehiclesIcon from "@mui/icons-material/LocalShipping";
+import GeozonesIcon from "@mui/icons-material/Hexagon";
+import SettingsIcon from "@mui/icons-material/Settings";
+import { SideNav, type SideNavItem } from "@/components/SideNav";
+import type { MessageKey } from "@/i18n/messages";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useSituation } from "@/components/Situation";
 import { useCan } from "@/hooks/useCan";
@@ -24,8 +40,20 @@ import { VehiclesTab } from "./VehiclesTab";
 import { GeozonesTab } from "./GeozonesTab";
 import { GpsWatchTab } from "./GpsWatchTab";
 
-const TABS = ["stats", "situation", "gpswatch", "appeals", "companies", "contracts", "orderforms", "invoices", "payments", "customers", "users", "districts", "vehicles", "geozones", "settings"] as const;
+const TABS = ["stats", "situation", "gpswatch", "appeals", "companies", "customers", "contracts", "orderforms", "invoices", "payments", "users", "districts", "vehicles", "geozones", "settings"] as const;
 type TabId = (typeof TABS)[number];
+
+// Chap menyu: guruh va ikonka (Nazorat · Ish · Moliya · Ma'lumotnoma · Tizim)
+const NAV_META: Record<TabId, [MessageKey, JSX.Element]> = {
+  stats: ["nav_g_control", <StatsIcon fontSize="small" />], situation: ["nav_g_control", <SituationIcon fontSize="small" />],
+  gpswatch: ["nav_g_control", <GpsWatchIcon fontSize="small" />], appeals: ["nav_g_work", <AppealsIcon fontSize="small" />],
+  companies: ["nav_g_work", <CompaniesIcon fontSize="small" />], customers: ["nav_g_work", <CompaniesIcon fontSize="small" />],
+  contracts: ["nav_g_work", <ContractsIcon fontSize="small" />], orderforms: ["nav_g_work", <OrderFormsIcon fontSize="small" />],
+  invoices: ["nav_g_finance", <InvoicesIcon fontSize="small" />], payments: ["nav_g_finance", <PaymentsIcon fontSize="small" />],
+  users: ["nav_g_ref", <UsersIcon fontSize="small" />], districts: ["nav_g_ref", <DistrictsIcon fontSize="small" />],
+  vehicles: ["nav_g_ref", <VehiclesIcon fontSize="small" />], geozones: ["nav_g_ref", <GeozonesIcon fontSize="small" />],
+  settings: ["nav_g_system", <SettingsIcon fontSize="small" />],
+};
 
 export interface RefData { regions: Region[]; districts: District[]; reload: () => Promise<void>; canWrite: boolean }
 
@@ -67,23 +95,21 @@ export function AdminHome() {
   const ref: RefData = { regions, districts, reload, canWrite };
   // Yorliq URL'dagi #hash'da: qo'ng'iroqcha "/admin#situation" ga o'tkazadi
   const pick = (v: TabId) => nav({ hash: `#${v}` }, { replace: true });
+  const items: SideNavItem<TabId>[] = tabs.map((x) => ({ id: x, label: t(`tab_${x}`), icon: NAV_META[x][1], group: t(NAV_META[x][0]),
+    testId: `admin-tab-${x}`, badge: x === "situation" && situation?.unread ? [situation.unread, "error"] : undefined }));
 
+  if (!tabs.length) return <Alert severity="info">{t("no_panels")}</Alert>;
   return (
+    <SideNav items={items} value={tab} onPick={pick} showGroups={tabs.length > 6} navId="admin-nav">
     <Stack spacing={2}>
-      <Typography variant="h5">{t(role === "admin" ? "admin_title" : tabs.length === 1 && tabs[0] === "customers" ? "customers_title" : "work_panel")}</Typography>
-      {!tabs.length && <Alert severity="info">{t("no_panels")}</Alert>}
-      <Paper variant="outlined">
-        <Stack direction="row" alignItems="center">
-        <Tabs value={tab ?? false} onChange={(_, v: TabId) => pick(v)} variant="scrollable" allowScrollButtonsMobile sx={{ flex: 1, minWidth: 0 }}>
-          {tabs.map((x) => <Tab key={x} value={x} label={x === "situation" && situation?.unread
-            ? <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>{t("tab_situation")}<CountPill n={situation.unread} /></Box>
-            : t(`tab_${x}`)} />)}
-        </Tabs>
+      <Stack direction="row" alignItems="center" spacing={2} useFlexGap flexWrap="wrap">
+        <Typography variant="h5" sx={{ flex: 1 }}>{tab ? t(`tab_${tab}`) : ""}
+          <Box component="span" sx={{ color: "text.secondary", fontSize: 14, fontWeight: 400, ml: 1.5 }}>
+            {t(role === "admin" ? "admin_title" : tabs.length === 1 && tabs[0] === "customers" ? "customers_title" : "work_panel")}</Box></Typography>
         {role === "legal" && can("customers.create") && <Button id="new-contract" variant="contained" disableElevation startIcon={<NoteAddIcon />}
-          onClick={() => setNewContract(true)} sx={{ mx: 1.5, flexShrink: 0, bgcolor: "#00A651", "&:hover": { bgcolor: "#008C44" } }}>
+          onClick={() => setNewContract(true)} sx={{ flexShrink: 0, bgcolor: "#00A651", "&:hover": { bgcolor: "#008C44" } }}>
           {t("new_contract")}</Button>}
-        </Stack>
-      </Paper>
+      </Stack>
       {newContract && <ContractWizard districts={districts} onClose={() => setNewContract(false)} />}
       {tab === "situation" && <SituationTab {...ref} />}
       {tab === "stats" && <StatsTab {...ref} />}
@@ -101,6 +127,7 @@ export function AdminHome() {
       {tab === "geozones" && <GeozonesTab {...ref} />}
       {tab === "settings" && <SettingsTab {...ref} />}
     </Stack>
+    </SideNav>
   );
 }
 

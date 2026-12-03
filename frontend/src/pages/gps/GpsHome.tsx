@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Box, Button, Chip, CircularProgress, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText,
-  Menu, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { SideNav, type SideNavItem } from "@/components/SideNav";
 import AlertsIcon from "@mui/icons-material/NotificationsActive";
 import CoverageIcon from "@mui/icons-material/Insights";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
-import MenuIcon from "@mui/icons-material/Menu";
 import ObjectsIcon from "@mui/icons-material/Place";
 import RedIcon from "@mui/icons-material/AssignmentLate";
 import ScheduleIcon from "@mui/icons-material/CalendarMonth";
@@ -70,7 +69,6 @@ export function GpsHome() {
   const sound = useAlertSound();
   // Chap menyu (PR-G2b, v3): kirganda «MFY qamrovi» ochiladi (qaror №25)
   const [tab, setTabRaw] = useState<GpsSection>("cov");
-  const [navOpen, setNavOpen] = useState(false);
   const [locCount, setLocCount] = useState(0);
   const [red, setRed] = useState<DriverTask[]>([]);
   const [yellow, setYellow] = useState<RequestItem[]>([]);
@@ -95,7 +93,7 @@ export function GpsHome() {
   // Ogohlantirishlar (PR-G1): tanlangan tuman(lar)ning bugungi ochiq soni — tab badge'i; yangisi qo'shilsa ovoz (sukut — o'chiq)
   const [alertOpen, setAlertOpen] = useState(0);
   const [liveVehicle, setLiveVehicle] = useState<number | null>(null);  // «MFY qamrovi» vaqt chizig'idan → jonli xaritada shu mashina
-  const setTab = (v: GpsSection) => { setTabRaw(v); setNavOpen(false); };
+  const setTab = (v: GpsSection) => { setTabRaw(v); };
   const canAck = user?.role === "gps" || user?.role === "admin";
   const [alertSound, setAlertSound] = usePersisted<boolean>("gps.alerts.sound", false);
   const alertIds = useMemo(() => (sel == null || !districts ? [] : sel === "all" ? districts.map((d) => d.id) : [sel]), [sel, districts]);
@@ -160,29 +158,16 @@ export function GpsHome() {
 
   const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { alerts: [alertOpen, "error"], red: [red.length, "error"],
     yellow: [yellow.length, "warning"], locations: [locCount, "warning"] };
-  const nav = (
-    <List dense component="nav" id="gps-nav" sx={{ py: 0.5 }}>
-      {NAV.map((n) => <Box key={n.id}>
-        {n.divider && <Divider sx={{ my: 0.5 }} />}
-        <ListItemButton selected={tab === n.id} onClick={() => { setTab(n.id); setLiveVehicle(null); }} id={`gps-tab-${n.id}`} data-nav={n.id}
-          sx={{ borderRadius: 1, mx: 0.5 }}>
-          <ListItemIcon sx={{ minWidth: 34 }}>{n.icon}</ListItemIcon>
-          <ListItemText primary={t(n.label)} primaryTypographyProps={{ fontWeight: tab === n.id ? 700 : 500, fontSize: 14 }} />
-          {badge[n.id] && badge[n.id]![0] > 0 && <Chip size="small" color={badge[n.id]![1]} label={badge[n.id]![0]} sx={{ height: 20, fontWeight: 700 }} />}
-        </ListItemButton>
-      </Box>)}
-    </List>);
+  const items: SideNavItem<GpsSection>[] = NAV.map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, divider: n.divider, badge: badge[n.id],
+    testId: `gps-tab-${n.id}` }));
 
   return (
-    <Box sx={{ display: "grid", gap: 2, alignItems: "start", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "230px minmax(0, 1fr)" } }}>
-      <Paper variant="outlined" sx={{ display: { xs: "none", lg: "block" }, position: "sticky", top: 76 }}>{nav}</Paper>
-      <Drawer open={navOpen} onClose={() => setNavOpen(false)} sx={{ display: { lg: "none" } }} PaperProps={{ sx: { width: 260, pt: 1 } }}>{nav}</Drawer>
+    <SideNav items={items} value={tab} onPick={(v) => { setTab(v); setLiveVehicle(null); }} navId="gps-nav">
     <Stack spacing={2} sx={{ minWidth: 0 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} flexWrap="wrap" useFlexGap>
         <Stack direction="row" spacing={1} alignItems="center">
-          <IconButton sx={{ display: { lg: "none" } }} onClick={() => setNavOpen(true)} aria-label={t("gps_menu")} id="gps-menu-btn"><MenuIcon /></IconButton>
-          <Typography variant="h5">{t("gps_title")}<Box component="span" sx={{ display: { lg: "none" }, color: "text.secondary" }}>
-            {" — "}{t(NAV.find((n) => n.id === tab)!.label)}</Box></Typography>
+          <Typography variant="h5">{t(NAV.find((n) => n.id === tab)!.label)}<Box component="span" sx={{ color: "text.secondary", fontSize: 14, ml: 1.5 }}>
+            {t("gps_title")}</Box></Typography>
         </Stack>
         <Stack direction="row" spacing={1} alignItems="center">
           {many && sel != null && <TextField select size="small" id="gps-district" label={t("gps_district")} value={String(sel)}
@@ -266,7 +251,7 @@ export function GpsHome() {
       {tab === "locations" && sel != null && <Box sx={{ maxWidth: 1100 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} /></Box>}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}
     </Stack>
-    </Box>
+    </SideNav>
   );
 }
 

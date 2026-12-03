@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Alert, AppBar, Box, Button, Container, MenuItem, Select, Toolbar, Typography } from "@mui/material";
 import { NotificationBell } from "@/components/NotificationBell";
+import { SideNavButton, SideNavProvider } from "@/components/SideNav";
 import { SituationBell, SituationProvider } from "@/components/Situation";
 import { useOnline } from "@/hooks/useOnline";
 import { LANGS, useI18n, type Lang } from "@/i18n/I18nContext";
@@ -25,6 +26,7 @@ export function DriverLayout({ children, wide = false, full = false }: { childre
     <Box sx={{ minHeight: "100%", bgcolor: "background.default" }}>
       <AppBar position="sticky" color="inherit" elevation={0} sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Toolbar sx={{ gap: 1.5, flexWrap: "wrap" }}>
+          <SideNavButton />
           <Typography variant="h6" color="primary" sx={{ fontWeight: 700, mr: "auto" }}>CSW</Typography>
           {watcher && <SituationBell />}
           {user && user.role !== "driver" && <NotificationBell />}
@@ -46,5 +48,6 @@ export function DriverLayout({ children, wide = false, full = false }: { childre
   );
   // Admin va manager: Vaziyat paneli hodisalari jonli keladi (qo'ng'iroqcha + popup)
   // Yozishma: o'qilmaganlar, jonli toast va yon panel — har bir rol uchun
-  return watcher ? <SituationProvider>{page}</SituationProvider> : page;
+  const body = <SideNavProvider>{page}</SideNavProvider>;
+  return watcher ? <SituationProvider>{body}</SituationProvider> : body;
 }

@@ -1756,6 +1756,11 @@ export const MESSAGES = {
     "Итог дня GPS: покрытие {pct}%, оповещения — вне территории {out}, нет GPS {nogps}, не заехала {entry}, без изменений {same}; машин не заехало в махалли {idle}/{vehicles}",
     "GPS day summary: coverage {pct}%, alerts — outside {out}, no GPS {nogps}, not entered {entry}, unchanged {same}; vehicles that never entered a mahalla {idle}/{vehicles}"],
   gps_menu: ["Menyu", "Меню", "Menu"],
+  nav_g_control: ["Nazorat", "Контроль", "Monitoring"],
+  nav_g_work: ["Ish", "Работа", "Work"],
+  nav_g_finance: ["Moliya", "Финансы", "Finance"],
+  nav_g_ref: ["Ma'lumotnoma", "Справочники", "Reference"],
+  nav_g_system: ["Tizim", "Система", "System"],
   // GPS nazorat — tumanlar solishtiruvi (PR-G3)
   tab_gpswatch: ["GPS nazorat", "GPS-контроль", "GPS control"],
   gw_title: ["Tumanlar bo'yicha MFY qamrovi", "Покрытие МФЙ по районам", "Mahalla coverage by district"],
