@@ -153,8 +153,20 @@ async def test_worker_and_api(world, client_factory, sessionmaker):
 
     x = await gps.get("/api/v1/gps/coverage/export", params=day(TUE))
     assert x.status_code == 200 and x.headers["content-disposition"].endswith('qamrov-2026-03.xlsx"')
-    ws = load_workbook(io.BytesIO(x.content)).active
-    assert ws.title == "Соатлик" and any(c.value == "Test MFY-1" for row in ws.iter_rows() for c in row)
+    wb = load_workbook(io.BytesIO(x.content))
+    assert wb.sheetnames == ["Соатлик", "09-15.03.2026"]  # agentdagidek: «Соатлик», keyin haftalar (eng yangi birinchi)
+    ws = wb["Соатлик"]
+    # eng yangi kun tepada: 2–4-qator sarlavha (B — texnika, C — МФЙ), 5-qator ma'lumot, 6 — «Жами (туман)»
+    assert [ws.cell(2, c).value for c in (1, 2, 3, 4, 5)] == ["Т/р", "Бириктирилган техника", "МФЙ", "МФЙ га биринчи кирган вақт", "Кечаги якун %"]
+    assert ws["F2"].value == "10.03.2026 (Сеш)" and ws["F4"].value == "09:00" and ws["K2"].value == "Кунлик қамров %"
+    assert [ws.cell(5, c).value for c in (1, 2, 3, 5, 6, 11)] == [1, "60 101 AB", "Test MFY-1", 0.5, None, 1.0]
+    assert ws["F5"].fill.fgColor.rgb.endswith("FF4B4B") and ws["H5"].value == 1.0  # 09:00 — o'zgarmagan (qizil), 12:00 — 100%
+    assert ws["A6"].value == "Жами (туман)" and ws["K6"].value == 1.0 and ws["D5"].number_format == "hh:mm"
+    mon = next(r for r in range(7, 20) if ws.cell(r, 6).value == "09.03.2026 (Душ)")
+    assert ws.cell(mon + 3, 5).value == 0  # dushanba — yangi hafta: kechagi yakun 0%
+    wk = wb["09-15.03.2026"]
+    assert [wk.cell(5, c).value for c in (1, 2, 3, 4, 5, 6)] == [1, "Test MFY-1", 2, 2, 0, 0]
+    assert (wk["H5"].value, wk["I5"].value, wk["G5"].value, wk["B6"].value, wk["C6"].value) == (0.5, 1.0, '=IF(C5=0,"",(C5-E5)/C5)', "Жами", "=SUM(C5:C5)")
 
     # doira: boshqa tuman — rad; menejer — faqat o'qish (ruxsat)
     b = world["districts"]["b"]
@@ -206,3 +218,13 @@ def test_compare_diff(tmp_path):
     crm["mahallalar"][7]["otilgan"], crm["tashqari"]["60 101 AB"] = [], 500
     d = compare.diff_day(agent, crm, ext, key_of)
     assert len(d) == 2 and "faqat agent [1]" in d[0] and "tashqari" in d[1]
+
+
+def test_calc_flag():
+    """Agentning «hisoblandi»: sticks JSON «h»; eski yozuvlarda — GPS izi bor-yo'qligi."""
+    from app.models import CoverageDay
+    from app.services.gps.coverage_view import _calc
+    assert _calc(None) is False
+    assert _calc(CoverageDay(sticks='{"ok": {}, "h": false}', has_gps=True)) is False
+    assert _calc(CoverageDay(sticks='{"ok": {}, "h": true}', has_gps=False)) is True
+    assert _calc(CoverageDay(sticks='{"ok": {}}', has_gps=True)) is True

@@ -150,8 +150,9 @@ async def write(db: AsyncSession, district_id: int, day: date, assign, obj_assig
     old = {r.mahalla_id: r for r in (await db.execute(select(CoverageDay).where(CoverageDay.district_id == district_id,
                                                                                 CoverageDay.day == day))).scalars()}
     for mid, r in res["mahallalar"].items():
-        sticks = json.dumps({"ok": r["vaqt"], "tez": {k: round(v, 1) for k, v in r["tez_v"].items()}, "near": r["masofa"]},
-                            separators=(",", ":"))
+        # h — agentning «hisoblandi»: biriktirilgan mashinalardan kamida bittasi GPS'da topilgan (xabari bo'lmasa ham)
+        sticks = json.dumps({"ok": r["vaqt"], "tez": {k: round(v, 1) for k, v in r["tez_v"].items()}, "near": r["masofa"],
+                             "h": any(v in msgs for v in r["texnika"])}, separators=(",", ":"))
         row = old.pop(mid, None) or CoverageDay(district_id=district_id, day=day, mahalla_id=mid)
         row.total, row.n_ok, row.sticks = len(r["jami"]), len(r["otilgan"]), sticks
         row.vehicle_ids, row.has_gps, row.computed_at, row.final = json.dumps(r["texnika"]), r["gps"], now, final
