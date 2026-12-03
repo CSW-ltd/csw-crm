@@ -67,6 +67,7 @@ class SourcePatch(BaseModel):
     is_active: bool | None = None
     # PR-E1: tuman hisobot shablonlari nomi — {mahalla, msp, kon, texnika}; bo'sh qiymat — o'chiriladi
     templates: dict[str, str | None] | None = None
+    poligon: list[int] | None = Field(default=None, max_length=50)  # PR-G2: tuman poligon geozonalari
 
 
 class TokenIn(BaseModel):
@@ -142,6 +143,12 @@ async def clear_token(source_id: int, slot: str = "main", user: User = Connect, 
 async def request_sync(source_id: int, user: User = Connect, db: AsyncSession = DB) -> dict:
     await connections.request_sync(db, source_id)
     return {"ok": True}
+
+
+@router.get("/sources/{source_id}/zones")
+async def source_zones(source_id: int, user: User = Connect, db: AsyncSession = DB) -> list[dict]:
+    """Poligon tanlash uchun: poligon va doira geozonalari."""
+    return await connections.area_zones(db, source_id)
 
 
 @router.get("/sources/{source_id}/log")

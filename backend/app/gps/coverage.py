@@ -56,6 +56,17 @@ async def structure(db: AsyncSession, district_id: int) -> dict[int, dict]:
     return out
 
 
+async def poligon_areas(db: AsyncSession, district_id: int) -> list[tuple]:
+    """Tuman poligon(lar)i (PR-G2): tumanning faol ulanishlarida admin tanlagan geozonalar."""
+    from app.services.gps.connections import poligon_of
+    ids = [i for s in (await db.execute(select(GpsSource).where(GpsSource.district_id == district_id,
+                                                                 GpsSource.is_active.is_(True)))).scalars() for i in poligon_of(s)]
+    if not ids:
+        return []
+    return [alerts.area(z) for z in (await db.execute(select(Geozone).where(Geozone.id.in_(ids),
+                                                                             Geozone.is_active.is_(True)))).scalars()]
+
+
 class Runner:
     """Kun izlari keshi: {(vehicle_id, kun): [xabar]} va oxirgi olingan vaqt. Faqat gps-worker ichida."""
 
@@ -148,6 +159,7 @@ async def write(db: AsyncSession, district_id: int, day: date, assign, obj_assig
     for row in old.values():  # jadvaldan chiqarilgan mahalla
         await db.delete(row)
     segs: dict[int, list] = {}
+    pol = await poligon_areas(db, district_id)
     oldv = {r.vehicle_id: r for r in (await db.execute(select(CoverageVehicle).where(CoverageVehicle.district_id == district_id,
                                                                                      CoverageVehicle.day == day))).scalars()}
     for vid, keys in assign:  # holat oraliqlari (PR-G1) — mashinaning barcha biriktirilgan mahallalari bo'yicha
@@ -156,7 +168,7 @@ async def write(db: AsyncSession, district_id: int, day: date, assign, obj_assig
             segs.setdefault(vid, []).extend(polys)
     for vid in dict.fromkeys(v for v, _ in assign):
         row = oldv.pop(vid, None) or CoverageVehicle(district_id=district_id, day=day, vehicle_id=vid)
-        row.segments = json.dumps(alerts.segments(with_gps.get(vid) or [], segs[vid], win[0], win[1], int(st["gap_s"]))
+        row.segments = json.dumps(alerts.segments(with_gps.get(vid) or [], segs[vid], win[0], win[1], int(st["gap_s"]), pol)
                                   if vid in segs and vid in with_gps else [], separators=(",", ":"))
         row.has_gps, row.points = vid in with_gps, len(msgs.get(vid) or [])
         row.outside_s = res["tashqari"].get(vid)

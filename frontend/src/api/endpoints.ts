@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { GpsAlertItem, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { CoveragePanel, GpsAlertItem, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
 export const locationsApi = {
@@ -27,6 +27,8 @@ export const gpsApi = {
     .then((r) => r.data),
   // MFY qamrovi va МСП/konteynerlar (PR-E)
   coverage: (day: string, district_id: number) => api.get<CoverageData>("/gps/coverage", { params: { day, district_id } }).then((r) => r.data),
+  coveragePanel: (day: string, district_id: number) =>
+    api.get<CoveragePanel>("/gps/coverage/panel", { params: { day, district_id } }).then((r) => r.data),
   coverageMahalla: (id: number, day: string, district_id: number) =>
     api.get<CoverageMahalla>(`/gps/coverage/mahallas/${id}`, { params: { day, district_id } }).then((r) => r.data),
   coverageExport: async (day: string, district_id: number) => {
@@ -372,8 +374,9 @@ export const dispatchApi = {
   createSource: (body: { system: string; server: string; account: string; district_id: number | null; unit_group: string | null }) =>
     api.post<{ id: number }>("/dispatch/sources", body).then((r) => r.data),
   updateSource: (id: number, body: { district_id?: number | null; unit_group?: string | null; account?: string; backup_account?: string | null;
-    is_active?: boolean; templates?: Record<string, string | null> }) =>
+    is_active?: boolean; templates?: Record<string, string | null>; poligon?: number[] }) =>
     api.patch(`/dispatch/sources/${id}`, body).then((r) => r.data),
+  sourceZones: (id: number) => api.get<{ id: number; name: string | null; kind: string }[]>(`/dispatch/sources/${id}/zones`).then((r) => r.data),
   coverageSettings: () => api.get<CoverageSettings>("/dispatch/coverage-settings").then((r) => r.data),
   saveCoverageSettings: (body: Partial<CoverageSettings>) => api.put<CoverageSettings>("/dispatch/coverage-settings", body).then((r) => r.data),
   connectUrl: (id: number, redirect: string) =>

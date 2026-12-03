@@ -8,7 +8,8 @@ import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
-import type { CoverageData, CoverageMahalla, StickStatus } from "@/types";
+import type { CoverageData, CoverageMahalla, CoveragePanel, StickStatus } from "@/types";
+import { DayChart, MapAndAlerts, PanelKpis, StaleBanner, StickList, Timeline } from "./CoveragePanel";
 
 const CoverageMap = lazy(() => import("@/components/CoverageMap"));  // Leaflet — alohida bo'lak
 
@@ -29,17 +30,23 @@ function pctBg(p: number | null | undefined) {
  * vaqt, kechagi yakun, nazorat soatlari foizlari (hafta boshidan davom etuvchi; o'zgarmagan soat — qizil bo'sh katak), kunlik
  * qamrov, hududdan tashqari va ichida vaqt. Mahalla bosilsa — tafsilot paneli (tayoqchalar xaritada, 7 kun). Bugun — har daqiqa.
  */
-export function CoverageTab({ district, title }: { district: number; title?: string }) {
+export function CoverageTab({ district, title, canAck = false, onGo, onOpenVehicle }: { district: number; title?: string; canAck?: boolean;
+  onGo?: (target: "mahalla" | "vehicle") => void; onOpenVehicle?: (id: number) => void }) {
   const { t, tErr } = useI18n();
   const [day, setDay] = useState(todayLocal());
   const [data, setData] = useState<CoverageData | null>(null);
+  const [panel, setPanel] = useState<CoveragePanel | null>(null);  // PR-G2: KPI, xarita, grafik, vaqt chizig'i
   const [open, setOpen] = useState<number | null>(null);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
   const load = useCallback(async () => {
-    try { setData(await gpsApi.coverage(day, district)); } catch (e) { fail(e); }
+    try {
+      const [c, p] = await Promise.all([gpsApi.coverage(day, district), gpsApi.coveragePanel(day, district)]);
+      setData(c); setPanel(p);
+    } catch (e) { fail(e); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, district]);
-  useEffect(() => { setData(null); load(); }, [load]);
+  useEffect(() => { setData(null); setPanel(null); load(); }, [load]);
+  const today = day === todayLocal();
   useEffect(() => {
     if (day !== todayLocal()) return;
     const h = window.setInterval(load, 60_000);
@@ -63,14 +70,7 @@ export function CoverageTab({ district, title }: { district: number; title?: str
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
         {t("cov_hint", { v: data?.vmax ?? 15, w: data?.workday ?? "07:00-18:00" })}</Typography>
-      {k && <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" sx={{ mb: 1.5 }} data-cov-kpi>
-        {[[t("cov_kpi_pct"), k.pct != null ? `${k.pct}%` : "—"], [t("cov_kpi_assigned"), `${k.assigned} / ${k.mahallas}`],
-          [t("cov_kpi_full"), String(k.full)], [t("cov_kpi_unassigned"), String(k.unassigned)],
-          [t("cov_kpi_nogps"), k.no_gps.length ? k.no_gps.join(", ") : "0"]].map(([l, v], i) =>
-          <Paper key={i} variant="outlined" sx={{ px: 1.5, py: 1, minWidth: 150, flex: "1 1 150px" }}>
-            <Typography variant="caption" color="text.secondary">{l}</Typography>
-            <Typography variant="h6" sx={{ lineHeight: 1.3, wordBreak: "break-word" }}>{v}</Typography></Paper>)}
-      </Stack>}
+      {panel && <Stack spacing={1.5} sx={{ mb: 1.5 }}><StaleBanner p={panel} today={today} /><PanelKpis p={panel} /></Stack>}
       {!data ? <CircularProgress size={24} /> : !data.groups.length ? <Alert severity="info">{t("cov_empty")}</Alert> :
         <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
           <Table size="small" sx={{ minWidth: 980, "& td, & th": { borderRight: 1, borderRightColor: "divider" } }}>
@@ -118,6 +118,12 @@ export function CoverageTab({ district, title }: { district: number; title?: str
           </Table>
         </TableContainer>}
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>{t("cov_legend")}</Typography>
+      {panel && <Stack spacing={1.5} sx={{ mt: 2 }}>
+        <MapAndAlerts district={district} day={day} today={today} p={panel} canAck={canAck} onGo={(to) => onGo?.(to)} />
+        <DayChart p={panel} />
+        <Timeline p={panel} onOpenVehicle={onOpenVehicle} />
+        {panel.sticks.length > 0 && <StickList p={panel} />}
+      </Stack>}
       {open != null && <MahallaDrawer id={open} day={day} district={district} onClose={() => setOpen(null)} />}
     </Paper>
   );

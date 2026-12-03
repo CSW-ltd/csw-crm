@@ -82,7 +82,7 @@ async def overview(db: AsyncSession) -> dict:
                     "token_checked_at": _iso(s.token_checked_at), "alert_state": s.alert_state or "ok", "sync_requested": s.sync_requested_at is not None,
                     "last_sync_at": _iso(s.last_sync_at), "last_error": s.last_error, "zones": zones.get(s.id, 0),
                     "groups": groups.get(s.id, 0), "vehicles_linked": links.get(s.id, 0),
-                    "templates": objects.templates_of(s), "seen_templates": objects.settings_of(s).get("seen_templates") or [],
+                    "templates": objects.templates_of(s), "poligon": poligon_of(s), "seen_templates": objects.settings_of(s).get("seen_templates") or [],
                     "objects": {"msp": objs.get(s.id, {}).get("msp", 0), "kon": objs.get(s.id, {}).get("kon", 0)},
                     "last_stats": json.loads(last.stats) if last and last.stats else None})
     alive = bool(seen and utcnow() - seen < timedelta(seconds=WORKER_ALIVE_S))
@@ -130,6 +130,15 @@ async def update(db: AsyncSession, source_id: int, data: dict) -> GpsSource:
                 src.backup_token_status = "pending"
     if "is_active" in data and data["is_active"] is not None:
         src.is_active = bool(data["is_active"])
+    if data.get("poligon") is not None:  # PR-G2: tuman poligon(lar)i — shu ulanishning poligon/doira geozonalari
+        ids = sorted(set(data["poligon"]))
+        ok = set((await db.execute(select(Geozone.id).where(Geozone.id.in_(ids or [-1]), Geozone.source_id == src.id,
+                                                           Geozone.kind.in_(["polygon", "circle"])))).scalars())
+        if set(ids) - ok:
+            raise invalid("gps_bad_poligon", "Poligon — shu ulanishning poligon yoki doira geozonasi bo'lishi kerak")
+        sett = objects.settings_of(src)
+        sett["poligon"] = ids
+        src.settings = json.dumps(sett, ensure_ascii=False)
     if data.get("templates") is not None:  # shablon o'zgarsa — worker darhol qayta o'qiydi
         sett = objects.settings_of(src)
         cur = dict(sett.get("templates") or {})
@@ -148,6 +157,20 @@ async def update(db: AsyncSession, source_id: int, data: dict) -> GpsSource:
                 src.sync_requested_at = utcnow()
     await db.commit()
     return src
+
+
+def poligon_of(src: GpsSource) -> list[int]:
+    """Admin tanlagan poligon geozonalari (CRM geozona id'lari)."""
+    v = objects.settings_of(src).get("poligon") or []
+    return [int(x) for x in v if isinstance(x, int)]
+
+
+async def area_zones(db: AsyncSession, source_id: int) -> list[dict]:
+    """Poligon tanlash uchun: ulanishning faol poligon va doira geozonalari (nomi bo'yicha)."""
+    await _get(db, source_id)
+    rows = (await db.execute(select(Geozone).where(Geozone.source_id == source_id, Geozone.is_active.is_(True),
+                                                   Geozone.kind.in_(["polygon", "circle"])).order_by(Geozone.name))).scalars()
+    return [{"id": z.id, "name": z.name, "kind": z.kind} for z in rows]
 
 
 def connect_url(src: GpsSource, redirect: str, request_host: str | None) -> str:

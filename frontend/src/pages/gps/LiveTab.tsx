@@ -27,12 +27,14 @@ export function useAgo() {
  * Jonli xarita (GPS PR-C): tuman mashinalari (gps-worker har daqiqada SmartGPS'dan oladi, API socket orqali tarqatadi),
  * mahalla chegaralari va tayoqchalar, mashina bosilsa — kunlik iz. 5 daqiqadan ko'p yangilanish bo'lmasa — qizil banner.
  */
-export function LiveTab({ scope, districtName }: { scope: GpsScope; districtName?: (id: number) => string }) {
+export function LiveTab({ scope, districtName, initialSelected }: { scope: GpsScope; districtName?: (id: number) => string;
+  initialSelected?: number | null }) {
   const { t, tErr } = useI18n();
   const ago = useAgo();
   const [data, setData] = useState<LiveData | null>(null);
   const [layers, setLayers] = useState<MapLayers | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(initialSelected ?? null);
+  const firstSel = useRef(initialSelected ?? null);  // «MFY qamrovi» vaqt chizig'idan kelganda — shu mashina tanlangan
   const [day, setDay] = useState(localDay());
   const [track, setTrack] = useState<VehicleTrackDay | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -42,7 +44,8 @@ export function LiveTab({ scope, districtName }: { scope: GpsScope; districtName
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const load = useCallback(() => gpsApi.live(scope).then(setData), [key]);
   useEffect(() => {
-    setData(null); setLayers(null); setSelected(null); setTrack(null);
+    setData(null); setLayers(null); setSelected(firstSel.current); setTrack(null);
+    firstSel.current = null;
     load().catch(fail);
     gpsApi.map(scope).then(setLayers).catch(fail);
     const poll = window.setInterval(() => { load().catch(() => undefined); }, 60_000);  // zaxira: socket uzilsa ham

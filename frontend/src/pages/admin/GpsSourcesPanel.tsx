@@ -20,8 +20,10 @@ const TPL_KEYS = ["mahalla", "msp", "kon", "texnika", "tezlik"] as const;
 type Tpl = Record<(typeof TPL_KEYS)[number], string>;
 const NO_TPL: Tpl = { mahalla: "", msp: "", kon: "", texnika: "", tezlik: "" };
 type Form = { id?: number; system: string; server: string; account: string; backup_account: string; district_id: number | ""; unit_group: string;
-  templates: Tpl; seen: string[] };
-const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "", templates: NO_TPL, seen: [] };
+  templates: Tpl; seen: string[]; poligon: number[] };
+const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "", templates: NO_TPL, seen: [],
+  poligon: [] };
+type Zone = { id: number; name: string | null; kind: string };
 
 /** Har ulanishda ikki token: asosiy va zaxira (boshqa akkauntdan bo'lishi mumkin). Worker har soatda tekshiradi, o'lsa o'zi zaxiraga
  *  o'tadi va adminlarga bildirishnoma yuboradi (qo'ng'iroqchadagi «Ulash» shu panelga olib keladi). */
@@ -35,6 +37,11 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
   const [log, setLog] = useState<{ src: GpsSourceRow; rows: GpsSyncLogRow[] } | null>(null);
   const [menu, setMenu] = useState<{ el: HTMLElement; src: GpsSourceRow } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [zones, setZones] = useState<Zone[] | null>(null);  // PR-G2: poligon tanlash uchun (tahrirlashda yuklanadi)
+  useEffect(() => {
+    setZones(null);
+    if (form?.id) dispatchApi.sourceZones(form.id).then(setZones).catch(() => setZones([]));
+  }, [form?.id]);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const load = useCallback(() => dispatchApi.sources().then(setData).catch(fail), [fail]);
   useEffect(() => { load(); }, [load]);
@@ -55,7 +62,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
       const body = { district_id: form.district_id === "" ? null : form.district_id, unit_group: form.unit_group.trim() || null,
         templates: Object.fromEntries(TPL_KEYS.map((k) => [k, form.templates[k].trim() || null])) };
       const backup_account = form.backup_account.trim() || null;
-      if (form.id) await dispatchApi.updateSource(form.id, { ...body, account: form.account.trim(), backup_account });
+      if (form.id) await dispatchApi.updateSource(form.id, { ...body, account: form.account.trim(), backup_account, poligon: form.poligon });
       else {
         const { id } = await dispatchApi.createSource({ district_id: body.district_id, unit_group: body.unit_group, system: form.system, server: form.server.trim(), account: form.account.trim() });
         await dispatchApi.updateSource(id, { backup_account, templates: body.templates });
@@ -139,7 +146,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                   <HistoryIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("edit")}><IconButton size="small" data-action="edit" onClick={() => setForm({ id: s.id, system: s.system, server: s.server, account: s.account,
                   backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "",
-                  templates: { ...NO_TPL, ...s.templates }, seen: s.seen_templates })}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                  templates: { ...NO_TPL, ...s.templates }, seen: s.seen_templates, poligon: s.poligon ?? [] })}><EditIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("more")}><IconButton size="small" data-action="more" onClick={(e) => setMenu({ el: e.currentTarget, src: s })}>
                   <MoreIcon fontSize="small" /></IconButton></Tooltip>
               </Stack>
@@ -193,6 +200,15 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
           {TPL_KEYS.map((k) => <Autocomplete key={k} freeSolo options={form.seen} value={form.templates[k]} size="small"
             onInputChange={(_, v) => setForm((f) => f && { ...f, templates: { ...f.templates, [k]: v } })}
             renderInput={(p) => <TextField {...p} label={t(`gpsc_tpl_${k}`)} id={`gpsc-tpl-${k}`} />} />)}
+          {form.id && <>
+            <Typography variant="subtitle2" sx={{ pt: 1 }}>{t("gpsc_poligon")}</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ mt: "4px !important" }}>{t("gpsc_poligon_hint")}</Typography>
+            <Autocomplete multiple size="small" options={zones ?? []} loading={zones == null} id="gpsc-poligon"
+              value={(zones ?? []).filter((z) => form.poligon.includes(z.id))}
+              getOptionLabel={(z) => z.name || `#${z.id}`} isOptionEqualToValue={(a, b) => a.id === b.id}
+              onChange={(_, v) => setForm((f) => f && { ...f, poligon: v.map((z) => z.id) })}
+              renderInput={(p) => <TextField {...p} label={t("gpsc_poligon")} />} />
+          </>}
         </Stack></DialogContent>}
         <DialogActions><Button onClick={() => setForm(null)}>{t("cancel")}</Button>
           <Button variant="contained" disableElevation onClick={save} id="gpsc-save"

@@ -70,9 +70,12 @@ function FlyTo({ v }: { v: LiveVehicle | null }) {
 interface Props {
   viewKey: string; layers: MapLayers | null; vehicles: LiveVehicle[]; now: number; staleMs: number;
   selected: number | null; onSelect: (id: number | null) => void; track: VehicleTrackDay | null; height?: number | string;
+  /** PR-G2: mahalla chegarasi rangi va izohi (qamrov foizi bo'yicha); berilmasa — oddiy chegara */
+  mahallaColor?: (id: number) => string | undefined; mahallaTip?: (id: number) => string;
 }
 
-export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selected, onSelect, track, height = 560 }: Props) {
+export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selected, onSelect, track, height = 560, mahallaColor,
+  mahallaTip }: Props) {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(12);
   const mahallaName = useMemo(() => new Map(layers?.mahallas.map((m) => [m.id, m.name]) ?? []), [layers]);
@@ -89,10 +92,13 @@ export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selec
               url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" />
           </LayersControl.BaseLayer>
         </LayersControl>
-        {layers?.mahallas.map((m) => m.boundary.map((ring, i) => (
-          <Polygon key={`${m.id}-${i}`} positions={ring.map(ll)} pathOptions={{ color: BOUNDARY_COLOR, weight: 2, fillOpacity: 0.04, dashArray: "6 4" }}>
-            <Tooltip sticky>{m.name}</Tooltip>
-          </Polygon>)))}
+        {layers?.mahallas.map((m) => m.boundary.map((ring, i) => {
+          const c = mahallaColor?.(m.id);
+          return <Polygon key={`${m.id}-${i}-${c ?? ""}`} positions={ring.map(ll)} pathOptions={c
+            ? { color: c, weight: 2, fillColor: c, fillOpacity: 0.22 } : { color: BOUNDARY_COLOR, weight: 2, fillOpacity: 0.04, dashArray: "6 4" }}>
+            <Tooltip sticky>{m.name}{mahallaTip ? ` · ${mahallaTip(m.id)}` : ""}</Tooltip>
+          </Polygon>;
+        }))}
         {layers?.sticks.map((s) => {
           const tip = <Tooltip sticky>{`${t("live_legend_stick")} ${s.name ?? ""} · ${s.mahalla_ids.map((id) => mahallaName.get(id)).filter(Boolean).join(", ")}`}</Tooltip>;
           if (s.kind === "circle" && s.coords[0])

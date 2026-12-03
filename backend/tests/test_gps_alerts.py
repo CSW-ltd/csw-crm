@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.gps import alerts, coverage, geometry, mock_server
 from app.gps.live import LivePoller
-from app.models import GpsAlert, SituationEvent, VehiclePosition
+from app.models import Geozone, GpsAlert, SituationEvent, VehiclePosition
 from app.services.gps import alerts_view
 from tests.test_gps_coverage import MON, T, _setup, fresh_mock, msg, ts, utc  # noqa: F401 — fixture
 
@@ -22,6 +22,10 @@ def test_segments():
                                                        [1500, 2000, "out"]]
     assert alerts.segments(m, [pb], 0, 3000, 600)[-1] == [1600, 3000, "no"]  # oxirgi xabardan keyin uzoq jimlik
     assert alerts.segments([], [pb], 0, 50, 600) == [[0, 50, "no"]]
+    # poligon (PR-G2): mahalladan tashqarida, poligon ichida — «pol»; doira ham
+    pol = [("poly", geometry.boundary([[15, 15], [30, 15], [30, 30], [15, 30]]))]
+    assert [s[2] for s in alerts.segments(m, [pb], 0, 2000, 600, pol)] == ["no", "pol", "in", "no", "pol"]
+    assert alerts.in_area(70.5001, 40.5, ("circle", (70.5, 40.5), 20)) and not alerts.in_area(70.501, 40.5, ("circle", (70.5, 40.5), 20))
 
 
 def _day_track():
@@ -119,6 +123,58 @@ async def test_worker_alerts_and_api(world, client_factory, sessionmaker, monkey
         assert await feed.changes(db) == {}
     lst = (await gps.get("/api/v1/gps/alerts", params=day)).json()
     assert lst["open"] == 3 and lst["items"][-1]["id"] == e["id"]  # ko'rilgani pastda
+
+
+POL = (70.7, 40.7)
+
+
+async def test_poligon_and_panel(world, client_factory, sessionmaker):
+    """Poligon (admin tanlaydi): poligonga qatnov «pol», out_long bermaydi, KPI'da tashqari vaqtiga kiradi. Panel ma'lumotlari."""
+    admin, gps = await client_factory("admin"), await client_factory("gps")
+    a, mid, _, _ = await _setup(admin, sessionmaker, world)
+    v1 = world["vehicles"]["v1"]
+    async with sessionmaker() as db:
+        sid = (await db.execute(select(Geozone.source_id))).scalars().first()
+        line = (await db.execute(select(Geozone.id).where(Geozone.kind == "line"))).scalars().first()
+        c = [[70.69, 40.69], [70.71, 40.69], [70.71, 40.71], [70.69, 40.71]]
+        z = Geozone(source_id=sid, ext_resource_id=1, ext_id=999, kind="polygon", name="Test poligon", coords=json.dumps(c),
+                    min_lat=40.69, max_lat=40.71, min_lng=70.69, max_lng=70.71, hash="x")
+        db.add(z)
+        await db.commit()
+        zid = z.id
+    r = await admin.patch(f"/api/v1/dispatch/sources/{sid}", json={"poligon": [line]})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "gps_bad_poligon"  # tayoqcha — poligon emas
+    assert (await admin.patch(f"/api/v1/dispatch/sources/{sid}", json={"poligon": [zid]})).status_code == 200
+    zones = (await admin.get(f"/api/v1/dispatch/sources/{sid}/zones")).json()
+    assert {"id": zid, "name": "Test poligon", "kind": "polygon"} in zones and all(x["kind"] != "line" for x in zones)
+    assert (await admin.get("/api/v1/dispatch/sources")).json()["sources"][0]["poligon"] == [zid]
+    assert (await gps.get(f"/api/v1/dispatch/sources/{sid}/zones")).status_code == 403
+
+    every = lambda h0, m0, h1, m1, p: [msg(t, *p, 5) for t in range(ts(MON, h0, m0), ts(MON, h1, m1), 300)]  # noqa: E731
+    mock_server.STATE["messages"][9002] = [
+        *every(7, 0, 9, 30, OUT), msg(ts(MON, 9, 30), 70.5012, 40.5018, 8), msg(ts(MON, 9, 30, 30), 70.5018, 40.5012, 8),
+        *every(9, 35, 10, 0, (70.51, 40.505)), *every(10, 0, 11, 30, POL), *every(11, 30, 12, 0, IN)]
+    runner = coverage.Runner(LivePoller(transport=T))
+    async with sessionmaker() as db:
+        await runner.run_day(db, a, MON, utc(MON, 11, 55))
+    await runner.poller.close()
+    assert not [k for k in await _alerts(sessionmaker, a) if k.startswith("out:")]  # poligonga qatnov — ogohlantirish emas
+
+    p = (await gps.get("/api/v1/gps/coverage/panel", params={"day": MON.isoformat()})).json()
+    segs = p["timeline"]["rows"][0]["segs"]
+    assert p["timeline"]["rows"][0]["plate"] == "60 101 AB" and [s[2] for s in segs] == ["out", "in", "pol", "in"]
+    k = p["kpi"]
+    assert (k["pct"], k["yesterday"], k["vehicles"], k["went"], k["fast"]) == (50.0, 0.0, 1, 1, 0)
+    assert k["pol_s"] == 90 * 60 and k["out_s"] == k["pol_s"] + (ts(MON, 9, 30) - ts(MON, 7, 0)) and k["in_s"] > 0
+    ch = p["chart"]
+    assert ch["start"] == "07:00" and ch["step_s"] == 900 and len(ch["today"]) == 45
+    assert ch["today"][0] == 0.0 and ch["today"][12] == 50.0 and ch["today"][20] is None  # 07:00, 10:00, 12:00 (hali kelmagan)
+    assert ch["yesterday"] == [None] * 45
+    st = p["sticks"][0]
+    assert (st["name"], st["ok"], st["yoq"], st["tez"]) == ("Test MFY-1", ["1"], ["2"], [])
+    assert p["mahallas"] == {str(mid): 50.0} and p["worker"]["stale"] is False  # sinxron tick heartbeat yozgan
+    assert (await gps.get("/api/v1/gps/coverage/panel", params={"district_id": world["districts"]["b"]})).status_code == 403
+    assert v1
 
 
 async def test_alert_settings(world, client_factory):

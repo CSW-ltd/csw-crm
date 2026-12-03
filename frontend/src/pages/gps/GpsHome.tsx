@@ -68,6 +68,8 @@ export function GpsHome() {
 
   // Ogohlantirishlar (PR-G1): tanlangan tuman(lar)ning bugungi ochiq soni — tab badge'i; yangisi qo'shilsa ovoz (sukut — o'chiq)
   const [alertOpen, setAlertOpen] = useState(0);
+  const [liveVehicle, setLiveVehicle] = useState<number | null>(null);  // «MFY qamrovi» vaqt chizig'idan → jonli xaritada shu mashina
+  const canAck = user?.role === "gps" || user?.role === "admin";
   const [alertSound, setAlertSound] = usePersisted<boolean>("gps.alerts.sound", false);
   const alertIds = useMemo(() => (sel == null || !districts ? [] : sel === "all" ? districts.map((d) => d.id) : [sel]), [sel, districts]);
   const prevOpen = useRef<number | null>(null);
@@ -142,7 +144,7 @@ export function GpsHome() {
           <SoundToggle on={sound.on} toggle={sound.toggle} />
         </Stack>
       </Stack>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ borderBottom: 1, borderColor: "divider" }}>
+      <Tabs value={tab} onChange={(_, v) => { setTab(v); setLiveVehicle(null); }} variant="scrollable" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tab value="red" id="gps-tab-red" label={<Badge color="error" badgeContent={red.length} sx={{ pr: 1.5 }}>{t("gps_tab_red")}</Badge>} />
         <Tab value="yellow" id="gps-tab-yellow" label={<Badge color="warning" badgeContent={yellow.length} sx={{ pr: 1.5 }}>{t("gps_tab_yellow")}</Badge>} />
         <Tab value="schedule" id="gps-tab-schedule" label={t("gps_tab_schedule")} />
@@ -201,7 +203,8 @@ export function GpsHome() {
         width: "min(calc(100vw - 32px), 1680px)" }}>
         <Stack spacing={2}>{(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(
           districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }])).map((d) => tab === "cov"
-          ? <CoverageTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />
+          ? <CoverageTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} canAck={canAck}
+            onGo={(to) => setTab(to === "mahalla" ? "cov" : "live")} onOpenVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} />
           : tab === "obj" ? <ObjectsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />
           : <TexnikaTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />)}</Stack>
       </Box>}
@@ -219,10 +222,11 @@ export function GpsHome() {
         </Stack>
         {(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }]))
           .map((d) => <AlertsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined}
-            canAck={user?.role === "gps" || user?.role === "admin"}
+            canAck={canAck}
             onGo={(to) => setTab(to === "mahalla" ? "cov" : "live")} />)}
       </Stack>}
-      {tab === "live" && scope && <LiveTab key={String(sel)} scope={scope} districtName={many ? dName : undefined} />}
+      {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
+        initialSelected={liveVehicle} />}
       {tab === "locations" && sel != null && <LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} />}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}
     </Stack>

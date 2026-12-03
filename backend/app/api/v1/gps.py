@@ -15,7 +15,7 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, mahalla_groups, schedule
-from app.services.gps import alerts_view, coverage_view, live_view, svodka, texnika_view
+from app.services.gps import alerts_view, coverage_view, live_view, panel_view, svodka, texnika_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -131,6 +131,13 @@ async def svodka_apply(file: UploadFile = File(...), days: str = Form(..., max_l
 async def coverage(day: date | None = None, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
     """«Соатлик»: jadvaldagi mahallalar, nazorat soatlari foizlari (hafta boshidan davom etuvchi), mashina vaqtlari."""
     return await coverage_view.hourly(db, _district(user, district_id), day or schedule.today())
+
+
+@router.get("/coverage/panel")
+async def coverage_panel(day: date | None = None, district_id: int | None = Query(None), user: User = Live,
+                         db: AsyncSession = DB) -> dict:
+    """«MFY qamrovi» paneli (PR-G2): 5 KPI, kun grafigi, vaqt chizig'i, tayoqchalar ro'yxati, worker holati."""
+    return await panel_view.panel(db, _district(user, district_id), day or schedule.today())
 
 
 @router.get("/coverage/mahallas/{mahalla_id}")

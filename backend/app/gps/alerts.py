@@ -10,6 +10,7 @@ Turlar (chegaralar — admin › Qamrov sozlamalari, `gps_coverage`):
 
 Vaziyat paneliga faqat ikkitasi (kuniga bir marta, tuman bo'yicha): `gps_no_entry` va ish kuni tugagach `gps_day_summary`."""
 import json
+import math
 from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select
@@ -34,9 +35,26 @@ def dt(t: int) -> datetime:
     return datetime.fromtimestamp(t, tz=timezone.utc).replace(tzinfo=None)
 
 
-def segments(msgs: list, polys: list, w0: int, w1: int, gap: int) -> list[list]:
-    """Ish kunidagi holat oraliqlari [[t0, t1, "in"|"out"|"no"]], [w0, w1] ichida (w1 — hozirgacha qisqartirilgan).
-    in — biriktirilgan mahallalardan birining chegarasi ichida; out — tashqarida; no — GPS xabari yo'q.
+def area(z) -> tuple:
+    """Poligon geozonasi (PR-G2) tekshiruv uchun: ("poly", pb) yoki ("circle", (lng, lat), radius_m)."""
+    c = json.loads(z.coords)
+    if z.kind == "circle":
+        return ("circle", (float(c[0]), float(c[1])), float(z.radius_m or 0))
+    return ("poly", geometry.boundary(c))
+
+
+def in_area(x: float, y: float, a: tuple) -> bool:
+    if a[0] == "poly":
+        return geometry.in_poly(x, y, a[1])
+    (cx, cy), r = a[1], a[2]
+    dx, dy = (x - cx) * 111320.0 * math.cos(math.radians(cy)), (y - cy) * 110540.0
+    return math.sqrt(dx * dx + dy * dy) <= r
+
+
+def segments(msgs: list, polys: list, w0: int, w1: int, gap: int, pol: list | None = None) -> list[list]:
+    """Ish kunidagi holat oraliqlari [[t0, t1, "in"|"pol"|"out"|"no"]], [w0, w1] ichida (w1 — hozirgacha qisqartirilgan).
+    in — biriktirilgan mahallalardan birining chegarasi ichida; pol — tuman poligonida (admin tanlagan geozona);
+    out — tashqarida; no — GPS xabari yo'q.
     GPS uzilishi `gap`dan uzun va holat o'zgargan bo'lsa — «no» (outside_seconds qoidasi bilan bir xil)."""
     out: list[list] = []
 
@@ -53,7 +71,9 @@ def segments(msgs: list, polys: list, w0: int, w1: int, gap: int) -> list[list]:
     if not pts or w1 <= w0:
         push(w0, w1, "no")
         return out
-    st = ["in" if any(geometry.in_poly(m[1], m[2], pb) for pb in polys) else "out" for m in pts]
+    pol = pol or []
+    st = ["in" if any(geometry.in_poly(m[1], m[2], pb) for pb in polys)
+          else "pol" if any(in_area(m[1], m[2], a) for a in pol) else "out" for m in pts]
     push(w0, pts[0][0], "no")
     for i in range(len(pts) - 1):
         a, b = pts[i][0], pts[i + 1][0]

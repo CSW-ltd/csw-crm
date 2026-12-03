@@ -18,10 +18,11 @@ const COLOR: Record<GpsAlertKind, string> = { no_entry: "error.main", cov_same: 
  * ixtiyoriy) bosilgani pastga tushadi, kulrang, jurnalda qoladi. Bugun — socket `gps:alerts` bilan yangilanadi.
  * G2'da shu ro'yxat «Jonli panel»ning o'ng tomoniga ko'chadi.
  */
-export function AlertsTab({ district, title, canAck, onGo }: { district: number; title?: string; canAck: boolean;
-  onGo: (target: "mahalla" | "vehicle") => void }) {
+export function AlertsTab({ district, title, canAck, onGo, compact, day: fixedDay }: { district: number; title?: string; canAck: boolean;
+  onGo: (target: "mahalla" | "vehicle") => void; compact?: boolean; day?: string }) {
   const { t, tErr } = useI18n();
-  const [day, setDay] = useState(todayLocal());
+  const [ownDay, setDay] = useState(todayLocal());
+  const day = fixedDay ?? ownDay;
   const [data, setData] = useState<GpsAlertList | null>(null);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const load = useCallback(() => gpsApi.alerts(day, district).then(setData).catch(fail), [day, district, fail]);
@@ -39,17 +40,17 @@ export function AlertsTab({ district, title, canAck, onGo }: { district: number;
     open: d.items.filter((i) => i.id !== x.id && i.active && !i.ack).length });
 
   return (
-    <Paper variant="outlined" sx={{ p: 2 }} data-alerts={district}>
+    <Paper variant="outlined" sx={{ p: compact ? 1.5 : 2, ...(compact ? { maxHeight: 560, overflow: "auto" } : {}) }} data-alerts={district}>
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 1.5 }}>
-        <Typography variant="h6">{title ? `${title} — ` : ""}{t("al_title")} — {dmy(day)}</Typography>
-        <TextField size="small" type="date" value={day} onChange={(e) => setDay(e.target.value || todayLocal())} sx={{ width: 160 }}
-          inputProps={{ "aria-label": t("sch_day") }} />
+        <Typography variant={compact ? "subtitle1" : "h6"} sx={{ fontWeight: 700 }}>{title ? `${title} — ` : ""}{t("al_title")}{compact ? "" : ` — ${dmy(day)}`}</Typography>
+        {!compact && <TextField size="small" type="date" value={day} onChange={(e) => setDay(e.target.value || todayLocal())} sx={{ width: 160 }}
+          inputProps={{ "aria-label": t("sch_day") }} />}
         {data && <Typography variant="body2" color="text.secondary" data-alerts-open>{t("al_open", { n: data.open })}</Typography>}
       </Stack>
       {!data ? <CircularProgress size={24} /> : data.items.length === 0
         ? <Typography color="text.secondary">{t("al_none")}</Typography>
         : <Stack spacing={1}>{data.items.map((x) => <AlertRow key={x.id} x={x} canAck={canAck} onAcked={acked} onGo={onGo} fail={fail} />)}</Stack>}
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>{t("al_hint")}</Typography>
+      {!compact && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>{t("al_hint")}</Typography>}
     </Paper>
   );
 }

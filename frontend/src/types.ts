@@ -381,7 +381,7 @@ export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; serve
   token_set_at: string | null; sync_requested: boolean; last_sync_at: string | null; last_error: string | null; zones: number; groups: number;
   vehicles_linked: number; last_stats: GpsSyncStats | null;
   /** PR-E1: tuman hisobot shablonlari va SmartGPS'dagi shablonlar ro'yxati; faol МСП / konteynerlar soni */
-  templates: Partial<Record<"mahalla" | "msp" | "kon" | "texnika" | "tezlik", string>>; seen_templates: string[]; objects: { msp: number; kon: number };
+  templates: Partial<Record<"mahalla" | "msp" | "kon" | "texnika" | "tezlik", string>>; seen_templates: string[]; poligon?: number[]; objects: { msp: number; kon: number };
   backup_account: string | null; backup_token_status: GpsTokenStatus; backup_token_user: string | null; backup_token_set_at: string | null;
   active_slot: GpsSlot; token_checked_at: string | null; alert_state: string }
 export type GpsSlot = "main" | "backup";
@@ -490,6 +490,16 @@ export interface ObjectsStatusData { day: string; district_id: number; items: Ob
 export interface CoverageSettings { vmax: number; checkpoints: string[]; workday: string; gap_s: number; obj_vmax: number; obj_min_s: number;
   final_at: string; tex_min_km: number; tex_hours: string; alert_out_min: number; alert_nogps_min: number; alert_entry: string;
   alert_same: boolean }
+
+// --- GPS PR-G2: «MFY qamrovi» paneli ---
+export type SegState = "in" | "pol" | "out" | "no";
+export interface CoveragePanel { day: string; district_id: number; workday: string; computed_at: string | null; final: boolean;
+  worker: { seen_at: string | null; stale: boolean };
+  kpi: { pct: number | null; yesterday: number | null; vehicles: number; went: number; out_s: number; pol_s: number; in_s: number; fast: number };
+  mahallas: Record<string, number | null>;
+  chart: { step_s: number; start: string; today: (number | null)[]; yesterday: (number | null)[] };
+  timeline: { start: number; end: number; rows: { vehicle_id: number; plate: string; has_gps: boolean; segs: [number, number, SegState][] }[] };
+  sticks: { mahalla_id: number; name: string; total: number; ok: string[]; tez: string[]; yoq: string[] }[] }
 
 // --- GPS PR-G1: ogohlantirishlar ---
 export type GpsAlertKind = "no_entry" | "cov_same" | "out_long" | "no_gps";
