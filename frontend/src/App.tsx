@@ -88,7 +88,7 @@ export function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/driver" element={<RequireRole roles={["driver"]}><DriverSection><DriverHome /></DriverSection></RequireRole>} />
         <Route path="/driver/requests/:id" element={<RequireRole roles={["driver"]}><DriverSection><ActPage /></DriverSection></RequireRole>} />
-        <Route path="/gps" element={<RequireRole roles={["gps"]}><DriverLayout><GpsHome /></DriverLayout></RequireRole>} />
+        <Route path="/gps" element={<RequireRole roles={["gps"]}><DriverLayout full><GpsHome /></DriverLayout></RequireRole>} />
         <Route path="/admin" element={<RequireRole roles={["admin", "manager", "legal", "accountant"]}><DriverLayout wide><AdminHome /></DriverLayout></RequireRole>} />
         <Route path="/admin/gps-callback/:id" element={<RequireRole roles={["admin"]}><DriverLayout wide><GpsCallback /></DriverLayout></RequireRole>} />
         <Route path="/admin/gps-callback/:id/:slot" element={<RequireRole roles={["admin"]}><DriverLayout wide><GpsCallback /></DriverLayout></RequireRole>} />

@@ -1755,6 +1755,7 @@ export const MESSAGES = {
   sit_gps_day_summary: ["GPS kun yakuni: qamrov {pct}%, ogohlantirishlar — tashqarida {out}, GPS yo'q {nogps}, kirmagan {entry}, o'zgarmagan {same}; mahallaga kirmagan mashinalar {idle}/{vehicles}",
     "Итог дня GPS: покрытие {pct}%, оповещения — вне территории {out}, нет GPS {nogps}, не заехала {entry}, без изменений {same}; машин не заехало в махалли {idle}/{vehicles}",
     "GPS day summary: coverage {pct}%, alerts — outside {out}, no GPS {nogps}, not entered {entry}, unchanged {same}; vehicles that never entered a mahalla {idle}/{vehicles}"],
+  gps_menu: ["Menyu", "Меню", "Menu"],
   // «MFY qamrovi» paneli (PR-G2)
   pn_stale: ["GPS ma'lumoti kelmayapti — worker oxirgi marta {t} da ishlagan", "Данные GPS не поступают — воркер последний раз работал в {t}",
     "GPS data is not arriving — the worker last ran at {t}"],

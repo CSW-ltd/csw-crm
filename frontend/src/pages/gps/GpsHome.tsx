@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu, MenuItem, Stack, Tab, Tabs,
-  TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, CircularProgress, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText,
+  Menu, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
+import AlertsIcon from "@mui/icons-material/NotificationsActive";
+import CoverageIcon from "@mui/icons-material/Insights";
+import LocationIcon from "@mui/icons-material/EditLocationAlt";
+import MapIcon from "@mui/icons-material/Map";
+import MenuIcon from "@mui/icons-material/Menu";
+import ObjectsIcon from "@mui/icons-material/Place";
+import RedIcon from "@mui/icons-material/AssignmentLate";
+import ScheduleIcon from "@mui/icons-material/CalendarMonth";
+import TruckIcon from "@mui/icons-material/LocalShipping";
+import YellowIcon from "@mui/icons-material/AssignmentTurnedIn";
 import ArrowDownIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpIcon from "@mui/icons-material/ArrowUpward";
 import ExpandIcon from "@mui/icons-material/ExpandMore";
@@ -26,6 +36,7 @@ import { getSocket } from "@/lib/socket";
 import { useAppSelector } from "@/store";
 import type { DriverTask, GpsScope, RequestItem, VehicleOption } from "@/types";
 import { usePersisted } from "@/hooks/usePersisted";
+import type { MessageKey } from "@/i18n/messages";
 
 type GpsFilter = "new" | "today" | "repeat" | "overdue" | "all";
 const FILTERS: GpsFilter[] = ["new", "today", "repeat", "overdue", "all"];
@@ -34,6 +45,19 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
+type GpsSection = "cov" | "alerts" | "red" | "yellow" | "schedule" | "obj" | "tex" | "live" | "locations";
+/** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
+const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; divider?: boolean }[] = [
+  { id: "cov", label: "cov_title", icon: <CoverageIcon fontSize="small" /> },
+  { id: "alerts", label: "gps_tab_alerts", icon: <AlertsIcon fontSize="small" /> },
+  { id: "red", label: "gps_tab_red", icon: <RedIcon fontSize="small" />, divider: true },
+  { id: "yellow", label: "gps_tab_yellow", icon: <YellowIcon fontSize="small" /> },
+  { id: "schedule", label: "gps_tab_schedule", icon: <ScheduleIcon fontSize="small" />, divider: true },
+  { id: "obj", label: "obj_title", icon: <ObjectsIcon fontSize="small" /> },
+  { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" /> },
+  { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, divider: true },
+  { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" /> },
+];
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
 /**
@@ -44,7 +68,9 @@ export function GpsHome() {
   const { t, tErr } = useI18n();
   const now = useNow();
   const sound = useAlertSound();
-  const [tab, setTab] = usePersisted<"red" | "yellow" | "schedule" | "locations" | "live" | "cov" | "obj" | "tex" | "alerts">("gps.tab", "red");
+  // Chap menyu (PR-G2b, v3): kirganda «MFY qamrovi» ochiladi (qaror №25)
+  const [tab, setTabRaw] = useState<GpsSection>("cov");
+  const [navOpen, setNavOpen] = useState(false);
   const [locCount, setLocCount] = useState(0);
   const [red, setRed] = useState<DriverTask[]>([]);
   const [yellow, setYellow] = useState<RequestItem[]>([]);
@@ -69,6 +95,7 @@ export function GpsHome() {
   // Ogohlantirishlar (PR-G1): tanlangan tuman(lar)ning bugungi ochiq soni — tab badge'i; yangisi qo'shilsa ovoz (sukut — o'chiq)
   const [alertOpen, setAlertOpen] = useState(0);
   const [liveVehicle, setLiveVehicle] = useState<number | null>(null);  // «MFY qamrovi» vaqt chizig'idan → jonli xaritada shu mashina
+  const setTab = (v: GpsSection) => { setTabRaw(v); setNavOpen(false); };
   const canAck = user?.role === "gps" || user?.role === "admin";
   const [alertSound, setAlertSound] = usePersisted<boolean>("gps.alerts.sound", false);
   const alertIds = useMemo(() => (sel == null || !districts ? [] : sel === "all" ? districts.map((d) => d.id) : [sel]), [sel, districts]);
@@ -131,10 +158,32 @@ export function GpsHome() {
     if (res.order_form) setPaper(res.order_form.id);
   };
 
+  const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { alerts: [alertOpen, "error"], red: [red.length, "error"],
+    yellow: [yellow.length, "warning"], locations: [locCount, "warning"] };
+  const nav = (
+    <List dense component="nav" id="gps-nav" sx={{ py: 0.5 }}>
+      {NAV.map((n) => <Box key={n.id}>
+        {n.divider && <Divider sx={{ my: 0.5 }} />}
+        <ListItemButton selected={tab === n.id} onClick={() => { setTab(n.id); setLiveVehicle(null); }} id={`gps-tab-${n.id}`} data-nav={n.id}
+          sx={{ borderRadius: 1, mx: 0.5 }}>
+          <ListItemIcon sx={{ minWidth: 34 }}>{n.icon}</ListItemIcon>
+          <ListItemText primary={t(n.label)} primaryTypographyProps={{ fontWeight: tab === n.id ? 700 : 500, fontSize: 14 }} />
+          {badge[n.id] && badge[n.id]![0] > 0 && <Chip size="small" color={badge[n.id]![1]} label={badge[n.id]![0]} sx={{ height: 20, fontWeight: 700 }} />}
+        </ListItemButton>
+      </Box>)}
+    </List>);
+
   return (
-    <Stack spacing={2}>
+    <Box sx={{ display: "grid", gap: 2, alignItems: "start", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "230px minmax(0, 1fr)" } }}>
+      <Paper variant="outlined" sx={{ display: { xs: "none", lg: "block" }, position: "sticky", top: 76 }}>{nav}</Paper>
+      <Drawer open={navOpen} onClose={() => setNavOpen(false)} sx={{ display: { lg: "none" } }} PaperProps={{ sx: { width: 260, pt: 1 } }}>{nav}</Drawer>
+    <Stack spacing={2} sx={{ minWidth: 0 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} flexWrap="wrap" useFlexGap>
-        <Typography variant="h5">{t("gps_title")}</Typography>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <IconButton sx={{ display: { lg: "none" } }} onClick={() => setNavOpen(true)} aria-label={t("gps_menu")} id="gps-menu-btn"><MenuIcon /></IconButton>
+          <Typography variant="h5">{t("gps_title")}<Box component="span" sx={{ display: { lg: "none" }, color: "text.secondary" }}>
+            {" — "}{t(NAV.find((n) => n.id === tab)!.label)}</Box></Typography>
+        </Stack>
         <Stack direction="row" spacing={1} alignItems="center">
           {many && sel != null && <TextField select size="small" id="gps-district" label={t("gps_district")} value={String(sel)}
             onChange={(e) => setPicked(e.target.value === "all" ? "all" : Number(e.target.value))} sx={{ minWidth: 220 }}>
@@ -144,19 +193,8 @@ export function GpsHome() {
           <SoundToggle on={sound.on} toggle={sound.toggle} />
         </Stack>
       </Stack>
-      <Tabs value={tab} onChange={(_, v) => { setTab(v); setLiveVehicle(null); }} variant="scrollable" sx={{ borderBottom: 1, borderColor: "divider" }}>
-        <Tab value="red" id="gps-tab-red" label={<Badge color="error" badgeContent={red.length} sx={{ pr: 1.5 }}>{t("gps_tab_red")}</Badge>} />
-        <Tab value="yellow" id="gps-tab-yellow" label={<Badge color="warning" badgeContent={yellow.length} sx={{ pr: 1.5 }}>{t("gps_tab_yellow")}</Badge>} />
-        <Tab value="schedule" id="gps-tab-schedule" label={t("gps_tab_schedule")} />
-        <Tab value="cov" id="gps-tab-cov" label={t("cov_title")} />
-        <Tab value="obj" id="gps-tab-obj" label={t("obj_title")} />
-        <Tab value="tex" id="gps-tab-tex" label={t("tex_title")} />
-        <Tab value="alerts" id="gps-tab-alerts" label={<Badge color="error" badgeContent={alertOpen} sx={{ pr: 1.5 }}>{t("gps_tab_alerts")}</Badge>} />
-        <Tab value="live" id="gps-tab-live" label={t("gps_tab_live")} />
-        <Tab value="locations" id="gps-tab-locations" label={<Badge color="warning" badgeContent={locCount} sx={{ pr: 1.5 }}>{t("gps_tab_locations")}</Badge>} />
-      </Tabs>
 
-      {tab === "red" && <Stack spacing={1.5}>
+      {tab === "red" && <Stack spacing={1.5} sx={{ maxWidth: 900 }}>
         <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" id="gps-filters" role="tablist">
           {FILTERS.map((f) => <Chip key={f} data-filter={f} role="tab" aria-selected={filter === f} clickable onClick={() => pickFilter(f)}
             color={filter === f ? "primary" : "default"} variant={filter === f ? "filled" : "outlined"}
@@ -185,7 +223,7 @@ export function GpsHome() {
         </Stack>
       </Stack>}
 
-      {tab === "yellow" && <Stack spacing={1.5} id="gps-yellow">
+      {tab === "yellow" && <Stack spacing={1.5} id="gps-yellow" sx={{ maxWidth: 900 }}>
         {loaded && yellow.length === 0 && <Typography color="text.secondary">{t("gps_no_yellow")}</Typography>}
         {yellow.map((r) => (<Box key={r.id}>
           {sel === "all" && <DistrictTag name={dName(r.district_id)} />}
@@ -198,9 +236,8 @@ export function GpsHome() {
         ))}
       </Stack>}
 
-      {/* Ish jadvali va qamrov jadvallari keng — sahifa ramkasidan (900 px) chiqib, ekran eniga yoyiladi */}
-      {(tab === "cov" || tab === "obj" || tab === "tex") && sel != null && <Box data-wide sx={{ position: "relative", left: "50%", transform: "translateX(-50%)",
-        width: "min(calc(100vw - 32px), 1680px)" }}>
+      {/* Ish jadvali va qamrov jadvallari keng — kontent ustuni eniga (1680 px gacha) */}
+      {(tab === "cov" || tab === "obj" || tab === "tex") && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}>
         <Stack spacing={2}>{(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(
           districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }])).map((d) => tab === "cov"
           ? <CoverageTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} canAck={canAck}
@@ -208,13 +245,12 @@ export function GpsHome() {
           : tab === "obj" ? <ObjectsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />
           : <TexnikaTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />)}</Stack>
       </Box>}
-      {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ position: "relative", left: "50%", transform: "translateX(-50%)",
-        width: "min(calc(100vw - 32px), 1680px)" }}>
+      {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ maxWidth: 1680 }}>
         {sel === "all"
           ? <Stack spacing={2}>{districts!.map((d) => <ScheduleSection key={d.id} district={d.id} title={d.name} />)}</Stack>
           : <ScheduleSection key={sel} district={sel} />}
       </Box>}
-      {tab === "alerts" && sel != null && <Stack spacing={2} id="gps-alerts">
+      {tab === "alerts" && sel != null && <Stack spacing={2} id="gps-alerts" sx={{ maxWidth: 1100 }}>
         <Stack direction="row" justifyContent="flex-end">
           <Chip id="alert-sound" clickable onClick={() => { const n = !alertSound; setAlertSound(n); if (n) beep("red"); }}
             variant={alertSound ? "filled" : "outlined"} color={alertSound ? "primary" : "default"}
@@ -227,9 +263,10 @@ export function GpsHome() {
       </Stack>}
       {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
         initialSelected={liveVehicle} />}
-      {tab === "locations" && sel != null && <LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} />}
+      {tab === "locations" && sel != null && <Box sx={{ maxWidth: 1100 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} /></Box>}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}
     </Stack>
+    </Box>
   );
 }
 
