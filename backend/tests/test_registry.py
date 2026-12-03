@@ -39,7 +39,8 @@ async def test_preview_import_merge_replace(world, client_factory, sessionmaker)
     assert s0["suggested_district_id"] == a and sh["Термиз шаҳри"]["suggested_district_id"] == b
     assert sh["Термиз шаҳри"]["header_row"] == 2 and sh["Термиз шаҳри"]["valid"] == 2 and sh["Термиз шаҳри"]["with_oked"] == 0
     assert sh["Лист1"]["sectors"] == {"4": 1, "8": 1}
-    assert not sh["Жами"]["recognized"] and not sh["Boshqa"]["recognized"]
+    assert not sh["Жами"]["recognized"] and not sh["Boshqa"]["recognized"] and sh["Boshqa"]["head"][0] == ["Soliq raqami", "Korxona", "Faoliyat"]
+    assert s0["head"] == []
     # qo'lda moslash
     m = json.dumps({"4": {"header_row": 1, "cols": {"stir": 0, "name": 1, "oked": 2}}})
     r = await admin.post("/api/v1/registry/preview", files=_f(content), data={"mapping": m})
@@ -47,7 +48,7 @@ async def test_preview_import_merge_replace(world, client_factory, sessionmaker)
 
     assign = [{"sheet": 0, "district_id": a, "mode": "merge"}, {"sheet": 1, "district_id": b, "mode": "merge"}]
     bad = await admin.post("/api/v1/registry/import", files=_f(content), data={"assign": json.dumps(assign + [{"sheet": 2, "district_id": a}])})
-    assert bad.json()["error"]["code"] == "district_twice"
+    assert bad.json()["error"]["code"] == "sheet_district_twice"
     r = await admin.post("/api/v1/registry/import", files=_f(content), data={"assign": json.dumps(assign)})
     assert r.status_code == 200, r.text
     assert sorted((x["district_id"], x["added"], x["liquidated"]) for x in r.json()["batches"]) == sorted([(a, 3, 1), (b, 2, 0)])
@@ -81,4 +82,4 @@ async def test_preview_import_merge_replace(world, client_factory, sessionmaker)
     ov = {d["district_id"]: d for d in (await admin.get("/api/v1/registry")).json()["districts"]}
     assert (ov[a]["active"], ov[a]["idle"], ov[b]["active"]) == (2, 0, 2) and ov[a]["last"]["mode"] == "replace"
     assert len((await admin.get("/api/v1/registry/batches", params={"district_id": a})).json()) == 3
-    assert (await admin.post("/api/v1/registry/preview", files=_f(b"x", "a.pdf"))).json()["error"]["code"] == "unsupported_format"
+    assert (await admin.post("/api/v1/registry/preview", files=_f(b"x", "a.pdf"))).json()["error"]["code"] == "registry_format"

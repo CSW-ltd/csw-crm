@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
 export const locationsApi = {
@@ -235,6 +235,23 @@ export interface StatDetail {
 
 /** Statistika — mavzular (wireframe v3). */
 export interface StatQuery { period: StatPeriod3; from?: string; to?: string; district_id?: number }
+// Korxonalar reestri (S1c) — faqat admin; katta fayl, uzoq kutish
+const REG_TIMEOUT = 300_000;
+export const registryApi = {
+  overview: () => api.get<{ districts: RegDistrict[] }>("/registry").then((r) => r.data.districts),
+  batches: (district_id?: number) => api.get<RegBatch[]>("/registry/batches", { params: district_id ? { district_id } : {} }).then((r) => r.data),
+  preview: (file: File, mapping?: Record<string, RegMapping>) => {
+    const fd = new FormData(); fd.append("file", file);
+    if (mapping && Object.keys(mapping).length) fd.append("mapping", JSON.stringify(mapping));
+    return api.post<RegPreview>("/registry/preview", fd, { timeout: REG_TIMEOUT }).then((r) => r.data);
+  },
+  import: (file: File, assign: { sheet: number; district_id: number; mode: "merge" | "replace" }[], mapping?: Record<string, RegMapping>) => {
+    const fd = new FormData(); fd.append("file", file); fd.append("assign", JSON.stringify(assign));
+    if (mapping && Object.keys(mapping).length) fd.append("mapping", JSON.stringify(mapping));
+    return api.post<{ batches: RegBatch[] }>("/registry/import", fd, { timeout: REG_TIMEOUT }).then((r) => r.data.batches);
+  },
+};
+
 export const topicsApi = {
   list: () => api.get<{ topics: { key: StatTopic; ready: boolean }[] }>("/stats/topics").then((r) => r.data),
   get: (key: StatTopic, q: StatQuery) => api.get<StatTopicData>(`/stats/topics/${key}`, { params: q }).then((r) => r.data),

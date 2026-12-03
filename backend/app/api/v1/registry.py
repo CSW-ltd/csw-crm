@@ -20,7 +20,7 @@ MAX_BYTES = 40 * 1024 * 1024  # nginx: /api/v1/registry/ — 40m
 
 async def _read(file: UploadFile) -> bytes:
     if file_kind(file.filename or "") not in ("xlsx", "xls", "csv"):
-        raise invalid("unsupported_format", "Reestr: .xlsx, .xls yoki .csv")
+        raise invalid("registry_format", "Reestr: .xlsx, .xls yoki .csv")
     content = await file.read(MAX_BYTES + 1)
     if len(content) > MAX_BYTES:
         raise invalid("file_too_large", "Fayl hajmi 40 MB dan oshmasin")
@@ -38,7 +38,7 @@ def _json(v: str | None, name: str):
 
 @router.post("/registry/preview")
 async def preview(file: UploadFile = File(...), mapping: str | None = Form(None), _: User = Admin, db: AsyncSession = DB) -> dict:
-    """Faqat sonlar va ustunlar tanilishi — korxona nomi va STIR qaytarilmaydi; bazaga yozilmaydi."""
+    """Sonlar va ustunlar tanilishi (tanilmagan varaq — birinchi 10 qator, qo'lda moslash uchun); bazaga yozilmaydi."""
     content = await _read(file)
     sheets = await run_in_threadpool(svc.parse, file.filename or "reestr.xlsx", content, _json(mapping, "mapping"))
     return svc.summary(sheets, file.filename or "", await svc.districts(db))
@@ -57,7 +57,7 @@ async def do_import(file: UploadFile = File(...), assign: str = Form(...), mappi
         if a.get("district_id") not in ids:
             raise invalid("bad_district", "Tuman topilmadi yoki faol emas")
         if a["district_id"] in seen:
-            raise invalid("district_twice", "Bitta tumanga ikki varaq tanlangan")
+            raise invalid("sheet_district_twice", "Bitta tumanga ikki varaq tanlangan")
         seen.add(a["district_id"])
     content = await _read(file)
     sheets = {s.index: s for s in await run_in_threadpool(svc.parse, file.filename or "reestr.xlsx", content, _json(mapping, "mapping"),

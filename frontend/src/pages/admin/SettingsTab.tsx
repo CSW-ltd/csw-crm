@@ -12,6 +12,7 @@ import type { DistrictRadius, ProviderReq } from "@/types";
 import type { MessageKey } from "@/i18n/messages";
 import type { RefData } from "./AdminHome";
 import { TariffsTab } from "./TariffsTab";
+import { RegistryPanel } from "./RegistryPanel";
 
 const MARKS = [100, 150, 200, 250, 300].map((v) => ({ value: v, label: `${v} m` }));
 const OPTIONS = Array.from({ length: 21 }, (_, i) => 100 + i * 10);
@@ -85,6 +86,7 @@ export function SettingsTab(ref: RefData) {
         </Table>
       </Paper>
       <Requisites isAdmin={isAdmin} />
+      {isAdmin && <RegistryPanel districts={ref.districts} />}
       {/* Manager: o'z tumanlari ta'rifi shu yerda (admin uchun — «Tumanlar» bo'limida) */}
       {role === "manager" && <><Typography variant="h6" sx={{ pt: 1 }} id="tariffs-title">{t("tab_tariffs")}</Typography><TariffsTab {...ref} /></>}
     </Stack>

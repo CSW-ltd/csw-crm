@@ -519,6 +519,20 @@ export interface StatStaffRow { user_id: number; name: string; role: string | nu
 export type StatRecord = Record<string, string | number | boolean | null>;
 export interface StatDrill { level: "staff" | "records"; rows: (StatStaffRow | StatRecord)[]; limit?: number }
 
+// --- Korxonalar reestri (S1c) ---
+export type RegField = "stir" | "name" | "oked" | "sector" | "okpo" | "opf" | "soato" | "address" | "street" | "phone" | "email" | "director"
+  | "employees" | "reg_date" | "idle_date" | "liq_date";
+export interface RegSheet { index: number; title: string; recognized: boolean; header_row: number | null;
+  columns: { index: number; header: string; field: RegField | null }[]; rows: number; valid: number; errors: number; error_rows: number[];
+  duplicates: number; liquidated: number; idle: number; with_oked: number; with_sector: number; sectors: Record<string, number>;
+  suggested_district_id: number | null; head: string[][] }
+export interface RegPreview { file_name: string; sheets: RegSheet[]; fields: RegField[] }
+export interface RegMapping { header_row: number; cols: Partial<Record<RegField, number>> }
+export interface RegBatch { id: number; district_id: number; file_name: string; sheet: string; mode: "merge" | "replace"; rows: number; added: number;
+  updated: number; removed: number; liquidated: number; errors: number; duplicates: number; by: string | null; at: string }
+export interface RegDistrict { district_id: number; name: string; active: number; idle: number; with_oked: number;
+  last: { at: string; by: string | null; file_name: string; mode: string } | null }
+
 // --- GPS PR-G3: tumanlar solishtiruvi ---
 export interface GpsCompareRow { district_id: number; name: string; pct: number | null; yesterday: number | null;
   week: { day: string; pct: number | null }[]; vehicles: number; went: number; alerts: number; no_gps: number; unassigned: number;

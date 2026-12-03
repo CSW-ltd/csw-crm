@@ -2,7 +2,7 @@
 
 Fayl va varaq nomlari har xil bo'ladi: tuman faylidan aniqlanmaydi — admin har varaqqa tumanni tanlaydi (taklif — varaq/fayl nomidan).
 Ustunlar sarlavha nomidan topiladi (sarlavha birinchi 10 qatorning birida); topilmasa admin qo'lda moslaydi (`mapping`).
-Ikki qadam: preview (faqat sonlar — nom va STIR qaytarilmaydi) → import (varaq → tuman, rejim merge | replace).
+Ikki qadam: preview (sonlar; nom va STIR qaytarilmaydi — faqat tanilmagan varaqning birinchi 10 qatori, qo'lda moslash uchun) → import (varaq → tuman, rejim merge | replace).
 Tugatilgan (LIK_DATA) — yozilmaydi; faoliyatsiz (BEZD_DATA) — status idle. merge: yangi STIR qo'shiladi, mavjudining bo'sh
 maydonlari to'ldiriladi, faylda tugatilgan deb kelgan STIR o'chiriladi; replace: tuman reestri fayldagi bilan almashtiriladi.
 """
@@ -205,6 +205,7 @@ class Sheet:
     duplicates: int = 0
     liquidated: list[str] = field(default_factory=list)  # STIR (merge'da o'chirish uchun)
     error_rows: list[int] = field(default_factory=list)
+    head: list[list[str]] = field(default_factory=list)  # tanilmagan varaq: birinchi qatorlar — qo'lda moslash uchun
 
 
 def parse(file_name: str, content: bytes, mapping: dict | None = None, only: set[int] | None = None) -> list[Sheet]:
@@ -219,6 +220,8 @@ def parse(file_name: str, content: bytes, mapping: dict | None = None, only: set
             rows.append(tuple(r))
         lay = detect(rows, (mapping or {}).get(str(idx)))
         sh = Sheet(idx, (t.title or f"#{idx + 1}")[:100], lay)
+        if lay is None:
+            sh.head = [[(_text(c) or "")[:40] for c in r[:40]] for r in rows[:HEADER_SCAN]]
         if lay:
             seen: set[str] = set()
             for n, r in enumerate(rows[lay.header_row + 1:], start=lay.header_row + 2):
@@ -278,7 +281,7 @@ def summary(sheets: Iterable[Sheet], file_name: str, districts: list[District]) 
                     "rows": s.total, "valid": len(s.rows), "errors": s.errors, "error_rows": s.error_rows, "duplicates": s.duplicates,
                     "liquidated": len(s.liquidated), "idle": sum(x["status"] == "idle" for x in s.rows),
                     "with_oked": sum(bool(x["oked"]) for x in s.rows), "with_sector": sum(bool(x["sector"]) for x in s.rows),
-                    "sectors": sectors, "suggested_district_id": _suggest(s.title, file_name, districts)})
+                    "sectors": sectors, "suggested_district_id": _suggest(s.title, file_name, districts), "head": s.head})
     return {"file_name": file_name, "sheets": out, "fields": list(FIELDS)}
 
 
