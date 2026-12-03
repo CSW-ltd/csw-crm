@@ -944,10 +944,59 @@ class SituationRead(Base):
     last_read_id: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class RegistryBatch(Base):
+    """Korxonalar reestri yuklanishi (S1c): bitta varaq → bitta tuman. mode: merge (STIR bo'yicha qo'shish) | replace (tuman reestri
+    almashtiriladi). Tarix — shu jadval; korxona qatorlari (registry_entities) doim oxirgi holatda."""
+    __tablename__ = "registry_batches"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    file_name: Mapped[str] = mapped_column(String(255))
+    sheet: Mapped[str] = mapped_column(String(100))
+    mode: Mapped[str] = mapped_column(String(10))
+    rows: Mapped[int] = mapped_column(Integer, default=0)        # sarlavhadan keyingi bo'sh bo'lmagan qatorlar
+    added: Mapped[int] = mapped_column(Integer, default=0)
+    updated: Mapped[int] = mapped_column(Integer, default=0)
+    liquidated: Mapped[int] = mapped_column(Integer, default=0)  # tugatilgan — yozilmaydi
+    errors: Mapped[int] = mapped_column(Integer, default=0)      # STIR yo'q / noto'g'ri
+    duplicates: Mapped[int] = mapped_column(Integer, default=0)
+    removed: Mapped[int] = mapped_column(Integer, default=0)     # replace: faylda yo'q bo'lib o'chirilganlar
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class RegistryEntity(Base):
+    """Reestrdagi tadbirkorlik subyekti (faol yoki faoliyatsiz; tugatilganlar yozilmaydi). Haqiqiy ma'lumot — faqat prod bazasida.
+    sector — 9 iqtisodiy soha (1 qishloq xo'jaligi … 9 boshqa); oked — 5 xonali kod (bo'lmasligi mumkin);
+    extra — fayldagi qolgan ustunlar (JSON, sarlavha → qiymat)."""
+    __tablename__ = "registry_entities"
+    __table_args__ = (UniqueConstraint("district_id", "stir", name="uq_registry_district_stir"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    stir: Mapped[str] = mapped_column(String(9), index=True)
+    name: Mapped[str] = mapped_column(String(500))
+    oked: Mapped[str | None] = mapped_column(String(5), index=True)
+    sector: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10), default="active")  # active | idle
+    okpo: Mapped[str | None] = mapped_column(String(10))
+    opf: Mapped[str | None] = mapped_column(String(10))
+    soato: Mapped[str | None] = mapped_column(String(12))
+    address: Mapped[str | None] = mapped_column(String(500))
+    phone: Mapped[str | None] = mapped_column(String(100))
+    email: Mapped[str | None] = mapped_column(String(150))
+    director: Mapped[str | None] = mapped_column(String(200))
+    employees: Mapped[int | None] = mapped_column(Integer)
+    reg_date: Mapped[date | None] = mapped_column(Date)
+    idle_date: Mapped[date | None] = mapped_column(Date)
+    extra: Mapped[str | None] = mapped_column(Text)
+    batch_id: Mapped[int | None] = mapped_column(ForeignKey("registry_batches.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
     "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "ObjectVisit", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "RegistryBatch", "RegistryEntity",
 ]
 
 

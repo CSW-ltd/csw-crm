@@ -89,6 +89,12 @@ server {
         proxy_pass http://web:80;
         include /etc/nginx/templates/_proxy.inc;
     }
+    # Korxonalar reestri (S1c): statistika Excel'lari 20+ MB — faqat shu yo'l uchun 40 MB
+    location ^~ /api/v1/registry/ {
+        client_max_body_size 40m;
+        proxy_pass http://web:80;
+        include /etc/nginx/templates/_proxy.inc;
+    }
 }
 
 # --- Rol portallari (manager, legal, account, ...): rol tekshiruvi backend'da (ROLE_HOSTS) ---
