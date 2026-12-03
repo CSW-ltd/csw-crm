@@ -488,7 +488,15 @@ export interface ObjectsStatusData { day: string; district_id: number; items: Ob
   kpi: { msp: { total: number; ok: number }; kon: { total: number; ok: number }; miss: number; none: number };
   rule: { vmax: number; min_s: number } }
 export interface CoverageSettings { vmax: number; checkpoints: string[]; workday: string; gap_s: number; obj_vmax: number; obj_min_s: number;
-  final_at: string; tex_min_km: number; tex_hours: string }
+  final_at: string; tex_min_km: number; tex_hours: string; alert_out_min: number; alert_nogps_min: number; alert_entry: string;
+  alert_same: boolean }
+
+// --- GPS PR-G1: ogohlantirishlar ---
+export type GpsAlertKind = "no_entry" | "cov_same" | "out_long" | "no_gps";
+export interface GpsAlertItem { id: number; kind: GpsAlertKind; district_id: number; day: string; vehicle_id: number | null;
+  plate: string | null; mahalla_id: number | null; mahalla: string | null; started: string; ended: string | null; active: boolean;
+  minutes: number | null; pct: number | null; ack: { by: string; at: string; note: string | null } | null }
+export interface GpsAlertList { day: string; district_id: number; items: GpsAlertItem[]; open: number }
 
 // --- GPS PR-F: texnika kunlik hisoboti ---
 export interface TexValues { boshi?: number | null; oxiri?: number | null; umumiy?: number | null; turish?: number | null; motor?: number | null;

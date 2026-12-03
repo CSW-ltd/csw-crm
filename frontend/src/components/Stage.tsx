@@ -105,7 +105,7 @@ export function CopyValue({ value, label, big = false, id }: { value: string | n
 const SOUND_KEY = "csw:sound";
 let ctx: AudioContext | null = null;
 
-function beep(kind: "red" | "yellow") {
+export function beep(kind: "red" | "yellow") {
   try {
     ctx ??= new AudioContext();
     if (ctx.state === "suspended") void ctx.resume();

@@ -55,15 +55,19 @@ async def _live_feed() -> None:
     """Har 15 soniyada: gps-worker (yoki haydovchi plansheti) yozgan yangi mashina pozitsiyalari → socket.io `vehicle:positions`.
     Worker'da socket.io yo'q (Redis ishlatilmaydi) — shu sabab API bazadan o'qib, o'z mijozlariga tarqatadi."""
     from app.db.session import SessionLocal
-    from app.realtime import emit_vehicle_positions
+    from app.realtime import emit_gps_alerts, emit_vehicle_positions
+    from app.services.gps.alerts_view import Feed as AlertFeed
     from app.services.gps.live_view import Feed
-    feed = Feed()
+    feed, alert_feed = Feed(), AlertFeed()
     while True:
         try:
             async with SessionLocal() as db:
                 changed = await feed.changes(db)
+                alerts_changed = await alert_feed.changes(db)
             for district_id, items in changed.items():
                 await emit_vehicle_positions(district_id, items)
+            for district_id, n in alerts_changed.items():  # PR-G1: ogohlantirishlar o'zgardi
+                await emit_gps_alerts(district_id, n)
         except Exception:  # noqa: BLE001
             log.exception("live feed failed")
         await asyncio.sleep(15)

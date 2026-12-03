@@ -87,6 +87,11 @@ async def emit_vehicle_positions(district_id: int, items: list[dict]) -> None:
     await sio.emit("vehicle:positions", {"district_id": district_id, "items": items}, room=[f"live:{district_id}", "admins"])
 
 
+async def emit_gps_alerts(district_id: int, open_: int) -> None:
+    """GPS ogohlantirishlari o'zgardi (PR-G1) — tuman xonasi va adminlar ro'yxatni qayta o'qiydi."""
+    await sio.emit("gps:alerts", {"district_id": district_id, "open": open_}, room=[f"live:{district_id}", "admins"])
+
+
 async def emit_situation(payload: dict) -> None:
     """Vaziyat paneli: admin — hammasi; manager va buxgalter — o'z tumanlari (faoliyat jurnali jonli yuborilmaydi)."""
     rooms = ["admins"] + ([f"sit:{payload['district_id']}"] if payload.get("district_id") else [])

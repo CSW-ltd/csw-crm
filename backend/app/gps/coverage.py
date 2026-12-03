@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.base import utcnow
-from app.gps import geometry, tokens
+from app.gps import alerts, geometry, tokens
 from app.gps.client import GpsError
 from app.models import (CoverageDay, CoverageVehicle, Geozone, GpsObject, GpsSource, Mahalla, MahallaGeozone, ObjectVisit,
                         VehicleLink, WorkSchedule)
@@ -121,7 +121,10 @@ class Runner:
                 msgs[v] = self.msgs.get((v, day), [])
         fin_h, fin_m = cov_settings.hm(st["final_at"])
         final = now_ts >= at(day + timedelta(days=1), fin_h, fin_m)
-        return await write(db, district_id, day, assign, obj_assign, msgs, st, now, final)
+        r = await write(db, district_id, day, assign, obj_assign, msgs, st, now, final)
+        if day == local_now(now).date():  # ogohlantirishlar (PR-G1) — faqat bugun uchun
+            r["alerts"] = (await alerts.after_coverage(db, district_id, day, now))["open"]
+        return r
 
 
 async def write(db: AsyncSession, district_id: int, day: date, assign, obj_assign, msgs, st: dict, now: datetime,
@@ -144,10 +147,17 @@ async def write(db: AsyncSession, district_id: int, day: date, assign, obj_assig
         db.add(row)
     for row in old.values():  # jadvaldan chiqarilgan mahalla
         await db.delete(row)
+    segs: dict[int, list] = {}
     oldv = {r.vehicle_id: r for r in (await db.execute(select(CoverageVehicle).where(CoverageVehicle.district_id == district_id,
                                                                                      CoverageVehicle.day == day))).scalars()}
+    for vid, keys in assign:  # holat oraliqlari (PR-G1) — mashinaning barcha biriktirilgan mahallalari bo'yicha
+        polys = [mahallas[k]["chegara"] for k in keys if k in mahallas and mahallas[k].get("chegara")]
+        if polys:
+            segs.setdefault(vid, []).extend(polys)
     for vid in dict.fromkeys(v for v, _ in assign):
         row = oldv.pop(vid, None) or CoverageVehicle(district_id=district_id, day=day, vehicle_id=vid)
+        row.segments = json.dumps(alerts.segments(with_gps.get(vid) or [], segs[vid], win[0], win[1], int(st["gap_s"]))
+                                  if vid in segs and vid in with_gps else [], separators=(",", ":"))
         row.has_gps, row.points = vid in with_gps, len(msgs.get(vid) or [])
         row.outside_s = res["tashqari"].get(vid)
         row.first_in = json.dumps(res["kirgan"].get(vid, {}))

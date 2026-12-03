@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Paper, Stack, TextField, Typography } from "@mui/material";
+import { Button, FormControlLabel, Paper, Stack, Switch, TextField, Typography } from "@mui/material";
 import { dispatchApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
@@ -9,7 +9,8 @@ import type { CoverageSettings } from "@/types";
 type Form = Omit<CoverageSettings, "checkpoints"> & { checkpoints: string };
 /** Windows agentidagi qiymatlar (backend cov_settings.DEFAULTS bilan bir xil). */
 const DEFAULTS: CoverageSettings = { vmax: 15, checkpoints: ["09:00", "10:00", "12:00", "15:00", "18:00"], workday: "07:00-18:00",
-  gap_s: 600, obj_vmax: 5, obj_min_s: 60, final_at: "10:05", tex_min_km: 1, tex_hours: "06:05-18:05" };
+  gap_s: 600, obj_vmax: 5, obj_min_s: 60, final_at: "10:05", tex_min_km: 1, tex_hours: "06:05-18:05",
+  alert_out_min: 60, alert_nogps_min: 30, alert_entry: "09:00", alert_same: true };
 
 /** Qamrov sozlamalari (GPS PR-E): standart qiymatlar — Windows agentidagidek. O'zgarish keyingi 5 daqiqalik hisobdan amal qiladi. */
 export function CoverageSettingsCard() {
@@ -24,7 +25,8 @@ export function CoverageSettingsCard() {
     setBusy(true);
     try {
       fill(await dispatchApi.saveCoverageSettings({ ...f, vmax: Number(f.vmax), gap_s: Number(f.gap_s), obj_vmax: Number(f.obj_vmax),
-        obj_min_s: Number(f.obj_min_s), tex_min_km: Number(f.tex_min_km), checkpoints: f.checkpoints.split(",").map((x) => x.trim()).filter(Boolean) }));
+        obj_min_s: Number(f.obj_min_s), tex_min_km: Number(f.tex_min_km), alert_out_min: Number(f.alert_out_min),
+        alert_nogps_min: Number(f.alert_nogps_min), checkpoints: f.checkpoints.split(",").map((x) => x.trim()).filter(Boolean) }));
       toast(t("saved"));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
@@ -47,6 +49,14 @@ export function CoverageSettingsCard() {
         {field("final_at", t("covs_final"), t("covs_h_std", { d: d.final_at }), 190, false)}
         {field("tex_min_km", t("covs_tex_min_km"), t("covs_h_km", { d: d.tex_min_km }), 190)}
         {field("tex_hours", t("covs_tex_hours"), t("covs_h_std", { d: d.tex_hours }), 190, false)}
+      </Stack>
+      <Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>{t("covs_alerts_title")}</Typography>
+      <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" alignItems="flex-start" data-cov-alerts>
+        {field("alert_out_min", t("covs_alert_out"), t("covs_h_min", { d: d.alert_out_min }), 200)}
+        {field("alert_nogps_min", t("covs_alert_nogps"), t("covs_h_min", { d: d.alert_nogps_min }), 200)}
+        {field("alert_entry", t("covs_alert_entry"), t("covs_h_std", { d: d.alert_entry }), 190, false)}
+        <FormControlLabel sx={{ mt: 0.5 }} label={t("covs_alert_same")} control={<Switch id="cov-alert_same" checked={!!f.alert_same}
+          onChange={(e) => setF({ ...f, alert_same: e.target.checked })} />} />
       </Stack>
       <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
         <Button variant="contained" disableElevation onClick={save} disabled={busy} id="cov-save">{t("save")}</Button>

@@ -30,7 +30,8 @@ export const SITUATION_KINDS = ["account_locked", "act_suspect", "request_failed
   "user_deactivated", "user_activated", "password_reset", "district_deactivated", "district_activated", "vehicle_deactivated",
   "vehicle_activated", "settings_changed", "staff_pending", "staff_approved", "staff_rejected", "staff_updated", "access_changed",
   "vehicle_created", "vehicle_updated", "customer_created", "customer_updated", "district_radius_changed", "request_overdue", "order_locked", "order_reprint",
-  "request_reassigned", "contract_deleted", "location_mismatch", "location_changed", "mfa_enabled", "mfa_reset", "mfa_backup_used", "gps_token_dead", "gps_token_down"] as const;
+  "request_reassigned", "contract_deleted", "location_mismatch", "location_changed", "mfa_enabled", "mfa_reset", "mfa_backup_used", "gps_token_dead", "gps_token_down",
+  "gps_no_entry", "gps_day_summary"] as const;
 
 const LEVEL_ICON = {
   info: <InfoIcon color="info" fontSize="small" />, activity: <HistoryIcon color="action" fontSize="small" />, warning: <WarningIcon color="warning" fontSize="small" />,

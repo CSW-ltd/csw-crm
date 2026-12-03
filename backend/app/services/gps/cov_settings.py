@@ -19,6 +19,10 @@ DEFAULTS = {
     "final_at": "10:05",        # kun yakuni ertasi shu vaqtda qotiriladi
     "tex_min_km": 1,            # texnika: kunlik shundan kam yurgan — «turgan»; smena tugashi ham shu chegara bilan
     "tex_hours": "06:05-18:05", # texnika hisobi kun ichida shu oraliqda har soatda
+    "alert_out_min": 60,        # ogohlantirish (PR-G): ish vaqtida mahallalardan shuncha daqiqa tashqarida
+    "alert_nogps_min": 30,      # ... jadvaldagi mashinadan shuncha daqiqa GPS signali yo'q
+    "alert_entry": "09:00",     # ... shu vaqtgacha mahallaga texnika kirmagan
+    "alert_same": True,         # ... nazorat soatida qamrov o'zgarmagan
 }
 _HM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
@@ -78,6 +82,15 @@ def clean(data: dict) -> dict:
             out["tex_hours"] = "%02d:%02d-%02d:%02d" % (h0, m0, h1, m1)
         if "final_at" in data:
             out["final_at"] = "%02d:%02d" % hm(data["final_at"])
+        for k in ("alert_out_min", "alert_nogps_min"):
+            if k in data:
+                out[k] = int(data[k])
+                assert 5 <= out[k] <= 600
+        if "alert_entry" in data:
+            out["alert_entry"] = "%02d:%02d" % hm(data["alert_entry"])
+        if "alert_same" in data:
+            assert isinstance(data["alert_same"], bool)
+            out["alert_same"] = data["alert_same"]
     except (AssertionError, ValueError, TypeError):
         raise invalid("gps_bad_settings", "Qamrov sozlamalari noto'g'ri") from None
     return out

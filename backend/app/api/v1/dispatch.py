@@ -90,6 +90,10 @@ class CoverageSettingsIn(BaseModel):
     final_at: str | None = Field(default=None, max_length=5)
     tex_min_km: float | None = None
     tex_hours: str | None = Field(default=None, max_length=20)
+    alert_out_min: int | None = None
+    alert_nogps_min: int | None = None
+    alert_entry: str | None = Field(default=None, max_length=5)
+    alert_same: bool | None = None
 
 
 @router.get("/coverage-settings")

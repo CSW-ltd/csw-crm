@@ -9,7 +9,8 @@ Jonli joylashuv (PR-C, alohida aylanish): har 60 soniyada har bir ulangan manbad
 vehicle_positions + vehicle_tracks (app/gps/live.py); kuniga bir marta 6 oydan eski izlar o'chiriladi. Sinxronlash uzoq
 davom etsa ham jonli joylashuv to'xtamaydi.
 MFY qamrovi va МСП/konteyner tashriflari (PR-E, alohida aylanish, o'z sessiyasi bilan): har 5 daqiqada jadvaldagi mashinalar
-xabarlari → coverage_days / coverage_vehicles / object_visits (app/gps/coverage.py).
+xabarlari → coverage_days / coverage_vehicles / object_visits (app/gps/coverage.py), keyin ogohlantirishlar (app/gps/alerts.py;
+«GPS signali yo'q» — jonli aylanishdan keyin har daqiqada).
 Texnika hisoboti (PR-F, alohida aylanish): soatda bir marta smena va SmartGPS shablonlari → vehicle_days (app/gps/texnika.py)."""
 import asyncio
 import logging
@@ -21,7 +22,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core import secretbox
 from app.core.config import get_settings
 from app.db.base import utcnow
-from app.gps import coverage, live, texnika, tokens
+from app.gps import alerts, coverage, live, texnika, tokens
 from app.gps.sync import due, sync_source
 from app.models import AppSetting, GpsSource
 
@@ -96,6 +97,10 @@ async def live_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> No
         while not stop.is_set():
             try:
                 await live_tick(sessionmaker, poller)
+                try:
+                    await alerts.gps_tick(sessionmaker)  # PR-G1: «GPS signali yo'q» ogohlantirishlari
+                except Exception:
+                    log.exception("ogohlantirishlar (no_gps) xatosi")
                 today = utcnow().date()
                 if purged_on != today:
                     async with sessionmaker() as db:

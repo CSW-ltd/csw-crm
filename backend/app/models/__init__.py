@@ -658,7 +658,31 @@ class CoverageVehicle(Base):
     outside_s: Mapped[int | None] = mapped_column(Integer)
     first_in: Mapped[str] = mapped_column(Text, default="{}")  # JSON {mahalla_id: t_epoch}
     inside_s: Mapped[str] = mapped_column(Text, default="{}")  # JSON {mahalla_id: soniya}
+    # PR-G: ish kunidagi holat oraliqlari [[t0, t1, "in"|"out"|"no"]] (epoch) — ogohlantirishlar va vaqt chizig'i uchun
+    segments: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"), default="[]")
     computed_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class GpsAlert(Base):
+    """GPS ogohlantirishi (PR-G): gps-worker yozadi, GPS xodimi «Ko'rdim» bosadi. Turlar: out_long (mahallalardan uzoq
+    tashqarida), no_gps (signal yo'q), no_entry (nazorat vaqtigacha mahallaga kirilmagan), cov_same (nazorat soatida qamrov
+    o'zgarmagan). `key` — takror yozilmasligi uchun (tur + obyekt + boshlanish); ended_at — holat tugagan vaqt (ochiq — null)."""
+    __tablename__ = "gps_alerts"
+    __table_args__ = (UniqueConstraint("district_id", "day", "key", name="uq_gps_alerts_district_day_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    day: Mapped[date] = mapped_column(Date, index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    key: Mapped[str] = mapped_column(String(60))
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    mahalla_id: Mapped[int | None] = mapped_column(ForeignKey("mahallas.id", ondelete="CASCADE"))
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime)
+    value: Mapped[float | None] = mapped_column(Float)  # out_long/no_gps — daqiqa; cov_same — foiz
+    acked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    ack_note: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class ObjectVisit(Base):
@@ -923,7 +947,7 @@ class SituationRead(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "ObjectVisit", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "ObjectVisit", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
 ]
 
 

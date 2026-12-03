@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Badge, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu, MenuItem, Stack, Tab, Tabs,
   TextField, Typography } from "@mui/material";
 import ArrowDownIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpIcon from "@mui/icons-material/ArrowUpward";
 import ExpandIcon from "@mui/icons-material/ExpandMore";
 import PrintIcon from "@mui/icons-material/Print";
+import VolumeOffIcon from "@mui/icons-material/VolumeOff";
+import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import { locationsApi, gpsApi, requestsApi } from "@/api/endpoints";
+import { AlertsTab, todayLocal } from "./AlertsTab";
 import { LiveTab } from "./LiveTab";
 import { CoverageTab } from "./CoverageTab";
 import { ObjectsTab } from "./ObjectsTab";
@@ -14,7 +17,7 @@ import { TexnikaTab } from "./TexnikaTab";
 import { LocationsTab } from "./LocationsTab";
 import { errorCode, errorMessage } from "@/api/client";
 import { OrderPaperDialog } from "@/components/OrderPaper";
-import { SoundToggle, useAlertSound, useNewItemsSignal, useNow } from "@/components/Stage";
+import { beep, SoundToggle, useAlertSound, useNewItemsSignal, useNow } from "@/components/Stage";
 import { RedCard, YellowCard } from "@/components/StageCards";
 import { useOnline } from "@/hooks/useOnline";
 import { useI18n } from "@/i18n/I18nContext";
@@ -41,7 +44,7 @@ export function GpsHome() {
   const { t, tErr } = useI18n();
   const now = useNow();
   const sound = useAlertSound();
-  const [tab, setTab] = usePersisted<"red" | "yellow" | "schedule" | "locations" | "live" | "cov" | "obj" | "tex">("gps.tab", "red");
+  const [tab, setTab] = usePersisted<"red" | "yellow" | "schedule" | "locations" | "live" | "cov" | "obj" | "tex" | "alerts">("gps.tab", "red");
   const [locCount, setLocCount] = useState(0);
   const [red, setRed] = useState<DriverTask[]>([]);
   const [yellow, setYellow] = useState<RequestItem[]>([]);
@@ -62,6 +65,31 @@ export function GpsHome() {
   const scope: GpsScope | null = sel == null ? null : sel === "all" ? { all_districts: true } : { district_id: sel };
   const one = typeof sel === "number" ? sel : undefined;  // bitta tuman tanlangan bo'lsa — uning id'si
   const dName = useCallback((id: number) => districts?.find((d) => d.id === id)?.name ?? "", [districts]);
+
+  // Ogohlantirishlar (PR-G1): tanlangan tuman(lar)ning bugungi ochiq soni — tab badge'i; yangisi qo'shilsa ovoz (sukut — o'chiq)
+  const [alertOpen, setAlertOpen] = useState(0);
+  const [alertSound, setAlertSound] = usePersisted<boolean>("gps.alerts.sound", false);
+  const alertIds = useMemo(() => (sel == null || !districts ? [] : sel === "all" ? districts.map((d) => d.id) : [sel]), [sel, districts]);
+  const prevOpen = useRef<number | null>(null);
+  const soundRef = useRef(alertSound);
+  soundRef.current = alertSound;
+  const loadAlerts = useCallback(async () => {
+    if (!alertIds.length) return;
+    const rs = await Promise.all(alertIds.map((id) => gpsApi.alerts(todayLocal(), id)));
+    const n = rs.reduce((a, r) => a + r.open, 0);
+    if (prevOpen.current != null && n > prevOpen.current && soundRef.current) beep("red");
+    prevOpen.current = n;
+    setAlertOpen(n);
+  }, [alertIds]);
+  useEffect(() => {
+    prevOpen.current = null;
+    loadAlerts().catch(() => undefined);
+    const s = getSocket();
+    const on = (ev: { district_id: number }) => { if (alertIds.includes(ev.district_id)) loadAlerts().catch(() => undefined); };
+    s.on("gps:alerts", on);
+    const poll = window.setInterval(() => { loadAlerts().catch(() => undefined); }, 60_000);
+    return () => { s.off("gps:alerts", on); window.clearInterval(poll); };
+  }, [alertIds, loadAlerts]);
 
   const load = useCallback(async () => {
     if (!scope) return;
@@ -121,6 +149,7 @@ export function GpsHome() {
         <Tab value="cov" id="gps-tab-cov" label={t("cov_title")} />
         <Tab value="obj" id="gps-tab-obj" label={t("obj_title")} />
         <Tab value="tex" id="gps-tab-tex" label={t("tex_title")} />
+        <Tab value="alerts" id="gps-tab-alerts" label={<Badge color="error" badgeContent={alertOpen} sx={{ pr: 1.5 }}>{t("gps_tab_alerts")}</Badge>} />
         <Tab value="live" id="gps-tab-live" label={t("gps_tab_live")} />
         <Tab value="locations" id="gps-tab-locations" label={<Badge color="warning" badgeContent={locCount} sx={{ pr: 1.5 }}>{t("gps_tab_locations")}</Badge>} />
       </Tabs>
@@ -182,6 +211,17 @@ export function GpsHome() {
           ? <Stack spacing={2}>{districts!.map((d) => <ScheduleSection key={d.id} district={d.id} title={d.name} />)}</Stack>
           : <ScheduleSection key={sel} district={sel} />}
       </Box>}
+      {tab === "alerts" && sel != null && <Stack spacing={2} id="gps-alerts">
+        <Stack direction="row" justifyContent="flex-end">
+          <Chip id="alert-sound" clickable onClick={() => { const n = !alertSound; setAlertSound(n); if (n) beep("red"); }}
+            variant={alertSound ? "filled" : "outlined"} color={alertSound ? "primary" : "default"}
+            icon={alertSound ? <VolumeUpIcon /> : <VolumeOffIcon />} label={t(alertSound ? "al_sound_on" : "al_sound_off")} />
+        </Stack>
+        {(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }]))
+          .map((d) => <AlertsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined}
+            canAck={user?.role === "gps" || user?.role === "admin"}
+            onGo={(to) => setTab(to === "mahalla" ? "cov" : "live")} />)}
+      </Stack>}
       {tab === "live" && scope && <LiveTab key={String(sel)} scope={scope} districtName={many ? dName : undefined} />}
       {tab === "locations" && sel != null && <LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} />}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}

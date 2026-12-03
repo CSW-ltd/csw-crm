@@ -115,7 +115,7 @@ async def test_worker_and_api(world, client_factory, sessionmaker):
     runner = coverage.Runner(LivePoller(transport=T))
     async with sessionmaker() as db:  # kun davomida: 12:00 holati, keyin 19:00
         r = await runner.run_day(db, a, MON, utc(MON, 12, 0))
-    assert r == {"mahallas": 1, "vehicles": 1, "visits": 0, "final": False}
+    assert r == {"mahallas": 1, "vehicles": 1, "visits": 0, "final": False, "alerts": 2}  # 09:00 gacha kirmagan, 12:00 da qamrov o'zgarmagan
     async with sessionmaker() as db:
         r = await runner.run_day(db, a, MON, utc(TUE, 10, 10))  # ertasi 10:05 dan keyin — yakun
     assert r["final"] is True and r["visits"] == 1

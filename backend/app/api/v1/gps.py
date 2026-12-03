@@ -15,7 +15,7 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, mahalla_groups, schedule
-from app.services.gps import coverage_view, live_view, svodka, texnika_view
+from app.services.gps import alerts_view, coverage_view, live_view, svodka, texnika_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -184,6 +184,22 @@ async def texnika_idle(vehicle_id: int, body: IdleIn, district_id: int | None = 
     """GPS tarixi bo'lmagan mashina uchun to'xtagan sanani qo'lda kiritish."""
     await texnika_view.set_idle(db, _district(user, district_id), vehicle_id, body.stopped)
     return {"ok": True}
+
+
+# --- Ogohlantirishlar (PR-G1): gps-worker yozadi ---
+@router.get("/alerts")
+async def alerts(day: date | None = None, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
+    """Kun ogohlantirishlari: ko'rilmaganlar yuqorida, «Ko'rdim» bosilganlari pastda (jurnal)."""
+    return await alerts_view.list_day(db, _district(user, district_id), day or schedule.today())
+
+
+class AckIn(BaseModel):
+    note: str | None = Field(None, max_length=300)
+
+
+@router.post("/alerts/{alert_id}/ack")
+async def alert_ack(alert_id: int, body: AckIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await alerts_view.ack(db, user, alert_id, body.note)
 
 
 @router.get("/objects/status")
