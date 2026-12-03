@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
 export const locationsApi = {
@@ -255,6 +255,8 @@ export const registryApi = {
 export const topicsApi = {
   list: () => api.get<{ topics: { key: StatTopic; ready: boolean }[] }>("/stats/topics").then((r) => r.data),
   get: (key: StatTopic, q: StatQuery) => api.get<StatTopicData>(`/stats/topics/${key}`, { params: q }).then((r) => r.data),
+  uncovered: (q: { district_id?: number; sector?: number; section?: string }) =>
+    api.get<StatUncovered>("/stats/topics/ctr/uncovered", { params: q }).then((r) => r.data),
   drill: (key: StatTopic, q: StatQuery & { district_id: number; staff_id?: number }) =>
     api.get<StatDrill>(`/stats/topics/${key}/drill`, { params: q }).then((r) => r.data),
   export: async (key: StatTopic, q: StatQuery) => {

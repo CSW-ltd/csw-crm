@@ -8,7 +8,7 @@ from sqlalchemy import update
 from app.core.security import hash_password
 from app.core.permissions import apply_template
 from app.db.base import utcnow
-from app.models import Contract, Customer, Invoice, Payment, Request, User, UserDistrict
+from app.models import Contract, Customer, Invoice, Payment, RegistryEntity, Request, User, UserDistrict
 from app.models.enums import ContractType, FailReason, RequestStatus, Role
 from app.services import stats_topics as st
 from tests.conftest import PASSWORD
@@ -139,7 +139,7 @@ async def test_contracts_topic(world, client_factory, sessionmaker):
     p = {"period": "range", "from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
     d = (await legal.get("/api/v1/stats/topics/ctr", params=p)).json()
     k = {x["key"]: x["value"] for x in d["kpis"]}
-    assert k == {"signed": 4, "approved": 1, "awaiting": 1, "returned": 1, "expiring": 1, "debit": 200_000, "credit": 50_000, "plan_pct": 0.0}
+    assert k == {"signed": 4, "approved": 1, "awaiting": 1, "returned": 1, "expiring": 1, "debit": 200_000, "credit": 50_000, "plan_pct": 0.0, "coverage": None}
     prev = {x["key"]: x["prev"] for x in d["kpis"]}
     assert (prev["signed"], prev["debit"], prev["credit"], prev["awaiting"]) == (0, 200_000, 0, None)
     row = next(x for x in d["districts"] if x["district_id"] == a)
@@ -162,3 +162,30 @@ async def test_contracts_topic(world, client_factory, sessionmaker):
     assert (await (await client_factory("bux2")).get("/api/v1/stats/topics/ctr", params=p)).status_code == 403
     r = await admin.get("/api/v1/stats/topics/ctr/export", params=p)
     assert r.status_code == 200 and load_workbook(io.BytesIO(r.content))["Ko'rsatkichlar"]["A4"].value == "Tuzilgan shartnomalar"
+
+
+async def test_contracts_registry_coverage(world, client_factory, sessionmaker):
+    """Reestr qamrovi: faol subyektlar (faoliyatsiz — maxrajda emas) vs shartnomasi bor STIR; shartnomasizlar ro'yxati."""
+    a = world["districts"]["a"]
+    async with sessionmaker() as s:
+        s.add_all([RegistryEntity(district_id=a, stir=world["customer"].stir, name="Namuna A", oked="47190", sector=4),
+                   RegistryEntity(district_id=a, stir="300000077", name="Namuna B", oked="01110", sector=1, phone="901112233"),
+                   RegistryEntity(district_id=a, stir="300000078", name="Namuna C", oked=None, sector=None),
+                   RegistryEntity(district_id=a, stir="300000079", name="Namuna D", oked="47110", sector=4, status="idle")])
+        await s.commit()
+    legal, gps = await client_factory("legal"), await client_factory("gps")
+    d = (await legal.get("/api/v1/stats/topics/ctr", params={"period": "month"})).json()
+    o = d["charts"]["oked"]
+    assert (o["total"], o["contracted"], o["idle"], o["pct"]) == (3, 1, 1, 33.3)
+    assert o["sectors"] == [{"key": 1, "total": 1, "contracted": 0}, {"key": 4, "total": 1, "contracted": 1}, {"key": 0, "total": 1, "contracted": 0}]
+    assert o["sections"] == [{"key": "?", "total": 1, "contracted": 0}, {"key": "A", "total": 1, "contracted": 0}, {"key": "G", "total": 1, "contracted": 1}]
+    assert {x["key"]: x["value"] for x in d["kpis"]}["coverage"] == 33.3
+    row = next(x for x in d["districts"] if x["district_id"] == a)
+    assert (row["values"]["coverage"], row["values"]["uncovered"]) == (33.3, 2)
+    assert next(x for x in d["districts"] if x["district_id"] == world["districts"]["b"])["values"]["coverage"] is None
+    u = (await legal.get("/api/v1/stats/topics/ctr/uncovered")).json()
+    assert u["total"] == 2 and {x["name"] for x in u["rows"]} == {"Namuna B", "Namuna C"}
+    assert (await legal.get("/api/v1/stats/topics/ctr/uncovered", params={"sector": 1})).json()["rows"][0]["phone"] == "901112233"
+    assert (await legal.get("/api/v1/stats/topics/ctr/uncovered", params={"sector": 0})).json()["total"] == 1
+    assert (await legal.get("/api/v1/stats/topics/ctr/uncovered", params={"section": "G"})).json()["total"] == 0
+    assert (await gps.get("/api/v1/stats/topics/ctr/uncovered")).status_code == 403

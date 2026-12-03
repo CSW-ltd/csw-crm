@@ -9,7 +9,8 @@ KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilm
        "close_days": "O'rtacha yopilish, kun", "paid": "Tushum, so'm", "count": "To'lovlar soni", "avg": "O'rtacha to'lov, so'm",
        "collection": "Yig'ilish, %", "cancelled": "Bekor qilingan to'lovlar", "debt": "Debitorlik, so'm",
        "signed": "Tuzilgan shartnomalar", "approved": "Tasdiqlangan", "awaiting": "Tasdiq kutilmoqda", "returned": "Qaytarilgan",
-       "expiring": "30 kunda muddati tugaydi", "debit": "Debet, so'm", "credit": "Kredit, so'm", "plan_pct": "Yillik reja bajarilishi, %"}
+       "expiring": "30 kunda muddati tugaydi", "debit": "Debet, so'm", "credit": "Kredit, so'm", "plan_pct": "Yillik reja bajarilishi, %",
+       "coverage": "Reestr qamrovi, %", "uncovered": "Shartnomasiz (reestr)"}
 HEAD = Font(bold=True)
 FILL = PatternFill("solid", fgColor="E8EFF8")
 

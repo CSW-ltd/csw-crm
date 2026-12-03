@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
+import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -10,7 +10,7 @@ import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { StatDistrictRow, StatDrill, StatKpi, StatPeriod3, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUnit } from "@/types";
+import type { StatDistrictRow, StatDrill, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit } from "@/types";
 import type { RefData } from "./AdminHome";
 
 /**
@@ -24,14 +24,15 @@ const PERIODS: StatPeriod3[] = ["today", "week", "month", "year", "range"];
 const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["pending", "cnt"], ["overdue", "cnt"], ["repeat", "pct"]],
   pay: [["paid", "som"], ["count", "cnt"], ["collection", "pct"], ["debt", "som"]],
-  ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["expiring", "cnt"], ["debit", "som"], ["credit", "som"], ["plan_pct", "pct"]],
+  ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["expiring", "cnt"], ["debit", "som"], ["credit", "som"], ["plan_pct", "pct"],
+    ["coverage", "pct"], ["uncovered", "cnt"]],
 };
 const SCOLS: Partial<Record<StatTopic, [string, StatUnit | "h"][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["avg_hours", "h"]],
   pay: [["count", "cnt"], ["sum", "som"], ["imported", "cnt"], ["cancelled", "cnt"]],
   ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["returned", "cnt"], ["approve_days", "day"]],
 };
-const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit"]);
+const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered"]);
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
@@ -158,7 +159,7 @@ export function StatsTab({ districts: allDistricts }: RefData) {
           {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
             onClick={() => setSortKey(DCOLS[topic]?.some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>
-        <Charts topic={topic} data={data} fmt={fmt} />
+        <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />
         <Paper variant="outlined" sx={{ p: 1.5, mt: 2 }}>
           <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
             onAll={() => { setDistrict(""); setDrill({ d: null, s: null }); }} />
@@ -240,7 +241,7 @@ function Bars({ items, color, fmt, unit }: { items: { label: string; value: numb
   return <StackBars rows={items.map((x) => ({ name: x.label, parts: [x.value] }))} parts={[""]} colors={[color]} fmt={fmt} unit={unit} />;
 }
 
-function Charts({ topic, data, fmt }: { topic: StatTopic; data: StatTopicData; fmt: Fmt }) {
+function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTopicData; fmt: Fmt; district?: number }) {
   const { t } = useI18n();
   const c = data.charts, color = TOPIC_COLOR[topic];
   const grid2 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, mb: 1.5 };
@@ -258,7 +259,8 @@ function Charts({ topic, data, fmt }: { topic: StatTopic; data: StatTopicData; f
     </Box>
     <Box sx={{ ...grid3, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" } }}>
       <Card title={t("st3_c_type")}><Bars items={(c.type ?? []).map((x) => ({ label: k("ct_", x.key), value: x.value }))} color={color} fmt={fmt} unit="cnt" /></Card>
-      <Card title={t("st3_c_oked")} id="chart-oked"><Alert severity="info" variant="outlined">{t("st3_oked_none")}</Alert></Card>
+      <Card title={t("st3_c_oked")} id="chart-oked">{c.oked ? <OkedCard o={c.oked} district={district} />
+        : <Alert severity="info" variant="outlined">{t("st3_oked_none")}</Alert>}</Card>
     </Box>
   </>;
   if (topic === "req") return <>
@@ -285,6 +287,58 @@ function Charts({ topic, data, fmt }: { topic: StatTopic; data: StatTopicData; f
       </TableBody></Table> : <Typography variant="body2" color="text.secondary">{t("st3_empty")}</Typography>}</Card>
     </Box>
   </>;
+}
+
+/** Reestr qamrovi (S1c-3): soha yoki OKED bo'limi bo'yicha faol subyektlar vs shartnoma tuzilganlar; qator → shartnomasizlar ro'yxati. */
+function OkedCard({ o, district }: { o: StatOked; district?: number }) {
+  const { t } = useI18n();
+  const [by, setBy] = useState<"sector" | "section">("sector");
+  const [open, setOpen] = useState<{ sector?: number; section?: string; label: string } | null>(null);
+  const rows = [...(by === "sector" ? o.sectors : o.sections)].sort((a, b) => b.total - a.total);
+  const label = (k: number | string) => t((by === "sector" ? `sector_${k}` : `oked_s_${k === "?" ? "none" : k}`) as MessageKey);
+  return <Box>
+    <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
+      <Typography sx={{ fontSize: 13 }}>{t("st3_oked_sum", { total: o.total.toLocaleString("ru-RU"), done: o.contracted.toLocaleString("ru-RU"),
+        pct: o.pct ?? 0, idle: o.idle.toLocaleString("ru-RU") })}</Typography>
+      <Box sx={{ flex: 1 }} />
+      <ToggleButtonGroup size="small" exclusive value={by} onChange={(_, v) => v && setBy(v)}>
+        <ToggleButton value="sector" sx={{ py: 0.25 }}>{t("st3_oked_by_sector")}</ToggleButton>
+        <ToggleButton value="section" sx={{ py: 0.25 }}>{t("st3_oked_by_section")}</ToggleButton>
+      </ToggleButtonGroup>
+    </Stack>
+    <Stack spacing={0.5} sx={{ maxHeight: 320, overflowY: "auto" }}>
+      {rows.map((r) => { const pct = r.total ? Math.round((100 * r.contracted) / r.total) : 0;
+        return <Tooltip key={String(r.key)} title={t("st3_oked_open")}><Box data-oked={r.key} onClick={() => setOpen({ ...(by === "sector" ? { sector: Number(r.key) } : { section: String(r.key) }), label: label(r.key) })}
+          sx={{ display: "grid", gridTemplateColumns: "minmax(0, 190px) 1fr 110px", gap: 1, alignItems: "center", fontSize: 13, cursor: "pointer", borderRadius: 1, px: 0.5, "&:hover": { bgcolor: "action.hover" } }}>
+          <Typography noWrap sx={{ fontSize: 13 }}>{by === "section" && r.key !== "?" ? `${r.key} · ` : ""}{label(r.key)}</Typography>
+          <Box sx={{ height: 12, bgcolor: "#e6e9ec", borderRadius: 1, overflow: "hidden" }}><Box sx={{ width: `${pct}%`, height: "100%", bgcolor: "#2e9b58" }} /></Box>
+          <Typography sx={{ fontSize: 12.5, fontFamily: "monospace", textAlign: "right" }}>{r.contracted.toLocaleString("ru-RU")}/{r.total.toLocaleString("ru-RU")} · {pct}%</Typography>
+        </Box></Tooltip>; })}
+    </Stack>
+    <Button size="small" sx={{ mt: 1 }} onClick={() => setOpen({ label: t("st3_oked_all") })} id="uncovered-all">{t("st3_oked_list")}</Button>
+    {open && <UncoveredDialog q={{ district_id: district, sector: open.sector, section: open.section }} title={open.label} onClose={() => setOpen(null)} />}
+  </Box>;
+}
+
+function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; sector?: number; section?: string }; title: string; onClose: () => void }) {
+  const { t, tErr } = useI18n();
+  const [data, setData] = useState<StatUncovered | null>(null);
+  useEffect(() => { topicsApi.uncovered(q).then(setData).catch((e) => { toast(tErr(errorCode(e), errorMessage(e)), "error"); onClose(); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
+    <DialogTitle>{t("st3_uncovered_title")}: {title}{data ? ` — ${data.total.toLocaleString("ru-RU")}` : ""}</DialogTitle>
+    <DialogContent dividers>
+      {!data ? <CircularProgress size={22} /> : !data.rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
+        <TableContainer><Table size="small" id="uncovered-table" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" } }}>
+          <TableHead><TableRow>{["district", "stir", "name", "oked", "address", "phone", "director"].map((k) => <TableCell key={k}>{t(`st3_u_${k}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+          <TableBody>{data.rows.map((r) => <TableRow key={r.id}>
+            <TableCell>{r.district}</TableCell><TableCell sx={{ fontFamily: "monospace" }}>{r.stir}</TableCell><TableCell>{r.name}</TableCell>
+            <TableCell sx={{ fontFamily: "monospace" }}>{r.oked ?? "—"}</TableCell><TableCell>{r.address ?? "—"}</TableCell>
+            <TableCell>{r.phone ?? "—"}</TableCell><TableCell>{r.director ?? "—"}</TableCell>
+          </TableRow>)}</TableBody></Table></TableContainer>}
+      {data && data.total > data.rows.length && <Typography variant="caption" color="text.secondary">{t("st3_limit", { n: data.limit })}</Typography>}
+    </DialogContent>
+    <DialogActions><Button onClick={onClose}>{t("close")}</Button></DialogActions>
+  </Dialog>;
 }
 
 function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll }: {

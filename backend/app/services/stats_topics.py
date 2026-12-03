@@ -16,9 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid
 from app.db.base import utcnow
-from app.models import Contract, Customer, District, Invoice, Payment, Request, User
+from app.models import Contract, Customer, District, Invoice, Payment, RegistryEntity, Request, User
 from app.models.enums import DONE_STATUSES, ContractType, RequestStatus, Role
 from app.services import access
+from app.services import oked as okd
 
 TASHKENT = timezone(timedelta(hours=5))
 TOPICS = ("cov", "pay", "ctr", "tex", "wrk", "ident", "req")
@@ -510,6 +511,13 @@ async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
             _kpi("awaiting", a["awaiting"], None, "cnt", False), _kpi("returned", a["returned"], None, "cnt", False),
             _kpi("expiring", a["expiring"], None, "cnt", False), _kpi("debit", a["debit"], b["debit"], "som", False),
             _kpi("credit", a["credit"], b["credit"], "som"), _kpi("plan_pct", a["plan_pct"], None, "pct")]
+    reg = await _registry(db, scope)
+    covered = await _covered_stirs(db) if reg else set()
+    oked_card = _coverage(reg, covered)
+    kpis.append(_kpi("coverage", oked_card["pct"] if oked_card else None, None, "pct"))
+    reg_d: dict[int, list] = defaultdict(list)
+    for x in reg:
+        reg_d[x[0]].append(x)
     sc, sp = defaultdict(int), defaultdict(int)
     types = defaultdict(int)
     for c, _ in cts:
@@ -539,6 +547,8 @@ async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
     rows = []
     for d in ds:
         m = _ctr_kpis(by_d.get(d.id, []), w, today, bal_d.get(d.id, {}), plan_v.get(d.id, []))
+        cv = _coverage(reg_d.get(d.id, []), covered)
+        m["coverage"], m["uncovered"] = (cv["pct"], cv["total"] - cv["contracted"]) if cv else (None, None)
         rows.append({"district_id": d.id, "name": d.name, "values": m, "trend": trend[d.id],
                      "parts": [sum(c.status == s for c, _ in by_d.get(d.id, [])) for s in CT_STATUSES]})
     return {"kpis": kpis, "series": _series(w, sc, sp),
@@ -546,8 +556,63 @@ async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
                        "type": [{"key": k, "value": v} for k, v in sorted(types.items(), key=lambda x: -x[1])],
                        "balance": [{"name": r["name"], "parts": [r["values"]["debit"], r["values"]["credit"]]} for r in rows],
                        "plan": [{"name": d.name, "parts": [plan_d[d.id][k] for k in PLAN]} for d in ds],
-                       "oked": None},  # S1c: reestr (OKED) yuklangach
+                       "oked": oked_card},  # reestr yuklanmagan bo'lsa — None
             "districts": rows}
+
+
+# ---------- reestr bo'yicha qamrov (S1c-3): faol subyektlar (faoliyatsizlar maxrajga kirmaydi) vs shartnoma tuzilganlar (STIR) ----------
+async def _registry(db: AsyncSession, scope) -> list[tuple[int, str, str | None, int | None, str]]:
+    q = select(RegistryEntity.district_id, RegistryEntity.stir, RegistryEntity.oked, RegistryEntity.sector, RegistryEntity.status)
+    if scope is not None:
+        q = q.where(RegistryEntity.district_id.in_(scope))
+    return [tuple(r) for r in (await db.execute(q)).all()]
+
+
+async def _covered_stirs(db: AsyncSession) -> set[str]:
+    """Shartnomasi bor (loyiha va o'chirilgandan tashqari) korxonalar STIR'i — tumanidan qat'i nazar."""
+    q = (select(Customer.stir).join(Contract, Contract.customer_id == Customer.id)
+         .where(Contract.status.notin_(("draft", "deleted")), Customer.stir.is_not(None)))
+    return {s for (s,) in (await db.execute(q)).all()}
+
+
+def _coverage(reg: list[tuple], covered: set[str]) -> dict | None:
+    if not reg:
+        return None
+    act = [x for x in reg if x[4] == "active"]
+    sec: dict[int, list[int]] = {k: [0, 0] for k in (*okd.SECTORS, 0)}
+    part: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for _, stir, oked, sector, _ in act:
+        c = stir in covered
+        sec[sector or 0][0] += 1
+        sec[sector or 0][1] += c
+        p = part[okd.section(oked) or "?"]
+        p[0] += 1
+        p[1] += c
+    n, cn = len(act), sum(1 for x in act if x[1] in covered)
+    return {"total": n, "contracted": cn, "idle": len(reg) - n, "pct": _pct(cn, n),
+            "sectors": [{"key": k, "total": v[0], "contracted": v[1]} for k, v in sec.items() if v[0]],
+            "sections": [{"key": k, "total": v[0], "contracted": v[1]} for k, v in sorted(part.items())]}
+
+
+async def uncovered(db: AsyncSession, user: User, district_id: int | None = None, sector: int | None = None,
+                    section: str | None = None) -> dict:
+    """Shartnomasiz faol subyektlar — legal'ning ish ro'yxati (soha / OKED bo'limi bo'yicha)."""
+    _check(user, "ctr")
+    scope = _scope(user, district_id)
+    q = select(RegistryEntity).where(RegistryEntity.status == "active")
+    if scope is not None:
+        q = q.where(RegistryEntity.district_id.in_(scope))
+    if sector is not None:
+        q = q.where(RegistryEntity.sector.is_(None) if sector == 0 else RegistryEntity.sector == sector)
+    covered = await _covered_stirs(db)
+    rows = [e for e in (await db.execute(q)).scalars() if e.stir not in covered
+            and (section is None or (okd.section(e.oked) or "?") == section)]
+    rows.sort(key=lambda e: (e.district_id, e.name))
+    names = {d.id: d.name for d in await _districts(db, scope)}
+    return {"total": len(rows), "limit": RECORDS_LIMIT,
+            "rows": [{"id": e.id, "district": names.get(e.district_id, ""), "stir": e.stir, "name": e.name, "oked": e.oked, "sector": e.sector,
+                      "address": e.address, "phone": e.phone, "director": e.director, "employees": e.employees}
+                     for e in rows[:RECORDS_LIMIT]]}
 
 
 async def _ctr_staff(db: AsyncSession, district_id: int, w: Window) -> list[dict]:

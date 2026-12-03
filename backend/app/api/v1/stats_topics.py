@@ -23,6 +23,13 @@ async def topics(user: User = Viewer) -> dict:
     return await svc.overview(user)
 
 
+@router.get("/stats/topics/ctr/uncovered")
+async def uncovered(district_id: int | None = None, sector: int | None = Query(None, ge=0, le=9),
+                    section: str | None = Query(None, pattern="^[A-U?]$"), user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """Reestrdagi shartnomasiz faol korxonalar (ish ro'yxati); sector 0 — sohasi noma'lum, section «?» — OKEDsiz."""
+    return await svc.uncovered(db, user, district_id, sector, section)
+
+
 @router.get("/stats/topics/{key}")
 async def topic(key: str, period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
                 district_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> dict:

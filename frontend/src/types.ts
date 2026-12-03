@@ -514,7 +514,11 @@ export interface StatTopicData { topic: StatTopic; period: StatPeriod3; from: st
     close?: { key: string; value: number }[]; fail?: { key: string; value: number }[]; aging?: { name: string; parts: number[] }[];
     top_debtors?: { customer_id: number; name: string; value: number }[];
     type?: { key: string; value: number }[]; balance?: { name: string; parts: number[] }[]; plan?: { name: string; parts: number[] }[];
-    oked?: null } }
+    oked?: StatOked | null } }
+export interface StatOkedRow { key: number | string; total: number; contracted: number }
+export interface StatOked { total: number; contracted: number; idle: number; pct: number | null; sectors: StatOkedRow[]; sections: StatOkedRow[] }
+export interface StatUncovered { total: number; limit: number; rows: { id: number; district: string; stir: string; name: string; oked: string | null;
+  sector: number | null; address: string | null; phone: string | null; director: string | null; employees: number | null }[] }
 export interface StatStaffRow { user_id: number; name: string; role: string | null; values: Record<string, number | null> }
 export type StatRecord = Record<string, string | number | boolean | null>;
 export interface StatDrill { level: "staff" | "records"; rows: (StatStaffRow | StatRecord)[]; limit?: number }
