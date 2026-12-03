@@ -5,6 +5,8 @@ Windows agentidagi `texnika_hisobot.py` qoidalari AYNAN ko'chirilgan:
   to'xtashgacha; tungi smena boshlangan kuniga yoziladi; kun hali tugamagan bo'lsa — 3 soatdan uzun to'xtash tugash sanaladi;
 - smena oralig'ida tumanning ikki SmartGPS shabloni bajariladi (`report/exec_report`, til ru): motochas (Моточасы, Газ
   заправка, Полигон, Поездки, Стоянка более 10 минут) va tezlik (Кол-во, Макс. скорость);
+- tezlik oraliqlari 65–75 / 76–90 / 91+ (agent e2e3f9b): har buzilish eng katta tezligi bo'yicha — hisobotning eng pastki
+  qatorlaridan; qatorlar jamlangan yoki jami «Кол-во» ga teng bo'lmasa — GPS izidan (uzluksiz bo'lak, nuqtalar orasi ≤ 120 s);
 - turib qolgan kunlar — oxirgi harakatdan beri (GPS tarixidan bir marta orqaga qarab topiladi, keyin har kuni yuritiladi).
 Kun ichida 06:05–18:05 har soatda, ertasi 10:05 da yakuniy (sozlamalar — app/services/gps/cov_settings.py)."""
 import bisect
@@ -120,8 +122,20 @@ def pick(tables, label):
         next((t for t in tables if want and want in _n(t["label"])), None)
 
 
-async def exec_tables(c: WialonClient, res_id: int, tpl_id: int, obj_id: int, t0: int, t1: int) -> list[dict]:
-    """Shablonni bitta obyekt uchun bajaradi: [{label, header, rows, total}]. Natija sessiyadan darhol tozalanadi."""
+def _leaves(rows) -> list:
+    """Ichma-ich qatorlardan eng pastki (bitta hodisa) qatorlar."""
+    out = []
+    for r in rows or []:
+        if r.get("r"):
+            out += _leaves(r["r"])
+        else:
+            out.append(r)
+    return out
+
+
+async def exec_tables(c: WialonClient, res_id: int, tpl_id: int, obj_id: int, t0: int, t1: int, deep: bool = False) -> list[dict]:
+    """Shablonni bitta obyekt uchun bajaradi: [{label, header, rows, total, level[, leaves]}]. Natija sessiyadan darhol tozalanadi.
+    deep=True — har jadvalning eng pastki qatorlari ham (masalan, har bir tezlik buzilishi)."""
     try:
         await c.call("render/set_locale", {"tzOffset": 5 * 3600, "language": "ru"}, retries=1)
     except GpsError:
@@ -132,11 +146,16 @@ async def exec_tables(c: WialonClient, res_id: int, tpl_id: int, obj_id: int, t0
                                                  "reportObjectId": obj_id, "reportObjectSecId": 0,
                                                  "interval": {"from": int(t0), "to": int(t1), "flags": 0}})
         for i, t in enumerate((ex or {}).get("reportResult", {}).get("tables", []) or []):
-            rows = []
+            rows, leaves = [], None
             if t.get("rows"):
                 rows = await c.call("report/select_result_rows", {"tableIndex": i, "config": {
                     "type": "range", "data": {"from": 0, "to": t["rows"] - 1, "level": max(1, t.get("level", 1) - 1)}}}) or []
-            out.append({"label": t.get("label", ""), "header": t.get("header") or [], "rows": rows, "total": t.get("total") or []})
+                if deep:
+                    full = rows if t.get("level", 1) <= 1 else await c.call("report/select_result_rows", {"tableIndex": i, "config": {
+                        "type": "range", "data": {"from": 0, "to": t["rows"] - 1, "level": t.get("level", 1)}}}) or []
+                    leaves = _leaves(full)
+            out.append({"label": t.get("label", ""), "header": t.get("header") or [], "rows": rows, "total": t.get("total") or [],
+                        "level": t.get("level", 1), "leaves": leaves})
     finally:
         try:
             await c.call("report/cleanup_result", {}, retries=1)
@@ -168,11 +187,70 @@ def moto_values(mt: list[dict]) -> dict:
     return v
 
 
-def speed_values(tz: list[dict]) -> dict:
+# Tezlik oraliqlari (km/soat): 65–75, 76–90, 91+ — har bir buzilish eng katta tezligi bo'yicha
+BANDS = ("65–75", "76–90", "91+")
+
+
+def band_of(v) -> int:
+    v = round(v)
+    return 0 if v <= 75 else 1 if v <= 90 else 2
+
+
+def bands_from_report(t, limit=65):
+    """Hisobotning har bir buzilish qatoridan oraliqlar. Qatorlar kunlik jami bo'lsa (Кол-во > 1) — None (izdan sanaladi).
+    Buzilish bo'lmagan qatorlar (Кол-во = 0, tezlik bo'sh yoki ≤ limit — masalan «0 km/h») hisobga olinmaydi."""
+    if not t or t.get("leaves") is None:
+        return None
+    ci_v = col(t["header"], "макс. скорость", "максимальная скорость", "макс")
+    ci_n = col(t["header"], "кол-во", "количество")
+    if ci_v is None:
+        return None
+    out = [0, 0, 0]
+    for r in t["leaves"]:
+        c = r.get("c") or []
+        n = to_num(c[ci_n]) if ci_n is not None and ci_n < len(c) else 1
+        v = to_num(c[ci_v]) if ci_v < len(c) else None
+        if v is None or v <= limit or n == 0:
+            continue
+        if n is not None and n > 1:
+            return None
+        out[band_of(v)] += 1
+    return out
+
+
+def bands_from_track(msgs, t0, t1, limit=65, gap=120):
+    """GPS izidan: tezlik limit'dan oshgan har bir uzluksiz bo'lak — bitta buzilish, eng katta tezligi bo'yicha oraliq."""
+    out, peak, last_t = [0, 0, 0], None, None
+    for t, _x, _y, v in msgs:
+        if t < t0 or t > t1:
+            continue
+        if v > limit and (peak is None or last_t is None or t - last_t <= gap):
+            peak = max(peak or 0, v)
+        else:
+            if peak is not None:
+                out[band_of(peak)] += 1
+            peak = v if v > limit else None
+        last_t = t
+    if peak is not None:
+        out[band_of(peak)] += 1
+    return out
+
+
+def speed_values(tz: list[dict], limit: float = 65) -> dict:
+    """tezlik_soni, maxv va (hisobotdan chiqsa) tezlik_oraliq; chiqmasa — run_day GPS izidan to'ldiradi."""
     t = next((x for x in tz if col(x["header"], "макс. скорость") is not None and col(x["header"], "кол-во") is not None), None) \
         or next((x for x in tz if col(x["header"], "макс. скорость", "макс") is not None), None)
-    return {"tezlik_soni": tval(t, "sum", "кол-во", "количество"),
-            "maxv": tval(t, "max", "макс. скорость", "максимальная скорость", "макс")}
+    v = {"tezlik_soni": tval(t, "sum", "кол-во", "количество"),
+         "maxv": tval(t, "max", "макс. скорость", "максимальная скорость", "макс")}
+    b = bands_from_report(t, limit)
+    if b is not None and sum(b) != int(round(v.get("tezlik_soni") or 0)):
+        log.warning("tezlik oraliqlari jami (%s) «Кол-во» (%s) bilan mos emas — GPS izidan sanaladi", sum(b), v.get("tezlik_soni"))
+        b = None
+    if b is not None:
+        v["tezlik_oraliq"], v["tezlik_manba"] = b, "hisobot"
+    elif not v.get("tezlik_soni"):
+        v["tezlik_oraliq"], v["tezlik_manba"] = [0, 0, 0], "hisobot"
+    return v
 
 
 # ---------------------------------------------------------------- smena va harakat
@@ -351,7 +429,11 @@ class Runner:
                         if moto:
                             vals.update(moto_values(await exec_tables(c, *moto, uid, sh[0] - 60, sh[1] + 60)))
                         if speed:
-                            vals.update(speed_values(await exec_tables(c, *speed, uid, sh[0] - 60, sh[1] + 60)))
+                            vals.update(speed_values(await exec_tables(c, *speed, uid, sh[0] - 60, sh[1] + 60, deep=True),
+                                                     float(st["tex_speed_limit"])))
+                        if vals and "tezlik_oraliq" not in vals:
+                            vals["tezlik_oraliq"] = bands_from_track(msgs, sh[0], sh[1], float(st["tex_speed_limit"]))
+                            vals["tezlik_manba"] = "iz"
                         segs = timeline(msgs, sh[0], sh[1], int(st["gap_s"]))
                     km = vals.get("probeg")
                     row.went = bool(sh) and (km is None or km >= min_km)
@@ -402,6 +484,15 @@ def due_hour(loc: datetime, window: str) -> int | None:
     return min(h, h1)
 
 
+async def _stale_day(sessionmaker: async_sessionmaker, district_id: int, today: date) -> date | None:
+    """Joriy oyning tezlik oraliqlarisiz (eski versiyada hisoblangan) ishlagan kuni — bir aylanishda bittadan qayta olinadi."""
+    async with sessionmaker() as db:
+        rows = (await db.execute(select(VehicleDay.day, VehicleDay.report).where(
+            VehicleDay.district_id == district_id, VehicleDay.day >= today.replace(day=1), VehicleDay.day < today,
+            VehicleDay.went.is_(True), VehicleDay.has_gps.is_(True)).order_by(VehicleDay.day))).all()
+    return next((d for d, rep in rows if '"tezlik_oraliq"' not in (rep or "")), None)
+
+
 async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime | None = None) -> int:
     """Bugun — soatda bir marta (oyna ichida); kecha — yakun vaqtidan keyin bir marta (final). Qaytaradi: hisoblangan tuman-kunlar."""
     now = now or utcnow()
@@ -430,6 +521,8 @@ async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime |
         h = due_hour(loc, st["tex_hours"])
         if h is not None and runner.ran.get((did, today)) != h:
             jobs.append((today, h))
+        if not jobs and (old := await _stale_day(sessionmaker, did, today)) is not None:
+            jobs.append((old, runner.ran.get((did, old))))
         for day, mark in jobs:
             async with sessionmaker() as db:
                 try:

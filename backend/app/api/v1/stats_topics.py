@@ -44,6 +44,15 @@ async def drill(key: str, district_id: int, staff_id: int | None = None, period:
     return await svc.drill(db, user, key, period, district_id, staff_id, d_from, d_to)
 
 
+@router.get("/stats/topics/tex/agent-export")
+async def tex_agent_export(period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                           district_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> Response:
+    """Texnika oylik Excel'i — Windows agenti formatida (A–AD kun varaqlari + «Жами»), doiradagi barcha tumanlar bitta faylda."""
+    content, day = await svc.tex_agent_file(db, user, period, d_from, d_to, district_id)
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="texnika-{day:%Y-%m}.xlsx"'})
+
+
 @router.get("/stats/topics/{key}/export")
 async def export(key: str, period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
                  district_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> Response:

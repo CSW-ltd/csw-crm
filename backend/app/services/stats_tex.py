@@ -1,4 +1,4 @@
-"""Statistika — «Texnika» mavzusi (S2): faqat Windows agenti Texnika Excel'idagi ko'rsatkichlar (texnika_view.export_month, A–AB va «Жами»).
+"""Statistika — «Texnika» mavzusi (S2): faqat Windows agenti Texnika Excel'idagi ko'rsatkichlar (texnika_view.export_month, A–AD va «Жами»).
 
 Manba — vehicle_days (gps-worker): qiymatlar faqat chiqqan va GPS'i bor kunlardan (Excel'dagidek). Vaqtlar — soniya.
 Darajalar: tumanlar → tuman mashinalari («Жами» ustunlari) → mashina kunlari (kunlik varaq ustunlari).
@@ -19,11 +19,12 @@ SUM_KEYS = ("probeg", "poligon", "gaz", "yoqilgi", "umumiy", "turish", "motor", 
 KPIS = (("went_avg", "n1", True), ("idle_avg", "n1", False), ("days", "cnt", True), ("km", "km", True), ("poligon", "cnt", True),
         ("gaz", "cnt", True), ("fuel", "l", False), ("t_total", "dur", True), ("t_stop", "dur", False), ("t_motor", "dur", True),
         ("t_move", "dur", True), ("t_idle", "dur", False), ("trip_time", "dur", False), ("trip_km", "km", False), ("trip_fuel", "l", False),
-        ("stop_n", "cnt", False), ("stop_t", "dur", False), ("speed_n", "cnt", False), ("maxv", "kmh", False), ("stuck", "cnt", False),
+        ("stop_n", "cnt", False), ("stop_t", "dur", False), ("speed_n", "cnt", False), ("sp1", "cnt", False), ("sp2", "cnt", False),
+        ("sp3", "cnt", False), ("stuck", "cnt", False),
         ("stuck_max", "day", False), ("nogps", "cnt", False))
 # «Жами» varag'i ustunlari (tuman → mashinalar)
 JAMI = ("days", "km", "poligon", "gaz", "t_total", "t_motor", "t_move", "t_idle", "fuel", "trip_time", "trip_km", "trip_fuel",
-        "stop_n", "stop_t", "speed_n", "maxv", "stuck")
+        "stop_n", "stop_t", "speed_n", "sp1", "sp2", "sp3", "stuck")
 
 
 def _vals(r: VehicleDay) -> dict:
@@ -36,7 +37,7 @@ def _vals(r: VehicleDay) -> dict:
 def _sums(rows: list[VehicleDay]) -> dict:
     """Chiqqan va GPS'i bor kunlar yig'indisi + «Битта қатнов» (poligonga bo'lib)."""
     s = defaultdict(float)
-    mx = 0.0
+    band = [0, 0, 0]
     n = 0
     for r in rows:
         if not (r.went and r.has_gps):
@@ -45,13 +46,14 @@ def _sums(rows: list[VehicleDay]) -> dict:
         v = _vals(r)
         for k in SUM_KEYS:
             s[k] += v.get(k) or 0
-        mx = max(mx, v.get("maxv") or 0)
+        for i, x in enumerate((v.get("tezlik_oraliq") or [])[:3]):
+            band[i] += x
     o = s["poligon"]
     return {"days": n, "km": round(s["probeg"], 1), "poligon": int(round(o)), "gaz": int(round(s["gaz"])), "fuel": round(s["yoqilgi"], 1),
             "t_total": int(s["umumiy"]), "t_stop": int(s["turish"]), "t_motor": int(s["motor"]), "t_move": int(s["harakat"]),
             "t_idle": int(s["xolostoy"]), "trip_time": int(s["umumiy"] / o) if o else None, "trip_km": round(s["probeg"] / o, 1) if o else None,
             "trip_fuel": round(s["yoqilgi"] / o, 1) if o else None, "stop_n": int(round(s["toxtash_soni"])), "stop_t": int(s["toxtash_vaqt"]),
-            "speed_n": int(round(s["tezlik_soni"])), "maxv": round(mx) or None}
+            "speed_n": int(round(s["tezlik_soni"])), "sp1": band[0], "sp2": band[1], "sp3": band[2]}
 
 
 async def _fleet(db: AsyncSession, scope) -> list[Vehicle]:
@@ -216,6 +218,7 @@ async def days(db: AsyncSession, district_id: int, vehicle_id: int, w, limit: in
                     "trip_time": int((val.get("umumiy") or 0) / o) if o else None, "trip_km": round((val.get("probeg") or 0) / o, 1) if o else None,
                     "trip_fuel": round((val.get("yoqilgi") or 0) / o, 1) if o else None,
                     "stop_n": int(round(g("toxtash_soni") or 0)) if ok else None, "stop_t": g("toxtash_vaqt"),
-                    "speed_n": int(round(g("tezlik_soni") or 0)) if ok else None, "maxv": round(val["maxv"]) if ok and val.get("maxv") else None,
+                    "speed_n": int(round(g("tezlik_soni") or 0)) if ok else None,
+                    **{f"sp{i + 1}": ((val.get("tezlik_oraliq") or [0, 0, 0])[i] if ok else None) for i in range(3)},
                     "stuck": stuck, "final": r.final})
     return out

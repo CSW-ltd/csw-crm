@@ -709,6 +709,19 @@ async def topic(db: AsyncSession, user: User, key: str, period: str, d_from: dat
             "prev_from": w.prev().d0.isoformat(), "prev_to": (w.prev().d1 - timedelta(days=1)).isoformat(), **body}
 
 
+async def tex_agent_file(db: AsyncSession, user: User, period: str, d_from: date | None = None, d_to: date | None = None,
+                         district_id: int | None = None, now: datetime | None = None) -> tuple[bytes, date]:
+    """Texnika — agent formatidagi oylik fayl (davr oxiri kunining oyi): doiradagi barcha tumanlar bloklari, viloyat tartibida."""
+    from app.services.gps import texnika_view
+    _check(user, "tex")
+    w = window(period, d_from, d_to, now or utcnow())
+    dist, regs = await _units(db, _scope(user, district_id))
+    order = {r.id: i for i, r in enumerate(regs)}
+    ds = sorted(dist, key=lambda u: (order.get(u.region_id, 0), u.name))
+    day = w.d1 - timedelta(days=1)
+    return await texnika_view.export_month(db, [(u.id, u.name) for u in ds], day), day
+
+
 async def drill(db: AsyncSession, user: User, key: str, period: str, district_id: int, staff_id: int | None = None,
                 d_from: date | None = None, d_to: date | None = None, now: datetime | None = None) -> dict:
     """Tuman → xodimlar (staff_id yo'q) yoki xodim → yozuvlar."""

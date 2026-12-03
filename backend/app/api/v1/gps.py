@@ -171,19 +171,19 @@ async def coverage_export(day: date | None = None, district_id: int | None = Que
 # --- Texnika kunlik hisoboti (PR-F): gps-worker har soatda yozadi ---
 @router.get("/texnika")
 async def texnika(day: date | None = None, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
-    """A–AB qiymatlari (smena bo'yicha), turib qolgan kunlar, KPI va smena chizig'i."""
+    """A–AD qiymatlari (smena bo'yicha), turib qolgan kunlar, KPI va smena chizig'i."""
     return await texnika_view.report(db, _district(user, district_id), day or schedule.today())
 
 
 @router.get("/texnika/export")
 async def texnika_export(day: date | None = None, district_id: int | None = Query(None), user: User = Live,
                          db: AsyncSession = DB) -> Response:
-    """Oylik Excel (agent formatida): har kun — A–AB listi, oxirida «Жами»."""
+    """Oylik Excel (agent formatida): har kun — A–AD varag'i, oxirida «Жами»."""
     from app.models import District
     d = _district(user, district_id)
     day = day or schedule.today()
     dist = await db.get(District, d)
-    data = await texnika_view.export_month(db, d, dist.name if dist else str(d), day)
+    data = await texnika_view.export_month(db, [(d, dist.name if dist else str(d))], day)
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="texnika-{day:%Y-%m}.xlsx"'})
 

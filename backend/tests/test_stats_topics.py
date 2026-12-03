@@ -199,8 +199,8 @@ async def test_texnika_topic(world, client_factory, sessionmaker):
     today = st.local(now).date()
     a, v1, v2 = world["districts"]["a"], world["vehicles"]["v1"], world["vehicles"]["v2"]
     r1 = {"probeg": 100, "poligon": 4, "gaz": 1, "yoqilgi": 40, "umumiy": 36000, "turish": 3600, "motor": 30000, "harakat": 20000,
-          "xolostoy": 10000, "toxtash_soni": 3, "toxtash_vaqt": 1800, "tezlik_soni": 2, "maxv": 72}
-    r2 = {"probeg": 50, "poligon": 1, "yoqilgi": 10, "umumiy": 7200, "maxv": 80}
+          "xolostoy": 10000, "toxtash_soni": 3, "toxtash_vaqt": 1800, "tezlik_soni": 2, "maxv": 72, "tezlik_oraliq": [1, 1, 0]}
+    r2 = {"probeg": 50, "poligon": 1, "yoqilgi": 10, "umumiy": 7200, "maxv": 80, "tezlik_oraliq": [0, 0, 1]}
     d1, d2 = today - timedelta(days=2), today - timedelta(days=1)
     async with sessionmaker() as s:
         s.add_all([VehicleDay(district_id=a, day=d1, vehicle_id=v1, has_gps=True, went=True, report=json.dumps(r1), computed_at=now, final=True,
@@ -217,7 +217,8 @@ async def test_texnika_topic(world, client_factory, sessionmaker):
     k = {x["key"]: x["value"] for x in d["kpis"]}
     assert (k["went_avg"], k["idle_avg"], k["days"], k["km"], k["poligon"], k["gaz"], k["fuel"]) == (1.0, 1.0, 2, 150, 5, 1, 50)
     assert (k["t_total"], k["t_stop"], k["t_motor"], k["trip_time"], k["trip_km"], k["trip_fuel"]) == (43200, 3600, 30000, 8640, 30.0, 10.0)
-    assert (k["stop_n"], k["stop_t"], k["speed_n"], k["maxv"], k["stuck"], k["nogps"]) == (3, 1800, 2, 80, 1, 1)
+    assert (k["stop_n"], k["stop_t"], k["speed_n"], k["sp1"], k["sp2"], k["sp3"], k["stuck"], k["nogps"]) == (3, 1800, 2, 1, 1, 1, 1, 1)
+    assert "maxv" not in k  # agent e2e3f9b'da «Энг катта тезлик» yo'q
     assert d["series"]["grain"] == "day" and sum(d["series"]["cur"]) == 2
     row = next(x for x in d["districts"] if x["district_id"] == a)
     assert row["values"]["poligon"] == 5 and row["trend"][-1] == 2
@@ -227,7 +228,7 @@ async def test_texnika_topic(world, client_factory, sessionmaker):
     by = {x["name"]: x["values"] for x in s["rows"]}
     assert by["60 101 AB"]["days"] == 2 and by["60 101 AB"]["trip_km"] == 30.0 and by["60 102 AB"]["days"] == 0 and by["60 102 AB"]["stuck"] is None
     assert "60 102 AB" in by and list(by["60 101 AB"]) == ["days", "km", "poligon", "gaz", "t_total", "t_motor", "t_move", "t_idle", "fuel",
-                                                           "trip_time", "trip_km", "trip_fuel", "stop_n", "stop_t", "speed_n", "maxv", "stuck"]
+                                                           "trip_time", "trip_km", "trip_fuel", "stop_n", "stop_t", "speed_n", "sp1", "sp2", "sp3", "stuck"]
     # mashina → kunlar (kunlik varaq)
     r = (await admin.get("/api/v1/stats/topics/tex/drill", params={**p, "district_id": a, "staff_id": v1})).json()
     assert [x["day"] for x in r["rows"]] == [d2.isoformat(), d1.isoformat()]

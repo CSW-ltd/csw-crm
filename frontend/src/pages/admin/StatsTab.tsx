@@ -36,15 +36,15 @@ const SCOLS: Partial<Record<StatTopic, [string, StatUnit | "h"][]>> = {
 // Texnika — agent Excel'i ustunlari (stats_tex.KPIS / JAMI tartibida)
 const TEX_K: [string, StatUnit][] = [["went_avg", "n1"], ["idle_avg", "n1"], ["days", "cnt"], ["km", "km"], ["poligon", "cnt"], ["gaz", "cnt"],
   ["fuel", "l"], ["t_total", "dur"], ["t_stop", "dur"], ["t_motor", "dur"], ["t_move", "dur"], ["t_idle", "dur"], ["trip_time", "dur"],
-  ["trip_km", "km"], ["trip_fuel", "l"], ["stop_n", "cnt"], ["stop_t", "dur"], ["speed_n", "cnt"], ["maxv", "kmh"], ["stuck", "cnt"],
+  ["trip_km", "km"], ["trip_fuel", "l"], ["stop_n", "cnt"], ["stop_t", "dur"], ["speed_n", "cnt"], ["sp1", "cnt"], ["sp2", "cnt"], ["sp3", "cnt"], ["stuck", "cnt"],
   ["stuck_max", "day"], ["nogps", "cnt"]];
 const TEX_J = ["days", "km", "poligon", "gaz", "t_total", "t_motor", "t_move", "t_idle", "fuel", "trip_time", "trip_km", "trip_fuel",
-  "stop_n", "stop_t", "speed_n", "maxv", "stuck"];
+  "stop_n", "stop_t", "speed_n", "sp1", "sp2", "sp3", "stuck"];
 const SUFFIX: Partial<Record<StatUnit, string>> = { som: "st3_u_som", km: "st3_u_km", l: "st3_u_l", kmh: "st3_u_kmh", dur: "st3_u_hm" };
 DCOLS.tex = TEX_K;
 SCOLS.tex = TEX_J.map((k) => [k, k === "stuck" ? "day" : TEX_K.find((x) => x[0] === k)![1]]);
 const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered", "idle_avg", "t_stop",
-  "t_idle", "stop_n", "stop_t", "speed_n", "stuck", "stuck_max", "nogps"]);
+  "t_idle", "stop_n", "stop_t", "speed_n", "sp1", "sp2", "sp3", "stuck", "stuck_max", "nogps"]);
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
@@ -112,9 +112,9 @@ export function StatsTab(ref: RefData) {
       .then(setDrillData).catch(fail);
   }, [drill, topic, q, ready, fail]);
 
-  const doExport = async () => {
+  const doExport = async (agent = false) => {
     setExporting(true);
-    try { await topicsApi.export(topic, q); } catch (e) { fail(e); } finally { setExporting(false); }
+    try { await (agent ? topicsApi.agentExport(q) : topicsApi.export(topic, q)); } catch (e) { fail(e); } finally { setExporting(false); }
   };
 
   if (!topics) return <CircularProgress size={24} />;
@@ -145,7 +145,10 @@ export function StatsTab(ref: RefData) {
         <Tooltip title={t("st3_by_staff_soon")}><span>
           <Button variant="outlined" startIcon={<PersonIcon />} disabled sx={{ borderWidth: 2, "&.Mui-disabled": { borderWidth: 2 } }}>{t("st3_by_staff")}</Button>
         </span></Tooltip>
-        <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doExport} disabled={!ready || exporting}>Excel</Button>
+        {topic === "tex" && <Tooltip title={t("st3_agent_xlsx_hint")}><span>
+          <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => doExport(true)} disabled={!ready || exporting} id="stats-agent-xlsx">
+            {t("st3_agent_xlsx")}</Button></span></Tooltip>}
+        <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => doExport()} disabled={!ready || exporting}>Excel</Button>
       </Stack>
 
       {/* mavzular orolchasi */}
@@ -387,7 +390,7 @@ function TexDays({ recs, fmt }: { recs: StatRecord[]; fmt: Fmt }) {
   const { t } = useI18n();
   const cols: [string, StatUnit][] = [["t_total", "dur"], ["t_stop", "dur"], ["t_motor", "dur"], ["t_move", "dur"], ["t_idle", "dur"], ["gaz", "cnt"],
     ["poligon", "cnt"], ["km", "km"], ["fuel", "l"], ["trip_time", "dur"], ["trip_km", "km"], ["trip_fuel", "l"], ["stop_n", "cnt"], ["stop_t", "dur"],
-    ["speed_n", "cnt"], ["maxv", "kmh"]];
+    ["speed_n", "cnt"], ["sp1", "cnt"], ["sp2", "cnt"], ["sp3", "cnt"]];
   return <>
     <TableHead><TableRow>{["day", "driver", "mfy", "start", "end"].map((c) => <TableCell key={c}>{t(`st3_td_${c}` as MessageKey)}</TableCell>)}
       {cols.map(([k]) => <TableCell key={k} align="right">{t(`st3_k_${k}` as MessageKey)}</TableCell>)}

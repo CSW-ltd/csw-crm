@@ -259,8 +259,10 @@ export const topicsApi = {
     api.get<StatUncovered>("/stats/topics/ctr/uncovered", { params: q }).then((r) => r.data),
   drill: (key: StatTopic, q: StatQuery & { district_id: number; staff_id?: number }) =>
     api.get<StatDrill>(`/stats/topics/${key}/drill`, { params: q }).then((r) => r.data),
-  export: async (key: StatTopic, q: StatQuery) => {
-    const r = await api.get<Blob>(`/stats/topics/${key}/export`, { params: q, responseType: "blob", timeout: 120_000 });
+  /** Texnika — Windows agenti formatidagi oylik fayl (doiradagi barcha tumanlar). */
+  agentExport: (q: StatQuery) => topicsApi.export("tex", q, "/stats/topics/tex/agent-export"),
+  export: async (key: StatTopic, q: StatQuery, path?: string) => {
+    const r = await api.get<Blob>(path ?? `/stats/topics/${key}/export`, { params: q, responseType: "blob", timeout: 300_000 });
     const name = /filename="([^"]+)"/.exec(r.headers["content-disposition"] ?? "")?.[1] ?? `statistika-${key}.xlsx`;
     const url = URL.createObjectURL(r.data);
     const a = document.createElement("a");

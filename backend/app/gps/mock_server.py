@@ -157,11 +157,16 @@ async def ajax(request: Request):
         return JSONResponse({})
     if svc == "report/exec_report":
         STATE["report_result"] = _exec_report(int(params.get("reportTemplateId") or 0), params.get("interval") or {})
-        return JSONResponse({"reportResult": {"tables": [{k: t[k] for k in ("label", "header", "total", "rows")}
+        return JSONResponse({"reportResult": {"tables": [{k: t[k] for k in ("label", "header", "total", "rows", "level") if k in t}
                                                          for t in STATE["report_result"]]}})
     if svc == "report/select_result_rows":
         t = (STATE["report_result"] or [])[int(params.get("tableIndex") or 0)]
-        return JSONResponse([{"c": t["total"]}])
+        if "_rows" not in t:
+            return JSONResponse([{"c": t["total"]}])
+        lvl = int(((params.get("config") or {}).get("data") or {}).get("level") or 1)
+        cut = lambda rows, d: [{"c": r["c"], **({"r": cut(r.get("r") or [], d + 1)} if d < lvl and r.get("r") else {})}  # noqa: E731
+                               for r in rows]
+        return JSONResponse(cut(t["_rows"], 1))
     if svc in ("report/cleanup_result", "render/set_locale"):
         STATE["report_result"] = None if svc == "report/cleanup_result" else STATE["report_result"]
         return JSONResponse({})
@@ -196,8 +201,12 @@ def _exec_report(tpl: int, interval: dict) -> list[dict]:
              "total": ["", v.get("toxtash_soni", "2"), v.get("toxtash_vaqt", "0:35:00")]},
         ]
     if tpl == 5:
-        return [{"label": "Превышения скорости", "rows": 1, "header": ["№", "Кол-во", "Макс. скорость"],
-                 "total": ["", v.get("tezlik_soni", "1"), v.get("maxv", "72 км/ч")]}]
+        # 2 darajali: kun qatori → har bir buzilish (eng katta tezligi bilan); STATE["report_values"]["tezlik_qator"] — tezliklar
+        sp = v.get("tezlik_qator", [72])
+        leaves = [{"c": [str(i), "1", f"{x} км/ч"]} for i, x in enumerate(sp, 1)]
+        return [{"label": "Превышения скорости", "rows": 1, "level": 2, "header": ["№", "Кол-во", "Макс. скорость"],
+                 "total": ["", v.get("tezlik_soni", str(len(sp))), v.get("maxv", f"{max(sp, default=0)} км/ч")],
+                 "_rows": [{"c": ["1", str(len(sp)), f"{max(sp, default=0)} км/ч"], "r": leaves}]}]
     return []
 
 

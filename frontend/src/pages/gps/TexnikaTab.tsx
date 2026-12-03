@@ -22,7 +22,7 @@ type Sort = "mv" | "km" | "pl";
 const mins = (t: number, day: string) => Math.max(G0, Math.min(G1, (t - Date.parse(day + "T00:00:00+05:00") / 1000) / 60));
 
 /**
- * «Texnika» (GPS PR-F): agentning kunlik hisoboti (A–AB, smena bo'yicha) va v3 «Bugun» ko'rinishi — 6 KPI, smena chizig'i,
+ * «Texnika» (GPS PR-F): agentning kunlik hisoboti (A–AD, smena bo'yicha) va v3 «Bugun» ko'rinishi — 6 KPI, smena chizig'i,
  * turib qolganlar. Hisob har soatda (06:05–18:05), ertasi 10:05 da yakuniy. Excel — oy bo'yicha, agent formatida.
  */
 export function TexnikaTab({ district, title }: { district: number; title?: string }) {
@@ -145,7 +145,7 @@ export function TexnikaTab({ district, title }: { district: number; title?: stri
               {["№", t("sch_col_plate"), t("live_driver"), "MFY", t("tex_c_out"), t("tex_c_in"), t("tex_c_total"), t("tex_c_stand"),
                 t("tex_c_motor"), t("tex_c_move"), t("tex_c_idle"), t("tex_c_gas"), t("tex_c_pol"), t("tex_c_km"), t("tex_c_fuel"),
                 t("tex_c_trip_t"), t("tex_c_trip_km"), t("tex_c_trip_f"), t("tex_c_stop_n"), t("tex_c_stop_t"), t("tex_c_sp_n"),
-                t("tex_c_sp_max"), t("tex_c_since"), t("tex_c_days"), t("tex_c_note")].map((h, i) =>
+                "65–75", "76–90", "91+", t("tex_c_since"), t("tex_c_days"), t("tex_c_note")].map((h, i) =>
                 <TableCell key={i} sx={i < 2 ? { position: "sticky", left: i ? 40 : 0, zIndex: 3 } : undefined}>{h}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>{rows.map((r, n) => {
@@ -170,7 +170,7 @@ export function TexnikaTab({ district, title }: { district: number; title?: stri
                 <TableCell align="center">{w ? Math.round(v.toxtash_soni ?? 0) : ""}</TableCell>
                 <TableCell align="center">{w ? hms(v.toxtash_vaqt) : ""}</TableCell>
                 <TableCell align="center" sx={{ color: w && (v.tezlik_soni ?? 0) > 0 ? IDLE : undefined }}>{w ? Math.round(v.tezlik_soni ?? 0) : ""}</TableCell>
-                <TableCell align="center">{w && v.maxv ? Math.round(v.maxv) : ""}</TableCell>
+                {[0, 1, 2].map((i) => <TableCell key={`b${i}`} align="center">{w ? v.tezlik_oraliq?.[i] ?? "" : ""}</TableCell>)}
                 <TableCell align="center">{r.idle ? (r.idle.since ? dmy(r.idle.since) : t("tex_no_history")) : ""}</TableCell>
                 <TableCell align="center" sx={{ color: IDLE, fontWeight: 700 }}>{r.idle?.days ?? ""}</TableCell>
                 <TableCell><Typography variant="caption" color="text.secondary">

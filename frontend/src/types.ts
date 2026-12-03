@@ -554,7 +554,7 @@ export interface GpsAlertList { day: string; district_id: number; items: GpsAler
 // --- GPS PR-F: texnika kunlik hisoboti ---
 export interface TexValues { boshi?: number | null; oxiri?: number | null; umumiy?: number | null; turish?: number | null; motor?: number | null;
   harakat?: number | null; xolostoy?: number | null; gaz?: number | null; poligon?: number | null; probeg?: number | null; yoqilgi?: number | null;
-  toxtash_soni?: number | null; toxtash_vaqt?: number | null; tezlik_soni?: number | null; maxv?: number | null }
+  toxtash_soni?: number | null; toxtash_vaqt?: number | null; tezlik_soni?: number | null; maxv?: number | null; tezlik_oraliq?: number[] | null }
 export interface TexRow { vehicle_id: number; plate: string; model: string | null; computed: boolean; went: boolean; has_gps: boolean | null;
   error: string | null; driver: string | null; mahallas: string[]; service: Service | null;
   shift: { start: string | null; end: string | null; open: boolean } | null; v: TexValues; trip: { time: number; km: number; fuel: number } | null;

@@ -151,6 +151,8 @@ def diff_texnika(agent_unit: dict, sh, vals: dict) -> list[str]:
         tol = TIME_TOL if k in TEX_DUR else 0.1
         if (a is None) != (b is None) or (a is not None and abs(a - b) > tol):
             out.append(f"{k}: agent {a}, CRM {b}")
+    if "tezlik_oraliq" in h and list(h["tezlik_oraliq"]) != list(vals.get("tezlik_oraliq") or []):
+        out.append(f"tezlik_oraliq: agent {h['tezlik_oraliq']}, CRM {vals.get('tezlik_oraliq')}")
     return out
 
 
@@ -194,7 +196,10 @@ async def run_texnika(source_id: int, kesh: str, days: list[date] | None) -> int
                     if sh:
                         vals.update(texnika.moto_values(await texnika.exec_tables(c, *moto, uid, sh[0] - 60, sh[1] + 60)))
                         if speed:
-                            vals.update(texnika.speed_values(await texnika.exec_tables(c, *speed, uid, sh[0] - 60, sh[1] + 60)))
+                            vals.update(texnika.speed_values(await texnika.exec_tables(c, *speed, uid, sh[0] - 60, sh[1] + 60, deep=True),
+                                                             float(st["tex_speed_limit"])))
+                        if vals and "tezlik_oraliq" not in vals:
+                            vals["tezlik_oraliq"] = texnika.bands_from_track(msgs, sh[0], sh[1], float(st["tex_speed_limit"]))
                     total += 1
                     for line in diff_texnika(u, sh, vals):
                         lines.append(f"  {u.get('nom', uid_s)}: {line}")

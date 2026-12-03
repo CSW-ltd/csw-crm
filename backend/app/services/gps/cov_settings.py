@@ -19,6 +19,7 @@ DEFAULTS = {
     "final_at": "10:05",        # kun yakuni ertasi shu vaqtda qotiriladi
     "tex_min_km": 1,            # texnika: kunlik shundan kam yurgan — «turgan»; smena tugashi ham shu chegara bilan
     "tex_hours": "06:05-18:05", # texnika hisobi kun ichida shu oraliqda har soatda
+    "tex_speed_limit": 65,      # texnika: tezlik buzilishi chegarasi (izdan sanashda; oraliqlar 65–75 / 76–90 / 91+)
     "alert_out_min": 60,        # ogohlantirish (PR-G): ish vaqtida mahallalardan shuncha daqiqa tashqarida
     "alert_nogps_min": 30,      # ... jadvaldagi mashinadan shuncha daqiqa GPS signali yo'q
     "alert_entry": "09:00",     # ... shu vaqtgacha mahallaga texnika kirmagan
@@ -76,6 +77,9 @@ def clean(data: dict) -> dict:
         if "tex_min_km" in data:
             out["tex_min_km"] = float(data["tex_min_km"])
             assert 0.1 <= out["tex_min_km"] <= 50
+        if "tex_speed_limit" in data:
+            out["tex_speed_limit"] = float(data["tex_speed_limit"])
+            assert 20 <= out["tex_speed_limit"] <= 150
         if "tex_hours" in data:
             (h0, m0), (h1, m1) = window(data["tex_hours"])
             assert (h0, m0) < (h1, m1)
