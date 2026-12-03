@@ -75,6 +75,7 @@ export function AdminHome() {
     .filter((x) => x === "situation" ? role === "admin" || role === "manager" || role === "accountant"  // o'z tumanlari
       : x === "gpswatch" ? role === "admin" || role === "manager"  // GPS nazorat (PR-G3) — manager o'z tumanlari
       : x === "stats" ? statsOnly || can("stats.view")  // Statistika v3: legal — Shartnomalar, Murojaatlar; buxgalter — Tushum (o'z mavzulari)
+      : x === "vehicles" ? !can("stats.view") && can("vehicles.view")  // S2: mashinalar Statistika › Texnika'da; statistikasizlarga — zaxira
       : TAB_PERM[x] === "admin" ? role === "admin" : (TAB_PERM[x] as string[]).some(can));
   const [newContract, setNewContract] = useState(false);
   const loc = useLocation();

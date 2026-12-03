@@ -8,7 +8,9 @@ from sqlalchemy import update
 from app.core.security import hash_password
 from app.core.permissions import apply_template
 from app.db.base import utcnow
-from app.models import Contract, Customer, Invoice, Payment, RegistryEntity, Request, User, UserDistrict
+import json
+
+from app.models import Contract, Customer, Invoice, Payment, RegistryEntity, Request, User, UserDistrict, VehicleDay, WorkSchedule
 from app.models.enums import ContractType, FailReason, RequestStatus, Role
 from app.services import stats_topics as st
 from tests.conftest import PASSWORD
@@ -189,3 +191,50 @@ async def test_contracts_registry_coverage(world, client_factory, sessionmaker):
     assert (await legal.get("/api/v1/stats/topics/ctr/uncovered", params={"sector": 0})).json()["total"] == 1
     assert (await legal.get("/api/v1/stats/topics/ctr/uncovered", params={"section": "G"})).json()["total"] == 0
     assert (await gps.get("/api/v1/stats/topics/ctr/uncovered")).status_code == 403
+
+
+async def test_texnika_topic(world, client_factory, sessionmaker):
+    """Texnika — agent Excel'i ko'rsatkichlari: v1 ikki kun ishladi (GPS bilan), v2 ishlamadi (2-kuni GPS yo'q)."""
+    now = utcnow()
+    today = st.local(now).date()
+    a, v1, v2 = world["districts"]["a"], world["vehicles"]["v1"], world["vehicles"]["v2"]
+    r1 = {"probeg": 100, "poligon": 4, "gaz": 1, "yoqilgi": 40, "umumiy": 36000, "turish": 3600, "motor": 30000, "harakat": 20000,
+          "xolostoy": 10000, "toxtash_soni": 3, "toxtash_vaqt": 1800, "tezlik_soni": 2, "maxv": 72}
+    r2 = {"probeg": 50, "poligon": 1, "yoqilgi": 10, "umumiy": 7200, "maxv": 80}
+    d1, d2 = today - timedelta(days=2), today - timedelta(days=1)
+    async with sessionmaker() as s:
+        s.add_all([VehicleDay(district_id=a, day=d1, vehicle_id=v1, has_gps=True, went=True, report=json.dumps(r1), computed_at=now, final=True,
+                              shift_start=now - timedelta(days=2, hours=9), shift_end=now - timedelta(days=2)),
+                   VehicleDay(district_id=a, day=d1, vehicle_id=v2, has_gps=True, went=False, report="{}", computed_at=now, final=True),
+                   VehicleDay(district_id=a, day=d2, vehicle_id=v1, has_gps=True, went=True, report=json.dumps(r2), computed_at=now, final=True),
+                   VehicleDay(district_id=a, day=d2, vehicle_id=v2, has_gps=False, went=False, report="{}", computed_at=now, final=True),
+                   WorkSchedule(day=d1, district_id=a, vehicle_id=v1, driver_id=world["users"]["driver"], service="individual")])
+        await s.commit()
+    admin, legal = await client_factory("admin"), await client_factory("legal")
+    p = {"period": "range", "from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
+    assert (await legal.get("/api/v1/stats/topics/tex", params=p)).status_code == 403
+    d = (await admin.get("/api/v1/stats/topics/tex", params=p)).json()
+    k = {x["key"]: x["value"] for x in d["kpis"]}
+    assert (k["went_avg"], k["idle_avg"], k["days"], k["km"], k["poligon"], k["gaz"], k["fuel"]) == (1.0, 1.0, 2, 150, 5, 1, 50)
+    assert (k["t_total"], k["t_stop"], k["t_motor"], k["trip_time"], k["trip_km"], k["trip_fuel"]) == (43200, 3600, 30000, 8640, 30.0, 10.0)
+    assert (k["stop_n"], k["stop_t"], k["speed_n"], k["maxv"], k["stuck"], k["nogps"]) == (3, 1800, 2, 80, 1, 1)
+    assert d["series"]["grain"] == "day" and sum(d["series"]["cur"]) == 2
+    row = next(x for x in d["districts"] if x["district_id"] == a)
+    assert row["values"]["poligon"] == 5 and row["trend"][-1] == 2
+    assert d["charts"]["top"] == [{"key": "60 101 AB", "value": 5, "km": 150}]
+    # tuman → mashinalar («Жами»)
+    s = (await admin.get("/api/v1/stats/topics/tex/drill", params={**p, "district_id": a})).json()
+    by = {x["name"]: x["values"] for x in s["rows"]}
+    assert by["60 101 AB"]["days"] == 2 and by["60 101 AB"]["trip_km"] == 30.0 and by["60 102 AB"]["days"] == 0 and by["60 102 AB"]["stuck"] is None
+    assert "60 102 AB" in by and list(by["60 101 AB"]) == ["days", "km", "poligon", "gaz", "t_total", "t_motor", "t_move", "t_idle", "fuel",
+                                                           "trip_time", "trip_km", "trip_fuel", "stop_n", "stop_t", "speed_n", "maxv", "stuck"]
+    # mashina → kunlar (kunlik varaq)
+    r = (await admin.get("/api/v1/stats/topics/tex/drill", params={**p, "district_id": a, "staff_id": v1})).json()
+    assert [x["day"] for x in r["rows"]] == [d2.isoformat(), d1.isoformat()]
+    assert r["rows"][1]["driver"] == "Haydovchi A" and r["rows"][1]["poligon"] == 4 and r["rows"][1]["trip_km"] == 25.0
+    r = (await admin.get("/api/v1/stats/topics/tex/drill", params={**p, "district_id": a, "staff_id": v2})).json()
+    assert r["rows"][0]["has_gps"] is False and r["rows"][0]["stuck"] == {"since": None, "days": None} and r["rows"][0]["km"] is None
+    assert (await admin.get("/api/v1/stats/topics/tex/drill", params={**p, "district_id": world["districts"]["b"],
+                                                                       "staff_id": v1})).status_code == 404
+    x = await admin.get("/api/v1/stats/topics/tex/export", params=p)
+    assert x.status_code == 200 and load_workbook(io.BytesIO(x.content))["Ko'rsatkichlar"]["A4"].value == "Ишлаган техника (кунига ўртача)"

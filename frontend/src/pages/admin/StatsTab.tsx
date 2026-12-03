@@ -8,6 +8,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
+import { VehiclesTab } from "./VehiclesTab";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import type { StatDistrictRow, StatDrill, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit } from "@/types";
@@ -32,14 +33,26 @@ const SCOLS: Partial<Record<StatTopic, [string, StatUnit | "h"][]>> = {
   pay: [["count", "cnt"], ["sum", "som"], ["imported", "cnt"], ["cancelled", "cnt"]],
   ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["returned", "cnt"], ["approve_days", "day"]],
 };
-const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered"]);
+// Texnika — agent Excel'i ustunlari (stats_tex.KPIS / JAMI tartibida)
+const TEX_K: [string, StatUnit][] = [["went_avg", "n1"], ["idle_avg", "n1"], ["days", "cnt"], ["km", "km"], ["poligon", "cnt"], ["gaz", "cnt"],
+  ["fuel", "l"], ["t_total", "dur"], ["t_stop", "dur"], ["t_motor", "dur"], ["t_move", "dur"], ["t_idle", "dur"], ["trip_time", "dur"],
+  ["trip_km", "km"], ["trip_fuel", "l"], ["stop_n", "cnt"], ["stop_t", "dur"], ["speed_n", "cnt"], ["maxv", "kmh"], ["stuck", "cnt"],
+  ["stuck_max", "day"], ["nogps", "cnt"]];
+const TEX_J = ["days", "km", "poligon", "gaz", "t_total", "t_motor", "t_move", "t_idle", "fuel", "trip_time", "trip_km", "trip_fuel",
+  "stop_n", "stop_t", "speed_n", "maxv", "stuck"];
+const SUFFIX: Partial<Record<StatUnit, string>> = { som: "st3_u_som", km: "st3_u_km", l: "st3_u_l", kmh: "st3_u_kmh", dur: "st3_u_hm" };
+DCOLS.tex = TEX_K;
+SCOLS.tex = TEX_J.map((k) => [k, k === "stuck" ? "day" : TEX_K.find((x) => x[0] === k)![1]]);
+const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered", "idle_avg", "t_stop",
+  "t_idle", "stop_n", "stop_t", "speed_n", "stuck", "stuck_max", "nogps"]);
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const dt = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
-export function StatsTab({ districts: allDistricts }: RefData) {
+export function StatsTab(ref: RefData) {
+  const allDistricts = ref.districts;
   const { t, tErr } = useI18n();
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const [topics, setTopics] = useState<{ key: StatTopic; ready: boolean }[] | null>(null);
@@ -59,6 +72,8 @@ export function StatsTab({ districts: allDistricts }: RefData) {
     if (unit === "pct") return `${v}%`;
     if (unit === "day") return `${v} ${t("st3_u_day")}`;
     if (unit === "h") return String(v);
+    if (unit === "dur") { const m = Math.round(v / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; }
+    if (unit === "n1" || unit === "km" || unit === "l") return (Math.round(v * 10) / 10).toLocaleString("ru-RU");
     if (unit === "som") {
       const a = Math.abs(v);
       return a >= 1e9 ? `${(v / 1e9).toFixed(2)} ${t("st3_u_mlrd")}` : a >= 1e6 ? `${(v / 1e6).toFixed(1)} ${t("st3_u_mln")}` : Math.round(v).toLocaleString("ru-RU");
@@ -159,6 +174,7 @@ export function StatsTab({ districts: allDistricts }: RefData) {
           {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
             onClick={() => setSortKey(DCOLS[topic]?.some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>
+        {topic === "tex" && <FleetBlock {...ref} />}
         <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />
         <Paper variant="outlined" sx={{ p: 1.5, mt: 2 }}>
           <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
@@ -182,7 +198,7 @@ function KpiCard({ k, lead, sel, fmt, data, onClick }: { k: StatKpi; lead: boole
         "&:hover": { borderColor: "primary.main" } }}>
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>{t(`st3_k_${k.key}` as MessageKey)}</Typography>
         <Typography sx={{ fontFamily: "ui-monospace, monospace", fontSize: 22, fontWeight: 700, color: lead ? "primary.main" : undefined }}>
-          {fmt(k.value, k.unit)}{k.unit === "som" && k.value != null && <Box component="span" sx={{ fontSize: 12, color: "text.secondary", fontWeight: 400 }}> {t("st3_u_som")}</Box>}</Typography>
+          {fmt(k.value, k.unit)}{k.value != null && SUFFIX[k.unit] && <Box component="span" sx={{ fontSize: 12, color: "text.secondary", fontWeight: 400 }}> {t(SUFFIX[k.unit] as MessageKey)}</Box>}</Typography>
         <Typography variant="caption" sx={{ color: good == null ? "text.secondary" : good ? "success.main" : "error.main" }}>
           {d == null ? "—" : `${d > 0 ? "▲ +" : d < 0 ? "▼ " : ""}${d}%`} <Box component="span" sx={{ color: "text.secondary" }}>{t("st3_vs_prev")}</Box>
         </Typography>
@@ -247,6 +263,13 @@ function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTo
   const grid2 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, mb: 1.5 };
   const grid3 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "repeat(3, 1fr)" } };
   const k = (p: string, x: string) => t(`${p}${x}` as MessageKey);
+  if (topic === "tex") return <>
+    <Box sx={grid2}>
+      <Card title={t("st3_c_tex_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_fleet")}><StackBars rows={c.fleet ?? []} parts={[t("st3_k_went_avg"), t("st3_k_idle_avg")]} colors={["#2e9b58", "#d93a30"]} fmt={(v) => fmt(v, "n1")} unit="cnt" /></Card>
+    </Box>
+    <Card title={t("st3_c_tex_top")}><Bars items={(c.top ?? []).map((x) => ({ label: `${x.key} · ${fmt(x.km, "km")} ${t("st3_u_km")}`, value: x.value }))} color={color} fmt={fmt} unit="cnt" /></Card>
+  </>;
   if (topic === "ctr") return <>
     <Box sx={grid2}>
       <Card title={t("st3_c_ctr_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
@@ -341,6 +364,41 @@ function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; sec
   </Dialog>;
 }
 
+/** «Hozirgi texnika»: «Mashinalar» bo'limi Texnika mavzusiga ko'chdi (qo'shish, tahrirlash, o'chirish — avvalgi huquqlar bilan). */
+function FleetBlock(ref: RefData) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(true);
+  return <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }} id="fleet-block">
+    <Stack direction="row" alignItems="center" sx={{ mb: open ? 1 : 0 }}>
+      <Typography sx={{ fontWeight: 700, flex: 1 }}>{t("st3_fleet_title")}</Typography>
+      <Button size="small" onClick={() => setOpen((o) => !o)}>{t(open ? "st3_hide" : "st3_show")}</Button>
+    </Stack>
+    {open && <VehiclesTab {...ref} />}
+  </Paper>;
+}
+
+/** Mashina → kunlar: agentning kunlik varag'i ustunlari (B–AB). */
+function TexDays({ recs, fmt }: { recs: StatRecord[]; fmt: Fmt }) {
+  const { t } = useI18n();
+  const cols: [string, StatUnit][] = [["t_total", "dur"], ["t_stop", "dur"], ["t_motor", "dur"], ["t_move", "dur"], ["t_idle", "dur"], ["gaz", "cnt"],
+    ["poligon", "cnt"], ["km", "km"], ["fuel", "l"], ["trip_time", "dur"], ["trip_km", "km"], ["trip_fuel", "l"], ["stop_n", "cnt"], ["stop_t", "dur"],
+    ["speed_n", "cnt"], ["maxv", "kmh"]];
+  return <>
+    <TableHead><TableRow>{["day", "driver", "mfy", "start", "end"].map((c) => <TableCell key={c}>{t(`st3_td_${c}` as MessageKey)}</TableCell>)}
+      {cols.map(([k]) => <TableCell key={k} align="right">{t(`st3_k_${k}` as MessageKey)}</TableCell>)}
+      <TableCell>{t("st3_td_stuck")}</TableCell><TableCell>{t("st3_td_note")}</TableCell></TableRow></TableHead>
+    <TableBody>{recs.map((r) => { const st = r.stuck as { since: string | null; days: number | null } | null;
+      return <TableRow key={String(r.id)} sx={{ bgcolor: r.went ? undefined : "#fce4d6" }}>
+        <TableCell sx={{ whiteSpace: "nowrap" }}>{dmy(String(r.day))}</TableCell><TableCell>{(r.driver as string) ?? "—"}</TableCell>
+        <TableCell>{r.mfy === "legal" ? t("st3_td_legal") : (r.mfy as string) || "—"}</TableCell>
+        <TableCell>{(r.start as string) ?? "—"}</TableCell><TableCell>{(r.end as string) ?? "—"}</TableCell>
+        {cols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace" }}>{fmt(r[k] as number | null, u)}</TableCell>)}
+        <TableCell sx={{ whiteSpace: "nowrap" }}>{st ? `${st.since ? dmy(st.since) : t("st3_td_nodata")}${st.days ? ` · ${st.days} ${t("st3_u_day")}` : ""}` : ""}</TableCell>
+        <TableCell>{r.has_gps === false ? t("st3_td_nogps") : r.final === false ? t("st3_td_notfinal") : ""}</TableCell>
+      </TableRow>; })}</TableBody>
+  </>;
+}
+
 function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll }: {
   topic: StatTopic; data: StatTopicData; drill: { d: StatDistrictRow | null; s: StatStaffRow | null };
   setDrill: (v: { d: StatDistrictRow | null; s: StatStaffRow | null }) => void; drillData: StatDrill | null; sortKey: string | null; fmt: Fmt; onAll: () => void }) {
@@ -384,11 +442,11 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   if (drillData.level === "staff") {
     const rows = order(drillData.rows as StatStaffRow[], (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
     return <>{crumbs}{!rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
-      <TableContainer><Table size="small" sx={sx} id="stats-staff"><TableHead><TableRow><TableCell>{t("st3_staff")}</TableCell><TableCell>{t("st3_role")}</TableCell>
-        {scols.map(([k]) => head(k, t(`st3_sc_${k}` as MessageKey)))}</TableRow></TableHead>
+      <TableContainer><Table size="small" sx={sx} id="stats-staff"><TableHead><TableRow><TableCell>{t(topic === "tex" ? "st3_vehicle" : "st3_staff")}</TableCell><TableCell>{t(topic === "tex" ? "st3_model" : "st3_role")}</TableCell>
+        {scols.map(([k]) => head(k, t(`${topic === "tex" ? (k === "stuck" ? "st3_j_" : "st3_k_") : "st3_sc_"}${k}` as MessageKey)))}</TableRow></TableHead>
         <TableBody>{rows.map((r) => <TableRow key={r.user_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ d: drill.d, s: r })} data-row={r.name}>
           <TableCell sx={{ fontWeight: 600, color: "primary.main" }}>{r.name}</TableCell>
-          <TableCell>{r.role ? t(`r_${r.role}` as MessageKey) : "—"}</TableCell>
+          <TableCell>{topic === "tex" ? r.model ?? "—" : r.role ? t(`r_${r.role}` as MessageKey) : "—"}</TableCell>
           {scols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.values[k], u)}</TableCell>)}
         </TableRow>)}</TableBody></Table></TableContainer>}</>;
   }
@@ -398,7 +456,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const CT_COLOR: Record<string, "success" | "warning" | "error" | "default"> = { approved: "success", signed: "warning", returned: "error" };
   return <>{crumbs}{!recs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
     <TableContainer><Table size="small" sx={sx} id="stats-records">
-      {topic === "ctr" ? <>
+      {topic === "tex" ? <TexDays recs={recs} fmt={fmt} /> : topic === "ctr" ? <>
         <TableHead><TableRow>{["ctr_number", "customer", "day", "type", "status", "valid_to"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
         <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
           <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>

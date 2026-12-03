@@ -4,13 +4,27 @@ import io
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-TOPIC = {"req": "Murojaatlar", "pay": "Tushum", "ctr": "Shartnomalar", "cov": "Qamrov", "tex": "Texnika", "wrk": "Ishchilar", "ident": "Abonentlar identifikatsiyasi"}
+TOPIC = {"req": "Murojaatlar", "pay": "Tushum", "ctr": "Shartnomalar", "tex": "Texnika", "cov": "Qamrov", "tex": "Texnika", "wrk": "Ishchilar", "ident": "Abonentlar identifikatsiyasi"}
 KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilmoqda", "overdue": "72 soatdan oshgan", "done": "Bajarildi",
        "close_days": "O'rtacha yopilish, kun", "paid": "Tushum, so'm", "count": "To'lovlar soni", "avg": "O'rtacha to'lov, so'm",
        "collection": "Yig'ilish, %", "cancelled": "Bekor qilingan to'lovlar", "debt": "Debitorlik, so'm",
        "signed": "Tuzilgan shartnomalar", "approved": "Tasdiqlangan", "awaiting": "Tasdiq kutilmoqda", "returned": "Qaytarilgan",
        "expiring": "30 kunda muddati tugaydi", "debit": "Debet, so'm", "credit": "Kredit, so'm", "plan_pct": "Yillik reja bajarilishi, %",
-       "coverage": "Reestr qamrovi, %", "uncovered": "Shartnomasiz (reestr)"}
+       "coverage": "Reestr qamrovi, %", "uncovered": "Shartnomasiz (reestr)",
+       # Texnika — agent Excel'i ustunlari
+       "went_avg": "Ишлаган техника (кунига ўртача)", "idle_avg": "Ишламаган техника (кунига ўртача)", "days": "Чиққан кунлар",
+       "km": "Умумий масофа (км)", "poligon": "Полигонга кириш", "gaz": "Газ заправкага кириш", "fuel": "Умумий ёқилғи",
+       "t_total": "Иш вақти: умумий", "t_stop": "Иш вақти: тўхтаб туриш", "t_motor": "Иш вақти: мотор ишлаган",
+       "t_move": "Иш вақти: ҳаракатдаги", "t_idle": "Иш вақти: холостой ход", "trip_time": "Битта қатнов: вақт",
+       "trip_km": "Битта қатнов: масофа (км)", "trip_fuel": "Битта қатнов: ёқилғи", "stop_n": "Тўхташ меъёри бузилган: сони",
+       "stop_t": "Тўхташ меъёри бузилган: давомийлиги", "speed_n": "Тезлик режими бузилган: сони", "maxv": "Энг катта тезлик (км/с)",
+       "stuck": "Туриб қолган техника", "stuck_max": "Туриб қолган кунлар (энг кўп)", "nogps": "GPS ўрнатилмаган"}
+DUR = {"t_total", "t_stop", "t_motor", "t_move", "t_idle", "trip_time", "stop_t"}
+
+
+def _cell(k: str, v):
+    """Vaqt (soniya) — Excel'da [h]:mm:ss (kun ulushi)."""
+    return v / 86400 if k in DUR and isinstance(v, (int, float)) else v
 HEAD = Font(bold=True)
 FILL = PatternFill("solid", fgColor="E8EFF8")
 
@@ -26,7 +40,10 @@ def to_xlsx(data: dict) -> bytes:
     for c in ws[3]:
         c.font, c.fill = HEAD, FILL
     for k in data["kpis"]:
-        ws.append([KPI.get(k["key"], k["key"]), k["value"], k["prev"]])
+        ws.append([KPI.get(k["key"], k["key"]), _cell(k["key"], k["value"]), _cell(k["key"], k["prev"])])
+        if k["key"] in DUR:
+            for c in ws[ws.max_row][1:]:
+                c.number_format = "[h]:mm:ss"
     ws.column_dimensions["A"].width, ws.column_dimensions["B"].width, ws.column_dimensions["C"].width = 32, 24, 30
     ds = wb.create_sheet("Tumanlar")
     keys = list(data["districts"][0]["values"]) if data["districts"] else []
@@ -34,7 +51,10 @@ def to_xlsx(data: dict) -> bytes:
     for c in ds[1]:
         c.font, c.fill = HEAD, FILL
     for r in data["districts"]:
-        ds.append([r["name"]] + [r["values"][k] for k in keys])
+        ds.append([r["name"]] + [_cell(k, r["values"][k]) for k in keys])
+        for i, k in enumerate(keys, 2):
+            if k in DUR:
+                ds.cell(ds.max_row, i).number_format = "[h]:mm:ss"
     ds.column_dimensions["A"].width = 28
     buf = io.BytesIO()
     wb.save(buf)

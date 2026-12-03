@@ -504,7 +504,7 @@ export interface CoveragePanel { day: string; district_id: number; workday: stri
 // --- Statistika — mavzular (wireframe v3, S1) ---
 export type StatTopic = "cov" | "pay" | "ctr" | "tex" | "wrk" | "ident" | "req";
 export type StatPeriod3 = "today" | "week" | "month" | "year" | "range";
-export type StatUnit = "cnt" | "pct" | "som" | "day";
+export type StatUnit = "cnt" | "pct" | "som" | "day" | "n1" | "km" | "l" | "dur" | "kmh";
 export interface StatKpi { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }
 export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[]; cur: number[]; prev: (number | null)[] }
 export interface StatDistrictRow { district_id: number; name: string; values: Record<string, number | null>; trend: number[] }
@@ -513,14 +513,14 @@ export interface StatTopicData { topic: StatTopic; period: StatPeriod3; from: st
   charts: { status?: { name: string; parts: number[] }[]; source?: { key: string; value: number; count?: number }[];
     close?: { key: string; value: number }[]; fail?: { key: string; value: number }[]; aging?: { name: string; parts: number[] }[];
     top_debtors?: { customer_id: number; name: string; value: number }[];
-    type?: { key: string; value: number }[]; balance?: { name: string; parts: number[] }[]; plan?: { name: string; parts: number[] }[];
+    type?: { key: string; value: number }[]; fleet?: { name: string; parts: number[] }[]; top?: { key: string; value: number; km: number }[]; balance?: { name: string; parts: number[] }[]; plan?: { name: string; parts: number[] }[];
     oked?: StatOked | null } }
 export interface StatOkedRow { key: number | string; total: number; contracted: number }
 export interface StatOked { total: number; contracted: number; idle: number; pct: number | null; sectors: StatOkedRow[]; sections: StatOkedRow[] }
 export interface StatUncovered { total: number; limit: number; rows: { id: number; district: string; stir: string; name: string; oked: string | null;
   sector: number | null; address: string | null; phone: string | null; director: string | null; employees: number | null }[] }
-export interface StatStaffRow { user_id: number; name: string; role: string | null; values: Record<string, number | null> }
-export type StatRecord = Record<string, string | number | boolean | null>;
+export interface StatStaffRow { user_id: number; name: string; role: string | null; model?: string | null; values: Record<string, number | null> }
+export type StatRecord = Record<string, string | number | boolean | null | { since: string | null; days: number | null }>;
 export interface StatDrill { level: "staff" | "records"; rows: (StatStaffRow | StatRecord)[]; limit?: number }
 
 // --- Korxonalar reestri (S1c) ---

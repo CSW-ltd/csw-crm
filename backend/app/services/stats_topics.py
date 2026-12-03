@@ -1,12 +1,13 @@
 """Admin Statistika — mavzular bo'yicha (wireframe v3, 2026-12-03).
 
 Mavzular: cov (Qamrov), pay (Tushum), ctr (Shartnomalar), tex (Texnika), wrk (Ishchilar), ident (Abonentlar identifikatsiyasi),
-req (Murojaatlar). S1 — req va pay, S1b — ctr tayyor; qolganlari «tez orada» (S2–S4). Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
+req (Murojaatlar). S1 — req va pay, S1b — ctr, S2 — tex (services/stats_tex) tayyor; qolganlari «tez orada» (S3–S4). Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
 grafik ma'lumotlari, tumanlar jadvali (8 haftalik trend bilan) va drill-down: Tuman → Xodim → Yozuv.
 
 Doira: admin — hammasi; manager — o'z tumanlari (stats.view); legal — ctr, req (identifikatsiya — billing'niki); buxgalter — pay, ident (o'z tumanlari).
 Davr: today | week (dushanbadan) | month | year | range (from..to, ikkalasi ham kiradi) — Toshkent vaqti bo'yicha.
 """
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -23,7 +24,7 @@ from app.services import oked as okd
 
 TASHKENT = timezone(timedelta(hours=5))
 TOPICS = ("cov", "pay", "ctr", "tex", "wrk", "ident", "req")
-READY = frozenset({"req", "pay", "ctr"})
+READY = frozenset({"req", "pay", "ctr", "tex"})
 ROLE_TOPICS: dict[Role, tuple[str, ...]] = {Role.legal: ("ctr", "req"), Role.accountant: ("pay", "ident")}
 PERIODS = ("today", "week", "month", "year", "range")
 MAX_RANGE_DAYS = 400
@@ -657,7 +658,11 @@ async def topic(db: AsyncSession, user: User, key: str, period: str, d_from: dat
     now = now or utcnow()
     w = window(period, d_from, d_to, now)
     scope = _scope(user, district_id)
-    body = await {"req": _req_topic, "pay": _pay_topic, "ctr": _ctr_topic}[key](db, scope, w, now)
+    if key == "tex":
+        from app.services import stats_tex
+        body = await stats_tex.topic(db, scope, w, now, sys.modules[__name__])
+    else:
+        body = await {"req": _req_topic, "pay": _pay_topic, "ctr": _ctr_topic}[key](db, scope, w, now)
     return {"topic": key, "period": period, "from": w.d0.isoformat(), "to": (w.d1 - timedelta(days=1)).isoformat(),
             "prev_from": w.prev().d0.isoformat(), "prev_to": (w.prev().d1 - timedelta(days=1)).isoformat(), **body}
 
@@ -669,6 +674,11 @@ async def drill(db: AsyncSession, user: User, key: str, period: str, district_id
     now = now or utcnow()
     w = window(period, d_from, d_to, now)
     access.check_scope(user, district_id)
+    if key == "tex":  # Tuman → mashinalar («Жами») → mashina kunlari (kunlik varaq); staff_id — mashina
+        from app.services import stats_tex
+        if staff_id is None:
+            return {"level": "staff", "rows": await stats_tex.vehicles(db, district_id, w)}
+        return {"level": "records", "rows": await stats_tex.days(db, district_id, staff_id, w, RECORDS_LIMIT), "limit": RECORDS_LIMIT}
     if staff_id is None:
         staff = await (_req_staff(db, district_id, w, now) if key == "req" else _ctr_staff(db, district_id, w) if key == "ctr"
                        else _pay_staff(db, district_id, w))
