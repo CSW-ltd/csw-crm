@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
+import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -11,7 +11,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { VehiclesTab } from "./VehiclesTab";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { StatDistrictRow, StatDrill, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit } from "@/types";
+import type { StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit } from "@/types";
 import type { RefData } from "./AdminHome";
 
 /**
@@ -63,7 +63,7 @@ export function StatsTab(ref: RefData) {
   const [data, setData] = useState<StatTopicData | null>(null);
   const [loading, setLoading] = useState(false);
   const [sortKey, setSortKey] = useState<string | null>(null);
-  const [drill, setDrill] = useState<{ d: StatDistrictRow | null; s: StatStaffRow | null }>({ d: null, s: null });
+  const [drill, setDrill] = useState<Drill>({ r: null, d: null, s: null });
   const [drillData, setDrillData] = useState<StatDrill | null>(null);
   const [exporting, setExporting] = useState(false);
 
@@ -94,7 +94,7 @@ export function StatsTab(ref: RefData) {
   const ready = !!topics?.some((x) => x.key === topic && x.ready);
 
   useEffect(() => {
-    setDrill({ d: null, s: null });
+    setDrill({ r: null, d: null, s: null });
     setDrillData(null);
     if (!ready) { setData(null); return; }
     setLoading(true);
@@ -103,7 +103,7 @@ export function StatsTab(ref: RefData) {
 
   // Tuman tanlangan bo'lsa jadval darhol o'sha tumanning xodimlariga o'tadi
   useEffect(() => {
-    if (district !== "" && data?.districts.length === 1 && !drill.d) setDrill({ d: data.districts[0], s: null });
+    if (district !== "" && data?.districts.length === 1 && !drill.d) setDrill({ r: data.regions[0] ?? null, d: data.districts[0], s: null });
   }, [district, data, drill.d]);
 
   useEffect(() => {
@@ -119,7 +119,9 @@ export function StatsTab(ref: RefData) {
 
   if (!topics) return <CircularProgress size={24} />;
   const lead = data?.kpis[0];
-  const districtOpts = allDistricts.length ? allDistricts : (data?.districts ?? []).map((d) => ({ id: d.district_id, name: d.name }));
+  const districtOpts = allDistricts.length ? allDistricts : (data?.districts ?? []).map((d) => ({ id: d.district_id, name: d.name, region_id: d.region_id ?? 0 }));
+  const regionOpts = (ref.regions.length ? ref.regions : (data?.regions ?? []).map((r) => ({ id: r.region_id, name: r.name })))
+    .filter((r) => districtOpts.some((d) => d.region_id === r.id));
 
   return (
     <Stack spacing={2} id="stats-topics">
@@ -136,7 +138,8 @@ export function StatsTab(ref: RefData) {
         <TextField select size="small" value={district === "" ? "" : String(district)} sx={{ minWidth: 200 }} id="stats-district"
           onChange={(e) => setDistrict(e.target.value === "" ? "" : Number(e.target.value))} SelectProps={{ displayEmpty: true }}>
           <MenuItem value="">{t("st3_all_districts")}</MenuItem>
-          {districtOpts.map((d) => <MenuItem key={d.id} value={String(d.id)}>{d.name}</MenuItem>)}
+          {regionOpts.flatMap((r) => [<ListSubheader key={`r${r.id}`} sx={{ lineHeight: "30px", fontWeight: 700 }}>{r.name}</ListSubheader>,
+            ...districtOpts.filter((d) => d.region_id === r.id).map((d) => <MenuItem key={d.id} value={String(d.id)} sx={{ pl: 3 }}>{d.name}</MenuItem>)])}
         </TextField>
         <Box sx={{ flex: 1 }} />
         <Tooltip title={t("st3_by_staff_soon")}><span>
@@ -170,22 +173,24 @@ export function StatsTab(ref: RefData) {
           <Typography variant="h6" sx={{ color: TOPIC_COLOR[topic], fontWeight: 800 }}>{t(`st3_t_${topic}` as MessageKey)}</Typography>
           <Typography variant="body2" color="text.secondary">{dmy(data.from)} — {dmy(data.to)}</Typography>
         </Stack>
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+          <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
+            onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />
+        </Paper>
         <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(3, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" }, mb: 2 }}>
           {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
             onClick={() => setSortKey(DCOLS[topic]?.some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>
-        {topic === "tex" && <FleetBlock {...ref} />}
         <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />
-        <Paper variant="outlined" sx={{ p: 1.5, mt: 2 }}>
-          <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
-            onAll={() => { setDistrict(""); setDrill({ d: null, s: null }); }} />
-        </Paper>
+        {topic === "tex" && <FleetBlock {...ref} />}
       </Box>}
     </Stack>
   );
 }
 
 type Fmt = (v: number | null | undefined, unit: StatUnit | "h") => string;
+/** Jadval pog'onalari: Viloyat → Tuman → Xodim (Texnika'da mashina) → Yozuvlar. */
+type Drill = { r: StatRegionRow | null; d: StatDistrictRow | null; s: StatStaffRow | null };
 
 function KpiCard({ k, lead, sel, fmt, data, onClick }: { k: StatKpi; lead: boolean; sel: boolean; fmt: Fmt; data: StatTopicData; onClick: () => void }) {
   const { t } = useI18n();
@@ -367,8 +372,8 @@ function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; sec
 /** «Hozirgi texnika»: «Mashinalar» bo'limi Texnika mavzusiga ko'chdi (qo'shish, tahrirlash, o'chirish — avvalgi huquqlar bilan). */
 function FleetBlock(ref: RefData) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(true);
-  return <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }} id="fleet-block">
+  const [open, setOpen] = useState(false);
+  return <Paper variant="outlined" sx={{ p: 1.5, mt: 2 }} id="fleet-block">
     <Stack direction="row" alignItems="center" sx={{ mb: open ? 1 : 0 }}>
       <Typography sx={{ fontWeight: 700, flex: 1 }}>{t("st3_fleet_title")}</Typography>
       <Button size="small" onClick={() => setOpen((o) => !o)}>{t(open ? "st3_hide" : "st3_show")}</Button>
@@ -400,19 +405,25 @@ function TexDays({ recs, fmt }: { recs: StatRecord[]; fmt: Fmt }) {
 }
 
 function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll }: {
-  topic: StatTopic; data: StatTopicData; drill: { d: StatDistrictRow | null; s: StatStaffRow | null };
-  setDrill: (v: { d: StatDistrictRow | null; s: StatStaffRow | null }) => void; drillData: StatDrill | null; sortKey: string | null; fmt: Fmt; onAll: () => void }) {
+  topic: StatTopic; data: StatTopicData; drill: Drill;
+  setDrill: (v: Drill) => void; drillData: StatDrill | null; sortKey: string | null; fmt: Fmt; onAll: () => void }) {
   const { t } = useI18n();
   const [sort, setSort] = useState<{ key: string; asc: boolean } | null>(null);
   useEffect(() => { if (sortKey) setSort({ key: sortKey, asc: !BAD_UP.has(sortKey) }); }, [sortKey]);
   const dcols = DCOLS[topic] ?? [], scols = SCOLS[topic] ?? [];
   const color = TOPIC_COLOR[topic];
-  const hint = !drill.d ? t("st3_hint_d") : !drill.s ? t("st3_hint_s") : t("st3_hint_r");
+  // Doiradagi tumanlar bitta viloyatda bo'lsa — viloyat pog'onasi o'tkazib yuboriladi (nomi yo'l ko'rsatkichida qoladi)
+  const multi = data.regions.length > 1;
+  const region = drill.r ?? (multi ? null : data.regions[0] ?? null);
+  const atRegions = multi && !drill.r && !drill.d;
+  const hint = atRegions ? t("st3_hint_reg") : !drill.d ? t("st3_hint_d") : !drill.s ? t("st3_hint_s") : t("st3_hint_r");
+  const crumb = (label: string, active: boolean, go: () => void) => active ? <Link component="button" onClick={go}>{label}</Link>
+    : <Typography fontWeight={700} fontSize={14}>{label}</Typography>;
   const crumbs = <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
     <Breadcrumbs sx={{ flex: 1, fontSize: 14 }}>
-      {drill.d ? <Link component="button" onClick={onAll}>{t("st3_all_districts")}</Link> : <Typography fontWeight={700} fontSize={14}>{t("st3_all_districts")}</Typography>}
-      {drill.d && (drill.s ? <Link component="button" onClick={() => setDrill({ d: drill.d, s: null })}>{drill.d.name}</Link>
-        : <Typography fontWeight={700} fontSize={14}>{drill.d.name}</Typography>)}
+      {multi && crumb(t("st3_all_regions"), !atRegions, onAll)}
+      {region && crumb(region.name, !!drill.d, () => { if (!multi) onAll(); else setDrill({ r: region, d: null, s: null }); })}
+      {drill.d && crumb(drill.d.name, !!drill.s, () => setDrill({ r: drill.r, d: drill.d, s: null }))}
       {drill.s && <Typography fontWeight={700} fontSize={14}>{drill.s.name}</Typography>}
     </Breadcrumbs>
     <Typography variant="caption" color="text.secondary">{hint}</Typography>
@@ -425,14 +436,20 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const sx = { "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" } };
 
   if (!drill.d) {
-    const rows = order(data.districts, (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
-    return <>{crumbs}<TableContainer><Table size="small" sx={sx} id="stats-districts">
+    type U = { key: number; name: string; sub?: number; values: Record<string, number | null>; trend: number[]; go: () => void };
+    const units: U[] = atRegions
+      ? data.regions.map((r) => ({ key: r.region_id, name: r.name, sub: r.districts, values: r.values, trend: r.trend, go: () => setDrill({ r, d: null, s: null }) }))
+      : data.districts.filter((d) => !region || d.region_id == null || d.region_id === region.region_id)
+        .map((d) => ({ key: d.district_id, name: d.name, values: d.values, trend: d.trend, go: () => setDrill({ r: region, d, s: null }) }));
+    const rows = order(units, (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
+    return <>{crumbs}<TableContainer><Table size="small" sx={sx} id={atRegions ? "stats-regions" : "stats-districts"}>
       <TableHead><TableRow><TableCell><TableSortLabel active={sort?.key === "name"} direction={sort?.key === "name" && !sort.asc ? "desc" : "asc"}
-        onClick={() => setSort((s) => ({ key: "name", asc: s?.key === "name" ? !s.asc : true }))}>{t("st3_district")}</TableSortLabel></TableCell>
+        onClick={() => setSort((s) => ({ key: "name", asc: s?.key === "name" ? !s.asc : true }))}>{t(atRegions ? "st3_region" : "st3_district")}</TableSortLabel></TableCell>
         {dcols.map(([k]) => head(k, t(`st3_k_${k}` as MessageKey)))}<TableCell>{t("st3_trend8")}</TableCell></TableRow></TableHead>
       <TableBody>{rows.map((r) => { const mx = Math.max(1, ...r.trend);
-        return <TableRow key={r.district_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ d: r, s: null })} data-row={r.name}>
-          <TableCell sx={{ fontWeight: 600, color: "primary.main" }}>{r.name}</TableCell>
+        return <TableRow key={r.key} hover sx={{ cursor: "pointer" }} onClick={r.go} data-row={r.name}>
+          <TableCell sx={{ fontWeight: 600, color: "primary.main", whiteSpace: "nowrap" }}>{r.name}
+            {r.sub != null && <Box component="span" sx={{ ml: 0.75, fontSize: 12, color: "text.secondary", fontWeight: 400 }}>{t("st3_n_districts", { n: r.sub })}</Box>}</TableCell>
           {dcols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace", bgcolor: sort?.key === k ? alpha(color, 0.06) : undefined }}>{fmt(r.values[k], u)}</TableCell>)}
           <TableCell><Stack direction="row" spacing={0.3} alignItems="flex-end" sx={{ height: 20 }}>
             {r.trend.map((v, i) => <Box key={i} sx={{ width: 6, height: Math.max(1, (v / mx) * 20), bgcolor: color, opacity: 0.8, borderRadius: 0.3 }} />)}</Stack></TableCell>
@@ -444,7 +461,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
     return <>{crumbs}{!rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
       <TableContainer><Table size="small" sx={sx} id="stats-staff"><TableHead><TableRow><TableCell>{t(topic === "tex" ? "st3_vehicle" : "st3_staff")}</TableCell><TableCell>{t(topic === "tex" ? "st3_model" : "st3_role")}</TableCell>
         {scols.map(([k]) => head(k, t(`${topic === "tex" ? (k === "stuck" ? "st3_j_" : "st3_k_") : "st3_sc_"}${k}` as MessageKey)))}</TableRow></TableHead>
-        <TableBody>{rows.map((r) => <TableRow key={r.user_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ d: drill.d, s: r })} data-row={r.name}>
+        <TableBody>{rows.map((r) => <TableRow key={r.user_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ r: drill.r, d: drill.d, s: r })} data-row={r.name}>
           <TableCell sx={{ fontWeight: 600, color: "primary.main" }}>{r.name}</TableCell>
           <TableCell>{topic === "tex" ? r.model ?? "—" : r.role ? t(`r_${r.role}` as MessageKey) : "—"}</TableCell>
           {scols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.values[k], u)}</TableCell>)}

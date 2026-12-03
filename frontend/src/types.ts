@@ -507,9 +507,10 @@ export type StatPeriod3 = "today" | "week" | "month" | "year" | "range";
 export type StatUnit = "cnt" | "pct" | "som" | "day" | "n1" | "km" | "l" | "dur" | "kmh";
 export interface StatKpi { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }
 export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[]; cur: number[]; prev: (number | null)[] }
-export interface StatDistrictRow { district_id: number; name: string; values: Record<string, number | null>; trend: number[] }
+export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>; trend: number[] }
+export interface StatRegionRow { region_id: number; name: string; districts: number; values: Record<string, number | null>; trend: number[] }
 export interface StatTopicData { topic: StatTopic; period: StatPeriod3; from: string; to: string; prev_from: string; prev_to: string;
-  kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[];
+  kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[]; regions: StatRegionRow[];
   charts: { status?: { name: string; parts: number[] }[]; source?: { key: string; value: number; count?: number }[];
     close?: { key: string; value: number }[]; fail?: { key: string; value: number }[]; aging?: { name: string; parts: number[] }[];
     top_debtors?: { customer_id: number; name: string; value: number }[];

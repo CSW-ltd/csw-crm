@@ -139,7 +139,7 @@ async def topic(db: AsyncSession, scope, w, now, h) -> dict:
     lab = (lambda k: k.strftime("%d.%m")) if grain == "day" else (lambda k: k.strftime("%m.%Y"))
     ser = {"grain": grain, "labels": [lab(k) for k in ck], "cur": [round(sc.get(k, 0), 1) for k in ck],
            "prev": [round(sp.get(pk[i], 0), 1) if i < len(pk) else None for i in range(len(ck))]}
-    ds = await h._districts(db, scope)
+    dist, regs = await h._units(db, scope)
     by_d: dict[int, list] = defaultdict(list)
     for r in cur:
         by_d[r.district_id].append(r)
@@ -148,10 +148,9 @@ async def topic(db: AsyncSession, scope, w, now, h) -> dict:
     for r in tr:
         if r.went and (i := h._week_idx(w.d1, r.day)) is not None:
             trend[r.district_id][i] += 1
-    rows = []
-    for d in ds:
-        m = await _block(db, by_d.get(d.id, []), fleet_n)
-        rows.append({"district_id": d.id, "name": d.name, "values": m, "trend": trend[d.id]})
+    async def vals(u) -> dict:
+        return {"values": await _block(db, h._pick(by_d, u.ids), fleet_n), "trend": h._tsum(trend, u.ids)}
+    rows = [h._urow(u, await vals(u)) for u in dist]
     per_v: dict[int, list] = defaultdict(list)
     for r in cur:
         per_v[r.vehicle_id].append(r)
@@ -160,7 +159,7 @@ async def topic(db: AsyncSession, scope, w, now, h) -> dict:
     return {"kpis": kpis, "series": ser,
             "charts": {"fleet": [{"name": r["name"], "parts": [r["values"]["went_avg"] or 0, r["values"]["idle_avg"] or 0]} for r in rows],
                        "top": [{"key": n, "value": s["poligon"], "km": s["km"]} for n, s in top if s["poligon"]]},
-            "districts": rows}
+            "districts": rows, "regions": [h._urow(u, await vals(u), True) for u in regs]}
 
 
 async def vehicles(db: AsyncSession, district_id: int, w) -> list[dict]:

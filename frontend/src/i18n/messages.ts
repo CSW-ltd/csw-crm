@@ -2094,6 +2094,11 @@ export const MESSAGES = {
   st3_td_nodata: ["ma'lumot yo'q", "нет данных", "no data"],
   st3_td_nogps: ["GPS o'rnatilmagan", "GPS не установлен", "No GPS"],
   st3_td_notfinal: ["kun yakunlanmagan", "день не завершён", "day not final"],
+  // Statistika — viloyat pog'onasi
+  st3_all_regions: ["Barcha viloyatlar", "Все области", "All regions"],
+  st3_region: ["Viloyat", "Область", "Region"],
+  st3_n_districts: ["{n} ta tuman", "{n} район(а/ов)", "{n} districts"],
+  st3_hint_reg: ["Viloyat qatorini bosing — tumanlari", "Нажмите на область — её районы", "Click a region to see its districts"],
   // backend xato kodlari
   err_registry_format: ["Reestr uchun Excel (.xlsx, .xls) yoki CSV yuklang", "Для реестра загрузите Excel (.xlsx, .xls) или CSV", "Upload Excel (.xlsx, .xls) or CSV for the registry"],
   err_sheet_district_twice: ["Bitta tumanga ikki varaq tanlangan", "Для одного района выбрано два листа", "Two sheets are assigned to the same district"],

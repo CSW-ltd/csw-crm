@@ -10,7 +10,7 @@ from app.core.permissions import apply_template
 from app.db.base import utcnow
 import json
 
-from app.models import Contract, Customer, Invoice, Payment, RegistryEntity, Request, User, UserDistrict, VehicleDay, WorkSchedule
+from app.models import District, Contract, Customer, Invoice, Payment, RegistryEntity, Request, User, UserDistrict, VehicleDay, WorkSchedule
 from app.models.enums import ContractType, FailReason, RequestStatus, Role
 from app.services import stats_topics as st
 from tests.conftest import PASSWORD
@@ -113,7 +113,7 @@ async def test_payments_topic_and_export(world, client_factory, sessionmaker):
     r = await acc.get("/api/v1/stats/topics/pay/export", params=p)
     assert r.status_code == 200
     wb = load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["Ko'rsatkichlar", "Tumanlar"] and wb["Ko'rsatkichlar"]["B4"].value == 600_000
+    assert wb.sheetnames == ["Ko'rsatkichlar", "Viloyatlar", "Tumanlar"] and wb["Ko'rsatkichlar"]["B4"].value == 600_000
 
 
 async def test_contracts_topic(world, client_factory, sessionmaker):
@@ -238,3 +238,35 @@ async def test_texnika_topic(world, client_factory, sessionmaker):
                                                                        "staff_id": v1})).status_code == 404
     x = await admin.get("/api/v1/stats/topics/tex/export", params=p)
     assert x.status_code == 200 and load_workbook(io.BytesIO(x.content))["Ko'rsatkichlar"]["A4"].value == "Ишлаган техника (кунига ўртача)"
+
+
+async def test_regions_level(world, client_factory, sessionmaker):
+    """Viloyat qatori — o'z tumanlari ma'lumotidan qayta hisoblanadi: Andijon = Asaka (3 murojaat, 1 takroriy) + yangi tuman (1 murojaat)."""
+    today, _ = await _setup(world, sessionmaker)
+    a = world["districts"]["a"]
+    async with sessionmaker() as s:
+        da = await s.get(District, a)
+        dc = District(name="Baliqchi tumani", region_id=da.region_id)
+        s.add(dc)
+        await s.flush()
+        src = await s.get(Request, world["requests"][0])
+        s.add(Request(district_id=dc.id, customer_id=src.customer_id, source=src.source, status=RequestStatus.new, created_at=utcnow() - timedelta(days=1)))
+        await s.commit()
+        c, ra = dc.id, da.region_id
+    admin = await client_factory("admin")
+    _, mgr = await _manager_a(world, client_factory, admin, ["stats.view"])
+    p = {"period": "range", "from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
+    d = (await admin.get("/api/v1/stats/topics/req", params=p)).json()
+    assert [r["name"] for r in d["regions"]] == ["Andijon viloyati", "Surxondaryo viloyati"]
+    an = d["regions"][0]
+    assert an["region_id"] == ra and an["districts"] == 2 and "parts" not in an
+    assert (an["values"]["received"], an["values"]["repeat"], an["trend"][-1]) == (4, 25.0, 4)
+    assert {r["district_id"]: r["region_id"] for r in d["districts"]}[c] == ra
+    for key in ("pay", "ctr", "tex"):
+        x = (await admin.get(f"/api/v1/stats/topics/{key}", params=p)).json()
+        assert len(x["regions"]) == 2 and set(x["regions"][0]["values"]) == set(x["districts"][0]["values"])
+    m = (await mgr.get("/api/v1/stats/topics/req", params=p)).json()  # manager — faqat o'z viloyati / tumani
+    assert [(r["name"], r["districts"]) for r in m["regions"]] == [("Andijon viloyati", 1)]
+    x = await admin.get("/api/v1/stats/topics/req/export", params=p)
+    wb = load_workbook(io.BytesIO(x.content))
+    assert wb["Viloyatlar"]["A2"].value == "Andijon viloyati" and wb["Viloyatlar"]["B2"].value == 2 and wb["Tumanlar"]["A1"].value == "Viloyat"

@@ -2,7 +2,8 @@
 
 Mavzular: cov (Qamrov), pay (Tushum), ctr (Shartnomalar), tex (Texnika), wrk (Ishchilar), ident (Abonentlar identifikatsiyasi),
 req (Murojaatlar). S1 — req va pay, S1b — ctr, S2 — tex (services/stats_tex) tayyor; qolganlari «tez orada» (S3–S4). Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
-grafik ma'lumotlari, tumanlar jadvali (8 haftalik trend bilan) va drill-down: Tuman → Xodim → Yozuv.
+grafik ma'lumotlari, viloyatlar va tumanlar jadvali (8 haftalik trend bilan) va drill-down: Viloyat → Tuman → Xodim → Yozuv.
+Viloyat qatori — o'z tumanlari ma'lumotidan qayta hisoblanadi (foiz va o'rtachalar qo'shilmaydi, to'g'ri hisoblanadi).
 
 Doira: admin — hammasi; manager — o'z tumanlari (stats.view); legal — ctr, req (identifikatsiya — billing'niki); buxgalter — pay, ident (o'z tumanlari).
 Davr: today | week (dushanbadan) | month | year | range (from..to, ikkalasi ham kiradi) — Toshkent vaqti bo'yicha.
@@ -17,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid
 from app.db.base import utcnow
-from app.models import Contract, Customer, District, Invoice, Payment, RegistryEntity, Request, User
+from app.models import Contract, Customer, District, Invoice, Payment, Region, RegistryEntity, Request, User
 from app.models.enums import DONE_STATUSES, ContractType, RequestStatus, Role
 from app.services import access
 from app.services import oked as okd
@@ -154,6 +155,43 @@ async def _districts(db: AsyncSession, scope: set[int] | None) -> list[District]
     return list((await db.execute(q)).scalars())
 
 
+@dataclass(frozen=True)
+class Unit:
+    """Jadval qatori: tuman (ids — o'zi) yoki viloyat (ids — doiradagi tumanlari)."""
+    id: int
+    name: str
+    ids: frozenset[int]
+    region_id: int | None = None
+
+
+async def _units(db: AsyncSession, scope: set[int] | None) -> tuple[list[Unit], list[Unit]]:
+    ds = await _districts(db, scope)
+    names = {r.id: r.name for r in (await db.execute(select(Region).where(Region.id.in_({d.region_id for d in ds} or {-1})))).scalars()}
+    by_r: dict[int, set[int]] = defaultdict(set)
+    for d in ds:
+        by_r[d.region_id].add(d.id)
+    return ([Unit(d.id, d.name, frozenset({d.id}), d.region_id) for d in ds],
+            sorted((Unit(rid, names.get(rid, f"#{rid}"), frozenset(ids)) for rid, ids in by_r.items()), key=lambda u: u.name))
+
+
+def _urow(u: Unit, body: dict, region: bool = False) -> dict:
+    head = {"region_id": u.id, "name": u.name, "districts": len(u.ids)} if region else {"district_id": u.id, "region_id": u.region_id, "name": u.name}
+    return head | {k: v for k, v in body.items() if not (region and k == "parts")}
+
+
+def _pick(m: dict, ids) -> list:
+    return [x for i in ids for x in m.get(i, ())]
+
+
+def _add(m: dict, ids) -> float:
+    return sum(m.get(i, 0) for i in ids)
+
+
+def _tsum(m: dict, ids, nd: int | None = None) -> list:
+    out = [sum(m[i][k] for i in ids if i in m) for k in range(8)]
+    return [round(v, nd) for v in out] if nd is not None else out
+
+
 def _week_idx(until: date, d: date) -> int | None:
     """8 haftalik trend: har bo'lak — 7 kun, oxirgisi (7) `until` dan oldingi 7 kun."""
     if d >= until:
@@ -216,7 +254,7 @@ async def _req_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
         sc[_key(w, r.created_at)] += 1
     for r in prv:
         sp[_key(w.prev(), r.created_at)] += 1
-    ds = await _districts(db, scope)
+    dist, regs = await _units(db, scope)
     by_d: dict[int, list[Request]] = defaultdict(list)
     for r in cur:
         by_d[r.district_id].append(r)
@@ -236,20 +274,21 @@ async def _req_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
         i = _week_idx(w.d1, local(r.created_at).date())
         if i is not None:
             trend[r.district_id][i] += 1
-    rows = []
-    for d in ds:
-        m = _req_kpis(by_d.get(d.id, []), now)
+    def vals(u: Unit) -> dict:
+        rs = _pick(by_d, u.ids)
+        m = _req_kpis(rs, now)
         kinds = defaultdict(int)
-        for r in by_d.get(d.id, []):
+        for r in rs:
             kinds[_req_kind(r, now)] += 1
-        rows.append({"district_id": d.id, "name": d.name, "values": {"received": m["received"], "done": m["done"], "pending": m["pending"],
-                     "overdue": m["overdue"], "repeat": m["repeat"]}, "parts": dict(kinds), "trend": trend[d.id]})
+        return {"values": {"received": m["received"], "done": m["done"], "pending": m["pending"], "overdue": m["overdue"], "repeat": m["repeat"]},
+                "parts": dict(kinds), "trend": _tsum(trend, u.ids)}
+    rows = [_urow(u, vals(u)) for u in dist]
     return {"kpis": kpis, "series": _series(w, sc, sp),
             "charts": {"status": [{"name": r["name"], "parts": [r["parts"].get(k, 0) for k in ("done", "progress", "overdue", "failed")]} for r in rows],
                        "source": [{"key": k, "value": v} for k, v in sorted(src.items(), key=lambda x: -x[1])],
                        "close": [{"key": k, "value": v} for k, v in close.items()],
                        "fail": [{"key": k, "value": v} for k, v in sorted(fail.items(), key=lambda x: -x[1])]},
-            "districts": rows}
+            "districts": rows, "regions": [_urow(u, vals(u), True) for u in regs]}
 
 
 async def _req_staff(db: AsyncSession, district_id: int, w: Window, now: datetime) -> list[dict]:
@@ -363,7 +402,7 @@ async def _pay_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
         sc[_key(w, x.paid_on)] += float(x.amount)
     for x, _ in prv:
         sp[_key(p, x.paid_on)] += float(x.amount)
-    ds = await _districts(db, scope)
+    dist, regs = await _units(db, scope)
     paid_d, cnt_d, inv_d = defaultdict(float), defaultdict(int), defaultdict(float)
     for x, d in cur:
         paid_d[d] += float(x.amount)
@@ -388,13 +427,16 @@ async def _pay_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
         src[x.source]["sum"] += float(x.amount)
     top = sorted(debts.items(), key=lambda kv: -kv[1]["debt"])[:5]
     custs = {c.id: c for c in (await db.execute(select(Customer).where(Customer.id.in_({c for c, _ in top} or {-1})))).scalars()}
-    rows = [{"district_id": d.id, "name": d.name, "values": {"paid": round(paid_d[d.id], 2), "count": cnt_d[d.id],
-             "collection": _pct(paid_d[d.id], inv_d[d.id]), "debt": round(debt_d[d.id], 2)}, "trend": [round(v, 2) for v in trend[d.id]]} for d in ds]
+    def vals(u: Unit) -> dict:
+        paid = _add(paid_d, u.ids)
+        return {"values": {"paid": round(paid, 2), "count": int(_add(cnt_d, u.ids)), "collection": _pct(paid, _add(inv_d, u.ids)),
+                           "debt": round(_add(debt_d, u.ids), 2)}, "trend": _tsum(trend, u.ids, 2)}
+    rows = [_urow(u, vals(u)) for u in dist]
     return {"kpis": kpis, "series": _series(w, sc, sp),
-            "charts": {"aging": [{"name": d.name, "parts": [round(aging_d[d.id][k], 2) for k, _, _ in AGING]} for d in ds],
+            "charts": {"aging": [{"name": d.name, "parts": [round(aging_d[d.id][k], 2) for k, _, _ in AGING]} for d in dist],
                        "source": [{"key": k, "value": round(v["sum"], 2), "count": v["count"]} for k, v in src.items()],
                        "top_debtors": [{"customer_id": cid, "name": custs[cid].name if cid in custs else f"#{cid}", "value": round(x["debt"], 2)} for cid, x in top]},
-            "districts": rows}
+            "districts": rows, "regions": [_urow(u, vals(u), True) for u in regs]}
 
 
 async def _pay_staff(db: AsyncSession, district_id: int, w: Window) -> list[dict]:
@@ -527,7 +569,7 @@ async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
             types[c.type.value] += 1
         if _made(c, p.d0, p.d1):
             sp[_key(p, ctr_day(c))] += 1
-    ds = await _districts(db, scope)
+    dist, regs = await _units(db, scope)
     by_d: dict[int, list] = defaultdict(list)
     for x in cts:
         by_d[x[1]].append(x)
@@ -545,20 +587,20 @@ async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
     for c, d in cts:
         if c.status != "draft" and (i := _week_idx(w.d1, ctr_day(c))) is not None:
             trend[d][i] += 1
-    rows = []
-    for d in ds:
-        m = _ctr_kpis(by_d.get(d.id, []), w, today, bal_d.get(d.id, {}), plan_v.get(d.id, []))
-        cv = _coverage(reg_d.get(d.id, []), covered)
+    def vals(u: Unit) -> dict:
+        cs = _pick(by_d, u.ids)
+        m = _ctr_kpis(cs, w, today, {k: v for i in u.ids for k, v in bal_d.get(i, {}).items()}, _pick(plan_v, u.ids))
+        cv = _coverage(_pick(reg_d, u.ids), covered)
         m["coverage"], m["uncovered"] = (cv["pct"], cv["total"] - cv["contracted"]) if cv else (None, None)
-        rows.append({"district_id": d.id, "name": d.name, "values": m, "trend": trend[d.id],
-                     "parts": [sum(c.status == s for c, _ in by_d.get(d.id, [])) for s in CT_STATUSES]})
+        return {"values": m, "trend": _tsum(trend, u.ids), "parts": [sum(c.status == s for c, _ in cs) for s in CT_STATUSES]}
+    rows = [_urow(u, vals(u)) for u in dist]
     return {"kpis": kpis, "series": _series(w, sc, sp),
             "charts": {"status": [{"name": r["name"], "parts": r.pop("parts")} for r in rows],
                        "type": [{"key": k, "value": v} for k, v in sorted(types.items(), key=lambda x: -x[1])],
                        "balance": [{"name": r["name"], "parts": [r["values"]["debit"], r["values"]["credit"]]} for r in rows],
-                       "plan": [{"name": d.name, "parts": [plan_d[d.id][k] for k in PLAN]} for d in ds],
+                       "plan": [{"name": d.name, "parts": [plan_d[d.id][k] for k in PLAN]} for d in dist],
                        "oked": oked_card},  # reestr yuklanmagan bo'lsa — None
-            "districts": rows}
+            "districts": rows, "regions": [_urow(u, vals(u), True) for u in regs]}
 
 
 # ---------- reestr bo'yicha qamrov (S1c-3): faol subyektlar (faoliyatsizlar maxrajga kirmaydi) vs shartnoma tuzilganlar (STIR) ----------

@@ -1,4 +1,4 @@
-"""Statistika mavzusi — Excel: «Ko'rsatkichlar» (joriy va oldingi davr) va «Tumanlar» varaqlari."""
+"""Statistika mavzusi — Excel: «Ko'rsatkichlar» (joriy va oldingi davr), «Viloyatlar» va «Tumanlar» (viloyati bilan) varaqlari."""
 import io
 
 from openpyxl import Workbook
@@ -45,17 +45,21 @@ def to_xlsx(data: dict) -> bytes:
             for c in ws[ws.max_row][1:]:
                 c.number_format = "[h]:mm:ss"
     ws.column_dimensions["A"].width, ws.column_dimensions["B"].width, ws.column_dimensions["C"].width = 32, 24, 30
-    ds = wb.create_sheet("Tumanlar")
     keys = list(data["districts"][0]["values"]) if data["districts"] else []
-    ds.append(["Tuman"] + [KPI.get(k, k) for k in keys])
-    for c in ds[1]:
-        c.font, c.fill = HEAD, FILL
-    for r in data["districts"]:
-        ds.append([r["name"]] + [_cell(k, r["values"][k]) for k in keys])
-        for i, k in enumerate(keys, 2):
-            if k in DUR:
-                ds.cell(ds.max_row, i).number_format = "[h]:mm:ss"
-    ds.column_dimensions["A"].width = 28
+    reg = {r["region_id"]: r["name"] for r in data.get("regions", [])}
+    for title, rows, lead in (("Viloyatlar", data.get("regions", []), ["Viloyat", "Tumanlar soni"]), ("Tumanlar", data["districts"], ["Viloyat", "Tuman"])):
+        ds = wb.create_sheet(title)
+        ds.append(lead + [KPI.get(k, k) for k in keys])
+        for c in ds[1]:
+            c.font, c.fill = HEAD, FILL
+        for r in rows:
+            first = [r["name"], r["districts"]] if title == "Viloyatlar" else [reg.get(r.get("region_id"), ""), r["name"]]
+            ds.append(first + [_cell(k, r["values"][k]) for k in keys])
+            for i, k in enumerate(keys, 3):
+                if k in DUR:
+                    ds.cell(ds.max_row, i).number_format = "[h]:mm:ss"
+        ds.column_dimensions["A"].width = 24
+        ds.column_dimensions["B"].width = 24
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
