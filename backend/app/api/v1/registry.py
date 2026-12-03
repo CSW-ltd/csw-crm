@@ -15,7 +15,7 @@ from app.services.table_readers import file_kind
 
 router = APIRouter(tags=["registry"])
 Admin = Depends(require_roles(Role.admin))
-MAX_BYTES = 40 * 1024 * 1024  # nginx: /api/v1/registry/ — 40m
+MAX_BYTES = 40 * 1024 * 1024  # nginx: /api/v1/registry — 40m
 
 
 async def _read(file: UploadFile) -> bytes:
