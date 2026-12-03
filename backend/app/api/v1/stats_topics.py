@@ -1,0 +1,47 @@
+"""Admin Statistika — mavzular bo'yicha (wireframe v3). Doira va mavzu huquqi — services/stats_topics."""
+from datetime import date
+
+from fastapi import APIRouter, Depends, Query, Response
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import DB, require_roles
+from app.db.base import utcnow
+from app.models import User
+from app.models.enums import Role
+from app.services import stats_topics as svc
+from app.services.stats_topics_export import to_xlsx
+
+router = APIRouter(tags=["stats"])
+Viewer = Depends(require_roles(Role.admin, Role.manager, Role.legal, Role.accountant))
+PERIOD = Query("month", pattern="^(today|week|month|year|range)$")
+
+
+@router.get("/stats/topics")
+async def topics(user: User = Viewer) -> dict:
+    """Foydalanuvchiga ochiq mavzular (tayyor / tez orada)."""
+    return await svc.overview(user)
+
+
+@router.get("/stats/topics/{key}")
+async def topic(key: str, period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                district_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    return await svc.topic(db, user, key, period, d_from, d_to, district_id)
+
+
+@router.get("/stats/topics/{key}/drill")
+async def drill(key: str, district_id: int, staff_id: int | None = None, period: str = PERIOD,
+                d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """Tuman → xodimlar; staff_id bilan — xodimning yozuvlari."""
+    return await svc.drill(db, user, key, period, district_id, staff_id, d_from, d_to)
+
+
+@router.get("/stats/topics/{key}/export")
+async def export(key: str, period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                 district_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> Response:
+    data = await svc.topic(db, user, key, period, d_from, d_to, district_id)
+    content = await run_in_threadpool(to_xlsx, data)
+    name = f"statistika-{key}-{data['from']}-{data['to']}-{utcnow().strftime('%H%M')}.xlsx"
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})

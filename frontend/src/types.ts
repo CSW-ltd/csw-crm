@@ -501,6 +501,22 @@ export interface CoveragePanel { day: string; district_id: number; workday: stri
   timeline: { start: number; end: number; rows: { vehicle_id: number; plate: string; has_gps: boolean; segs: [number, number, SegState][] }[] };
   sticks: { mahalla_id: number; name: string; total: number; ok: string[]; tez: string[]; yoq: string[] }[] }
 
+// --- Statistika — mavzular (wireframe v3, S1) ---
+export type StatTopic = "cov" | "pay" | "tex" | "wrk" | "ident" | "req";
+export type StatPeriod3 = "today" | "week" | "month" | "year" | "range";
+export type StatUnit = "cnt" | "pct" | "som" | "day";
+export interface StatKpi { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }
+export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[]; cur: number[]; prev: (number | null)[] }
+export interface StatDistrictRow { district_id: number; name: string; values: Record<string, number | null>; trend: number[] }
+export interface StatTopicData { topic: StatTopic; period: StatPeriod3; from: string; to: string; prev_from: string; prev_to: string;
+  kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[];
+  charts: { status?: { name: string; parts: number[] }[]; source?: { key: string; value: number; count?: number }[];
+    close?: { key: string; value: number }[]; fail?: { key: string; value: number }[]; aging?: { name: string; parts: number[] }[];
+    top_debtors?: { customer_id: number; name: string; value: number }[] } }
+export interface StatStaffRow { user_id: number; name: string; role: string | null; values: Record<string, number | null> }
+export type StatRecord = Record<string, string | number | boolean | null>;
+export interface StatDrill { level: "staff" | "records"; rows: (StatStaffRow | StatRecord)[]; limit?: number }
+
 // --- GPS PR-G3: tumanlar solishtiruvi ---
 export interface GpsCompareRow { district_id: number; name: string; pct: number | null; yesterday: number | null;
   week: { day: string; pct: number | null }[]; vehicles: number; went: number; alerts: number; no_gps: number; unassigned: number;

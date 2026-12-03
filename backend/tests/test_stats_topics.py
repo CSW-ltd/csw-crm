@@ -1,0 +1,114 @@
+"""Statistika — mavzular (wireframe v3, S1): Murojaatlar va Tushum; doira, drill-down, eksport."""
+import io
+from datetime import date, timedelta
+
+from openpyxl import load_workbook
+from sqlalchemy import update
+
+from app.core.security import hash_password
+from app.core.permissions import apply_template
+from app.db.base import utcnow
+from app.models import Invoice, Payment, Request, User, UserDistrict
+from app.models.enums import FailReason, RequestStatus, Role
+from app.services import stats_topics as st
+from tests.conftest import PASSWORD
+from tests.test_permissions import _manager_a
+
+
+def test_window_and_weeks():
+    now = utcnow()
+    today = st.local(now).date()
+    w = st.window("week", now=now)
+    assert w.d0.weekday() == 0 and w.d1 == today + timedelta(days=1) and w.prev().d1 == w.d0
+    r = st.window("range", date(2026, 3, 1), date(2026, 3, 31))
+    assert (r.days, r.prev().d0) == (31, date(2026, 1, 29)) and st._grain(r) == "day"
+    assert st._grain(st.window("today", now=now)) == "hour" and st._grain(st.window("range", date(2026, 1, 1), date(2026, 12, 31))) == "month"
+    assert st._week_idx(date(2026, 3, 29), date(2026, 3, 28)) == 7 and st._week_idx(date(2026, 3, 29), date(2026, 3, 22)) == 7
+    assert st._week_idx(date(2026, 3, 29), date(2026, 3, 21)) == 6 and st._week_idx(date(2026, 3, 29), date(2026, 2, 1)) == 0 and st._week_idx(date(2026, 3, 29), date(2026, 1, 31)) is None
+
+
+async def _setup(world, sessionmaker):
+    """3 murojaat: bajarilgan (operator qabul qilgan, haydovchi bajargan, 24 soatda), bajarib bo'lmadi, 72 soatdan oshgan (takroriy);
+    buxgalter: 2 faktura (eski 1 000 000, joriy 500 000), to'lov 600 000 (import) va bekor qilingan 100 000."""
+    now = utcnow()
+    today = st.local(now).date()
+    u = world["users"]
+    r1, r2, r3 = world["requests"]
+    cid = world["customer"].id
+    async with sessionmaker() as s:
+        await s.execute(update(Request).where(Request.id.in_(world["requests"])).values(created_at=now - timedelta(days=2), created_by_id=u["operator"]))
+        await s.execute(update(Request).where(Request.id == r1).values(status=RequestStatus.done, driver_id=u["driver"], finished_at=now - timedelta(days=1)))
+        await s.execute(update(Request).where(Request.id == r2).values(status=RequestStatus.failed, fail_reason=FailReason.no_waste))
+        await s.execute(update(Request).where(Request.id == r3).values(due_at=now - timedelta(hours=1), is_repeat=True, created_by_id=None))
+        acc = User(username="buxgalter", password_hash=hash_password(PASSWORD), full_name="Buxgalter", role=Role.accountant)
+        apply_template(acc)
+        s.add(acc)
+        await s.flush()
+        s.add_all([UserDistrict(user_id=acc.id, district_id=world["districts"]["a"])])
+        old = (today.replace(day=1) - timedelta(days=40)).replace(day=1)
+        s.add_all([Invoice(customer_id=cid, period=old, status="sent", total=1_000_000, vat=0, token="t-old"),
+                   Invoice(customer_id=cid, period=today.replace(day=1), status="sent", total=500_000, vat=0, token="t-cur"),
+                   Invoice(customer_id=cid, period=today.replace(day=1) - timedelta(days=1), status="draft", total=9_999, vat=0, token="t-draft"),
+                   Payment(customer_id=cid, paid_on=today - timedelta(days=1), amount=600_000, source="import", created_by_id=acc.id, doc_no="P-1"),
+                   Payment(customer_id=cid, paid_on=today - timedelta(days=1), amount=100_000, created_by_id=acc.id, doc_no="P-2",
+                           cancelled_at=now, cancelled_by_id=acc.id, cancel_reason="xato")])
+        await s.commit()
+    return today, acc.id
+
+
+async def test_access_and_requests_topic(world, client_factory, sessionmaker):
+    today, _ = await _setup(world, sessionmaker)
+    admin, legal, gps, acc = (await client_factory("admin"), await client_factory("legal"), await client_factory("gps"),
+                              await client_factory("buxgalter"))
+    assert [t["key"] for t in (await admin.get("/api/v1/stats/topics")).json()["topics"]] == list(st.TOPICS)
+    assert [(t["key"], t["ready"]) for t in (await legal.get("/api/v1/stats/topics")).json()["topics"]] == [("req", True), ("ident", False)]
+    assert [t["key"] for t in (await acc.get("/api/v1/stats/topics")).json()["topics"]] == ["pay", "ident"]
+    assert (await gps.get("/api/v1/stats/topics")).status_code == 403
+    assert (await legal.get("/api/v1/stats/topics/pay")).status_code == 403
+    r = await admin.get("/api/v1/stats/topics/cov")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "topic_not_ready"
+    assert (await admin.get("/api/v1/stats/topics/req", params={"period": "range", "from": "2026-03-10", "to": "2026-03-01"})).json()["error"]["code"] == "bad_range"
+
+    p = {"period": "range", "from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
+    d = (await legal.get("/api/v1/stats/topics/req", params=p)).json()
+    k = {x["key"]: x["value"] for x in d["kpis"]}
+    assert k == {"received": 3, "repeat": 33.3, "pending": 1, "overdue": 1, "done": 1, "close_days": 1.0}
+    assert d["series"]["grain"] == "day" and len(d["series"]["labels"]) == 7 and sum(d["series"]["cur"]) == 3
+    a = next(x for x in d["districts"] if x["district_id"] == world["districts"]["a"])
+    assert a["values"]["received"] == 3 and a["trend"][-1] == 3
+    assert next(x for x in d["charts"]["status"] if x["name"] == a["name"])["parts"] == [1, 0, 1, 1]
+    assert {x["key"]: x["value"] for x in d["charts"]["close"]}["h24_48"] == 1 and d["charts"]["fail"] == [{"key": "no_waste", "value": 1}]
+    # drill: tuman → xodimlar → yozuvlar
+    s = (await admin.get("/api/v1/stats/topics/req/drill", params={**p, "district_id": world["districts"]["a"]})).json()
+    by = {x["user_id"]: x for x in s["rows"]}
+    assert by[world["users"]["operator"]]["values"] == {"received": 2, "done": 0, "avg_hours": 24.0}
+    assert by[world["users"]["driver"]]["values"]["done"] == 1 and by[world["users"]["driver"]]["role"] == "driver"
+    rec = (await admin.get("/api/v1/stats/topics/req/drill", params={**p, "district_id": world["districts"]["a"],
+                                                                     "staff_id": world["users"]["operator"]})).json()
+    assert rec["level"] == "records" and {x["kind"] for x in rec["rows"]} == {"done", "failed"}
+    # manager — faqat o'z tumani
+    _, mgr = await _manager_a(world, client_factory, admin, ["stats.view"])
+    md = (await mgr.get("/api/v1/stats/topics/req", params=p)).json()
+    assert [x["district_id"] for x in md["districts"]] == [world["districts"]["a"]]
+    assert (await mgr.get("/api/v1/stats/topics/req", params={**p, "district_id": world["districts"]["b"]})).status_code == 403
+    assert (await mgr.get("/api/v1/stats/topics/req/drill", params={**p, "district_id": world["districts"]["b"]})).status_code == 403
+
+
+async def test_payments_topic_and_export(world, client_factory, sessionmaker):
+    today, acc_id = await _setup(world, sessionmaker)
+    acc = await client_factory("buxgalter")
+    p = {"period": "range", "from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
+    d = (await acc.get("/api/v1/stats/topics/pay", params=p)).json()
+    k = {x["key"]: x["value"] for x in d["kpis"]}
+    assert (k["paid"], k["count"], k["avg"], k["cancelled"], k["debt"]) == (600_000, 1, 600_000, 1, 900_000)
+    assert [x["district_id"] for x in d["districts"]] == [world["districts"]["a"]]  # buxgalter — o'z tumani
+    assert sum(next(x for x in d["charts"]["aging"])["parts"]) == 900_000
+    assert d["charts"]["top_debtors"][0]["value"] == 900_000 and d["charts"]["source"] == [{"key": "import", "value": 600_000, "count": 1}]
+    s = (await acc.get("/api/v1/stats/topics/pay/drill", params={**p, "district_id": world["districts"]["a"]})).json()
+    assert s["rows"][0]["values"] == {"count": 1, "sum": 600_000, "imported": 1, "cancelled": 1}
+    rec = (await acc.get("/api/v1/stats/topics/pay/drill", params={**p, "district_id": world["districts"]["a"], "staff_id": acc_id})).json()
+    assert sorted((x["doc_no"], x["cancelled"]) for x in rec["rows"]) == [("P-1", False), ("P-2", True)]
+    r = await acc.get("/api/v1/stats/topics/pay/export", params=p)
+    assert r.status_code == 200
+    wb = load_workbook(io.BytesIO(r.content))
+    assert wb.sheetnames == ["Ko'rsatkichlar", "Tumanlar"] and wb["Ko'rsatkichlar"]["B4"].value == 600_000

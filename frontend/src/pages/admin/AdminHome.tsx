@@ -74,6 +74,7 @@ export function AdminHome() {
   const tabs = TABS.filter((x) => (x === "companies" ? statsOnly : x === "customers" ? !statsOnly : true))
     .filter((x) => x === "situation" ? role === "admin" || role === "manager" || role === "accountant"  // o'z tumanlari
       : x === "gpswatch" ? role === "admin" || role === "manager"  // GPS nazorat (PR-G3) — manager o'z tumanlari
+      : x === "stats" ? statsOnly || can("stats.view")  // Statistika v3: legal — Murojaatlar, buxgalter — Tushum (o'z mavzulari)
       : TAB_PERM[x] === "admin" ? role === "admin" : (TAB_PERM[x] as string[]).some(can));
   const [newContract, setNewContract] = useState(false);
   const loc = useLocation();
@@ -81,7 +82,8 @@ export function AdminHome() {
   const situation = useSituation();
   // "#companies" (legal/buxgalter) ↔ "#customers" (admin/manager) — ikkalasi ham «Korxonalar»
   const hash = loc.hash === "#companies" && !statsOnly ? "#customers" : loc.hash === "#customers" && statsOnly ? "#companies" : loc.hash;
-  const tab: TabId | undefined = tabs.find((x) => hash === `#${x}`) ?? tabs[0];
+  // Legal/buxgalter uchun Statistika — qo'shimcha; kirganda avvalgidek ish bo'limi ochiladi
+  const tab: TabId | undefined = tabs.find((x) => hash === `#${x}`) ?? (statsOnly ? tabs.find((x) => x !== "stats") : undefined) ?? tabs[0];
   const [regions, setRegions] = useState<Region[]>([]);
   const [districts, setDistricts] = useState<District[]>([]);
 

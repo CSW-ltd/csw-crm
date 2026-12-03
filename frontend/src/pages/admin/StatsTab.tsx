@@ -1,242 +1,347 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Box, Button, ButtonBase, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup,
-  Typography, useColorScheme } from "@mui/material";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
+  TableHead, TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { statsApi, type StatDetail, type StatMetric, type StatPeriod } from "@/api/endpoints";
+import PersonIcon from "@mui/icons-material/Person";
+import { Link as RouterLink } from "react-router-dom";
+import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import { formatDateTime } from "@/lib/format";
-import type { StatMetrics, Stats } from "@/types";
+import type { StatDistrictRow, StatDrill, StatKpi, StatPeriod3, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUnit } from "@/types";
 import type { RefData } from "./AdminHome";
-import { usePersisted } from "@/hooks/usePersisted";
-
-const METRICS: StatMetric[] = ["received", "repeat", "pending", "overdue", "done", "not_done"];
-const SHARE: Partial<Record<StatMetric, keyof StatMetrics>> = { done: "done_share", not_done: "not_done_share" };
-
-// Ranglar (dataviz palitrasi): bitta seriya — brend rangi; tarkib — kategorial 1–3 (CVD-xavfsiz),
-// "Bajarilgan" tarkibi — holat ranglari (yorliq va % bilan, rang yolg'iz ma'no tashimaydi).
-const COLORS = {
-  light: { series: "#1d6b4f", grid: "#e4e7e3", axis: "#52514e", surface: "#ffffff", cat: ["#2a78d6", "#eb6834", "#1baf7a"] },
-  dark: { series: "#4fbf8c", grid: "#2c342f", axis: "#c3c2b7", surface: "#1a211d", cat: ["#3987e5", "#d95926", "#199e70"] },
-};
-const STATUS = { on_time: "#0ca30c", late: "#fab219", suspect: "#ec835a" } as Record<string, string>;
-
-function useReducedMotion() {
-  const [r, setR] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-  useEffect(() => {
-    const m = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    const on = () => setR(m.matches);
-    m?.addEventListener?.("change", on);
-    return () => m?.removeEventListener?.("change", on);
-  }, []);
-  return r;
-}
-
-/** Son 0 dan qiymatgacha "sanab" chiqadi (statistik animatsiya); kamaytirilgan harakat sozlamasida darhol. */
-function CountUp({ value, reduced }: { value: number; reduced: boolean }) {
-  const [v, setV] = useState(reduced ? value : 0);
-  const from = useRef(0);
-  useEffect(() => {
-    if (reduced) { setV(value); return; }
-    const start = performance.now(), a = from.current, dur = 800;
-    let raf = 0;
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / dur), e = 1 - Math.pow(1 - p, 3);
-      setV(Math.round(a + (value - a) * e));
-      if (p < 1) raf = requestAnimationFrame(tick); else from.current = value;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [value, reduced]);
-  return <>{v}</>;
-}
-
-function ChartCard({ id, title, subtitle, chart, table }: { id: string; title: string; subtitle?: string; chart: ReactNode; table: ReactNode }) {
-  const { t } = useI18n();
-  const [view, setView] = usePersisted<"chart" | "table">("stats.view", "chart");
-  return (
-    <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }} id={id}>
-      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1} sx={{ mb: 1 }}>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="subtitle1" fontWeight={600}>{title}</Typography>
-          {subtitle && <Typography variant="caption" color="text.secondary">{subtitle}</Typography>}
-        </Box>
-        <ToggleButtonGroup size="small" exclusive value={view} onChange={(_e, v) => v && setView(v)}>
-          <ToggleButton value="chart" sx={{ px: 1.25, py: 0.25 }}>{t("st_chart")}</ToggleButton>
-          <ToggleButton value="table" sx={{ px: 1.25, py: 0.25 }}>{t("st_table")}</ToggleButton>
-        </ToggleButtonGroup>
-      </Stack>
-      {view === "chart" ? <Box sx={{ height: 260 }}>{chart}</Box> : <Box sx={{ maxHeight: 260, overflow: "auto" }}>{table}</Box>}
-    </Paper>
-  );
-}
-
-function SimpleTable({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
-  return (
-    <Table size="small" stickyHeader>
-      <TableHead><TableRow>{head.map((h, i) => <TableCell key={h} align={i ? "right" : "left"}>{h}</TableCell>)}</TableRow></TableHead>
-      <TableBody>{rows.map((r, i) => <TableRow key={i}>{r.map((c, j) =>
-        <TableCell key={j} align={j ? "right" : "left"} sx={{ fontVariantNumeric: "tabular-nums" }}>{c}</TableCell>)}</TableRow>)}</TableBody>
-    </Table>
-  );
-}
 
 /**
- * Statistika: davr × ko'rsatkich. Kartochka bosilsa to'rtala diagramma faqat shu ko'rsatkich bo'yicha chiziladi:
- * Area (dinamika), Pie (tarkib), Histogramma (bajarilish vaqti), Bar (tumanlar). Har biri jadval ko'rinishiga o'tadi;
- * Excel/PDF — tanlangan davr va ko'rsatkich bo'yicha.
+ * Admin Statistika — mavzular bo'yicha (wireframe v3, S1): yuqorida mavzular orolchasi, KPI'lar (oldingi davrga solishtirish),
+ * grafiklar va jadval Tuman → Xodim → Yozuv. S1: Murojaatlar va Tushum; qolgan mavzular «tez orada».
+ * «Xodimlar bo'yicha ko'rish» — S5.
  */
-export function StatsTab(_: RefData) {
+const TOPIC_COLOR: Record<StatTopic, string> = { cov: "#2e7d32", pay: "#8d5b00", tex: "#37474f", wrk: "#00838f", ident: "#5e35b1", req: "#6a1b9a" };
+const PERIODS: StatPeriod3[] = ["today", "week", "month", "year", "range"];
+// Tumanlar jadvali ustunlari (kalit — KPI nomi bilan bir xil bo'lsa, KPI bosilganda shu ustun bo'yicha tartiblanadi)
+const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
+  req: [["received", "cnt"], ["done", "cnt"], ["pending", "cnt"], ["overdue", "cnt"], ["repeat", "pct"]],
+  pay: [["paid", "som"], ["count", "cnt"], ["collection", "pct"], ["debt", "som"]],
+};
+const SCOLS: Partial<Record<StatTopic, [string, StatUnit | "h"][]>> = {
+  req: [["received", "cnt"], ["done", "cnt"], ["avg_hours", "h"]],
+  pay: [["count", "cnt"], ["sum", "som"], ["imported", "cnt"], ["cancelled", "cnt"]],
+};
+const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled"]);
+const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
+const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
+const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
+const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
+const dt = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
+
+export function StatsTab({ districts: allDistricts }: RefData) {
   const { t, tErr } = useI18n();
-  const { mode, systemMode } = useColorScheme();
-  const c = COLORS[(mode === "system" ? systemMode : mode) === "dark" ? "dark" : "light"];
-  const reduced = useReducedMotion();
-  const [period, setPeriod] = usePersisted<StatPeriod>("stats.period", "today");
-  const [metric, setMetric] = usePersisted<StatMetric>("stats.metric", "received");
-  const [data, setData] = useState<Stats | null>(null);
-  const [detail, setDetail] = useState<StatDetail | null>(null);
-  const [exporting, setExporting] = useState<"" | "xlsx" | "pdf">("");
-  const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
+  const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
+  const [topics, setTopics] = useState<{ key: StatTopic; ready: boolean }[] | null>(null);
+  const [topic, setTopic] = useState<StatTopic>("req");
+  const [period, setPeriod] = useState<StatPeriod3>("month");
+  const [range, setRange] = useState<[string, string]>([todayIso().slice(0, 8) + "01", todayIso()]);
+  const [district, setDistrict] = useState<number | "">("");
+  const [data, setData] = useState<StatTopicData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [sortKey, setSortKey] = useState<string | null>(null);
+  const [drill, setDrill] = useState<{ d: StatDistrictRow | null; s: StatStaffRow | null }>({ d: null, s: null });
+  const [drillData, setDrillData] = useState<StatDrill | null>(null);
+  const [exporting, setExporting] = useState(false);
 
-  useEffect(() => { statsApi.summary(period).then(setData).catch(fail); /* eslint-disable-next-line */ }, [period]);
-  useEffect(() => { statsApi.detail(period, metric).then(setDetail).catch(fail); /* eslint-disable-next-line */ }, [period, metric]);
+  const fmt = useCallback((v: number | null | undefined, unit: StatUnit | "h"): string => {
+    if (v == null) return "—";
+    if (unit === "pct") return `${v}%`;
+    if (unit === "day") return `${v} ${t("st3_u_day")}`;
+    if (unit === "h") return String(v);
+    if (unit === "som") {
+      const a = Math.abs(v);
+      return a >= 1e9 ? `${(v / 1e9).toFixed(2)} ${t("st3_u_mlrd")}` : a >= 1e6 ? `${(v / 1e6).toFixed(1)} ${t("st3_u_mln")}` : Math.round(v).toLocaleString("ru-RU");
+    }
+    return Math.round(v).toLocaleString("ru-RU");
+  }, [t]);
 
-  const label = (m: StatMetric) => t(`st_${m}` as MessageKey);
-  const anim = { isAnimationActive: !reduced, animationDuration: 900, animationEasing: "ease-out" as const };
-  const axis = { stroke: c.axis, fontSize: 12, tickLine: false, axisLine: false };
-  const tooltip = { contentStyle: { background: c.surface, border: `1px solid ${c.grid}`, borderRadius: 8, fontSize: 13 },
-    labelStyle: { color: c.axis }, cursor: { fill: c.grid, opacity: 0.4 } };
-  const comp = useMemo(() => (detail?.composition ?? []).map((x, i) => ({
-    name: t(`cmp_${x.key}` as MessageKey), value: x.value, key: x.key, fill: metric === "done" ? STATUS[x.key] : c.cat[i % 3] })), [detail, metric, c, t]);
-  const compTotal = comp.reduce((s, x) => s + x.value, 0);
-  const districts = useMemo(() => [...(detail?.districts ?? [])].sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)), [detail]);
-  // diagrammalar yangi ma'lumot kelganda qaytadan animatsiya bilan chiziladi (eski ma'lumot yangi kalit bilan chizilmasin)
-  const key = detail ? `${detail.period}-${detail.metric}` : "";
+  useEffect(() => {
+    topicsApi.list().then((r) => {
+      setTopics(r.topics);
+      const first = r.topics.find((x) => x.ready);
+      if (first && !r.topics.some((x) => x.key === topic && x.ready)) setTopic(first.key);
+    }).catch(fail);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const doExport = async (format: "xlsx" | "pdf") => {
-    setExporting(format);
-    try { await statsApi.export(period, metric, format); } catch (e) { fail(e); } finally { setExporting(""); }
+  const q: StatQuery = useMemo(() => ({ period, ...(period === "range" ? { from: range[0], to: range[1] } : {}),
+    ...(district !== "" ? { district_id: district } : {}) }), [period, range, district]);
+  const ready = !!topics?.some((x) => x.key === topic && x.ready);
+
+  useEffect(() => {
+    setDrill({ d: null, s: null });
+    setDrillData(null);
+    if (!ready) { setData(null); return; }
+    setLoading(true);
+    topicsApi.get(topic, q).then(setData).catch((e) => { setData(null); fail(e); }).finally(() => setLoading(false));
+  }, [topic, q, ready, fail]);
+
+  // Tuman tanlangan bo'lsa jadval darhol o'sha tumanning xodimlariga o'tadi
+  useEffect(() => {
+    if (district !== "" && data?.districts.length === 1 && !drill.d) setDrill({ d: data.districts[0], s: null });
+  }, [district, data, drill.d]);
+
+  useEffect(() => {
+    if (!drill.d || !ready) { setDrillData(null); return; }
+    topicsApi.drill(topic, { ...q, district_id: drill.d.district_id, ...(drill.s ? { staff_id: drill.s.user_id } : {}) })
+      .then(setDrillData).catch(fail);
+  }, [drill, topic, q, ready, fail]);
+
+  const doExport = async () => {
+    setExporting(true);
+    try { await topicsApi.export(topic, q); } catch (e) { fail(e); } finally { setExporting(false); }
   };
 
+  if (!topics) return <CircularProgress size={24} />;
+  const lead = data?.kpis[0];
+  const districtOpts = allDistricts.length ? allDistricts : (data?.districts ?? []).map((d) => ({ id: d.district_id, name: d.name }));
+
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems={{ md: "center" }} justifyContent="space-between">
-        <ToggleButtonGroup size="small" exclusive value={period} onChange={(_e, v: StatPeriod | null) => v && setPeriod(v)} id="st-period">
-          {(["today", "last5", "last10", "month"] as const).map((p) => <ToggleButton key={p} value={p} sx={{ px: 2 }}>{t(`p_${p}` as MessageKey)}</ToggleButton>)}
+    <Stack spacing={2} id="stats-topics">
+      {/* filtrlar */}
+      <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+        <ToggleButtonGroup size="small" exclusive value={period} onChange={(_, v: StatPeriod3 | null) => v && setPeriod(v)} id="stats-period">
+          {PERIODS.map((p) => <ToggleButton key={p} value={p} sx={{ px: 1.5 }}>{t(`st3_p_${p}` as MessageKey)}</ToggleButton>)}
         </ToggleButtonGroup>
-        <Stack direction="row" spacing={1} alignItems="center">
-          {data && <Typography variant="body2" color="text.secondary" sx={{ mr: 1 }}>{t("st_since", { d: formatDateTime(new Date(data.since + "Z")) })}</Typography>}
-          <Button id="st-export-xlsx" size="small" variant="outlined" startIcon={<DownloadIcon />} disabled={!!exporting} onClick={() => doExport("xlsx")}>Excel</Button>
-          <Button id="st-export-pdf" size="small" variant="outlined" startIcon={<DownloadIcon />} disabled={!!exporting} onClick={() => doExport("pdf")}>PDF</Button>
-        </Stack>
+        {period === "range" && <>
+          <TextField size="small" type="date" value={range[0]} onChange={(e) => setRange([e.target.value, range[1]])} inputProps={{ max: range[1] }} />
+          <Typography>—</Typography>
+          <TextField size="small" type="date" value={range[1]} onChange={(e) => setRange([range[0], e.target.value])} inputProps={{ min: range[0], max: todayIso() }} />
+        </>}
+        <TextField select size="small" value={district === "" ? "" : String(district)} sx={{ minWidth: 200 }} id="stats-district"
+          onChange={(e) => setDistrict(e.target.value === "" ? "" : Number(e.target.value))} SelectProps={{ displayEmpty: true }}>
+          <MenuItem value="">{t("st3_all_districts")}</MenuItem>
+          {districtOpts.map((d) => <MenuItem key={d.id} value={String(d.id)}>{d.name}</MenuItem>)}
+        </TextField>
+        <Box sx={{ flex: 1 }} />
+        <Tooltip title={t("st3_by_staff_soon")}><span>
+          <Button variant="outlined" startIcon={<PersonIcon />} disabled sx={{ borderWidth: 2, "&.Mui-disabled": { borderWidth: 2 } }}>{t("st3_by_staff")}</Button>
+        </span></Tooltip>
+        <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doExport} disabled={!ready || exporting}>Excel</Button>
       </Stack>
 
-
-
-      <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr 1fr", sm: "repeat(3, 1fr)", lg: "repeat(6, 1fr)" } }}>
-        {METRICS.map((m) => {
-          const active = m === metric, share = SHARE[m];
-          return (
-            <ButtonBase key={m} data-metric={m} onClick={() => setMetric(m)} focusRipple aria-pressed={active}
-              sx={{ display: "block", textAlign: "left", p: 2, borderRadius: 2, border: 1.5, bgcolor: "background.paper",
-                borderColor: active ? "primary.main" : "divider", boxShadow: active ? "0 0 0 1px var(--mui-palette-primary-main) inset" : "none",
-                "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 } }}>
-              <Typography component="p" sx={{ fontSize: 30, fontWeight: 600, lineHeight: 1.1, fontVariantNumeric: "tabular-nums" }}>
-                {data ? <CountUp value={data.total[m]} reduced={reduced} /> : "—"}
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{label(m)}</Typography>
-              {share && data && <Typography variant="caption" color="text.secondary">{t("st_share", { p: data.total[share] })}</Typography>}
-            </ButtonBase>
-          );
-        })}
+      {/* mavzular orolchasi */}
+      <Box sx={{ position: "sticky", top: 72, zIndex: 3, display: "flex", justifyContent: "center", py: 0.5 }}>
+        <Stack direction="row" spacing={0.5} id="stats-island" sx={{ bgcolor: "#111a22", borderRadius: 999, p: 0.75, overflowX: "auto", maxWidth: "100%",
+          boxShadow: "0 6px 18px rgba(0,0,0,.18)" }}>
+          {topics.map((x) => {
+            const on = x.key === topic;
+            return <Box key={x.key} component="button" type="button" data-topic={x.key} onClick={() => { setTopic(x.key); setSortKey(null); }}
+              sx={{ border: 0, cursor: "pointer", borderRadius: 999, px: on ? 2.25 : 1.75, py: 0.9, display: "flex", alignItems: "center", gap: 1,
+                whiteSpace: "nowrap", font: "inherit", fontSize: 14, bgcolor: on ? "#fff" : "transparent", color: on ? "#111" : x.ready ? "#c8d1d9" : "#6b7782",
+                fontWeight: on ? 700 : 500, transition: "all .2s" }}>
+              <Box component="i" sx={{ width: 9, height: 9, borderRadius: "50%", bgcolor: TOPIC_COLOR[x.key], opacity: x.ready ? 1 : 0.5 }} />
+              {t(`st3_t_${x.key}` as MessageKey)}
+              {on && lead && <Box component="span" sx={{ fontFamily: "monospace", fontSize: 12, bgcolor: "#e8eff8", color: "primary.main", px: 1, borderRadius: 999 }}>
+                {fmt(lead.value, lead.unit)}</Box>}
+              {!x.ready && <Box component="span" sx={{ fontSize: 10.5, border: 1, borderColor: "#6b7782", px: 0.75, borderRadius: 999 }}>{t("st3_soon")}</Box>}
+            </Box>;
+          })}
+        </Stack>
       </Box>
-      <Typography variant="caption" color="text.secondary">{t("st_click_hint")}</Typography>
 
-      {data && <Paper variant="outlined" sx={{ p: 2 }}>
-        <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>{t("st_all_table")}</Typography>
-        <Box sx={{ overflowX: "auto" }}>
-          <Table size="small" id="st-table">
-            <TableHead><TableRow>
-              <TableCell>{t("district")}</TableCell>
-              {METRICS.map((m) => <TableCell key={m} align="right" sx={{ fontWeight: m === metric ? 700 : 400 }}>{label(m)}</TableCell>)}
-            </TableRow></TableHead>
-            <TableBody>
-              {[...data.districts, { ...data.total, district_id: 0, name: t("st_total") }].map((r) => (
-                <TableRow key={r.district_id} sx={r.district_id === 0 ? { "& td": { fontWeight: 700 } } : undefined}>
-                  <TableCell>{r.name}</TableCell>
-                  {METRICS.map((m) => <TableCell key={m} align="right" sx={{ fontVariantNumeric: "tabular-nums" }}>
-                    {r[m]}{SHARE[m] && <Typography component="span" variant="caption" color="text.secondary"> {r[SHARE[m]!]}%</Typography>}
-                  </TableCell>)}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+      {!ready ? <Alert severity="info">{t("st3_soon_body")}</Alert> : !data ? <CircularProgress size={24} /> : <Box sx={{ opacity: loading ? 0.55 : 1, transition: "opacity .2s" }}>
+        <Stack direction="row" alignItems="baseline" spacing={1.5} sx={{ mb: 1.5 }}>
+          <Typography variant="h6" sx={{ color: TOPIC_COLOR[topic], fontWeight: 800 }}>{t(`st3_t_${topic}` as MessageKey)}</Typography>
+          <Typography variant="body2" color="text.secondary">{dmy(data.from)} — {dmy(data.to)}</Typography>
+        </Stack>
+        <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(3, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" }, mb: 2 }}>
+          {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
+            onClick={() => setSortKey(DCOLS[topic]?.some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>
-      </Paper>}
-
-      {detail && <Box key={key} sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" } }}>
-        <ChartCard id="st-area" title={t("st_area_title", { metric: label(metric) })}
-          subtitle={t(detail.granularity === "hour" ? "st_by_hour" : "st_by_day")}
-          chart={<ResponsiveContainer>
-            <AreaChart data={detail.series} margin={{ top: 8, right: 8, bottom: 0, left: -4 }}>
-              <defs><linearGradient id="st-fill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={c.series} stopOpacity={0.35} /><stop offset="100%" stopColor={c.series} stopOpacity={0.02} />
-              </linearGradient></defs>
-              <CartesianGrid vertical={false} stroke={c.grid} />
-              <XAxis dataKey="label" {...axis} minTickGap={12} />
-              <YAxis allowDecimals={false} {...axis} width={40} />
-              <Tooltip {...tooltip} cursor={{ stroke: c.axis, strokeDasharray: "3 3" }} formatter={(v: number) => [v, label(metric)]} />
-              <Area type="monotone" dataKey="value" stroke={c.series} strokeWidth={2} fill="url(#st-fill)" dot={false}
-                activeDot={{ r: 5, stroke: c.surface, strokeWidth: 2 }} {...anim} />
-            </AreaChart>
-          </ResponsiveContainer>}
-          table={<SimpleTable head={[t(detail.granularity === "hour" ? "st_hour" : "date"), label(metric)]}
-            rows={detail.series.map((p) => [p.label, p.value])} />} />
-
-        <ChartCard id="st-pie" title={t("st_pie_title", { metric: label(metric) })} subtitle={t("st_total_n", { n: compTotal })}
-          chart={compTotal === 0 ? <Stack sx={{ height: "100%" }} alignItems="center" justifyContent="center"><Typography color="text.secondary">{t("st_no_data")}</Typography></Stack>
-            : <ResponsiveContainer>
-              <PieChart>
-                <Pie data={comp} dataKey="value" nameKey="name" innerRadius="45%" outerRadius="80%" paddingAngle={0} stroke={c.surface} strokeWidth={2}
-                  label={({ percent }) => percent > 0 ? `${Math.round(percent * 100)}%` : ""} labelLine={false} {...anim}>
-                  {comp.map((x) => <Cell key={x.key} fill={x.fill} />)}
-                </Pie>
-                <Tooltip {...tooltip} formatter={(v: number, n: string) => [`${v} (${compTotal ? Math.round((100 * v) / compTotal) : 0}%)`, n]} />
-                <Legend verticalAlign="bottom" iconType="circle" wrapperStyle={{ fontSize: 13 }} />
-              </PieChart>
-            </ResponsiveContainer>}
-          table={<SimpleTable head={[t("st_category"), t("st_count"), "%"]}
-            rows={comp.map((x) => [x.name, x.value, compTotal ? Math.round((100 * x.value) / compTotal) : 0])} />} />
-
-        <ChartCard id="st-hist" title={t("st_hist_title", { metric: label(metric) })} subtitle={t("st_hist_hint")}
-          chart={<ResponsiveContainer>
-            <BarChart data={detail.histogram} margin={{ top: 8, right: 8, bottom: 0, left: -4 }} barCategoryGap={2}>
-              <CartesianGrid vertical={false} stroke={c.grid} />
-              <XAxis dataKey="bucket" {...axis} tickFormatter={(b) => `${b} ${t("st_h")}`} />
-              <YAxis allowDecimals={false} {...axis} width={40} />
-              <Tooltip {...tooltip} labelFormatter={(b) => `${b} ${t("st_h")}`} formatter={(v: number) => [v, label(metric)]} />
-              <Bar dataKey="value" fill={c.series} radius={[4, 4, 0, 0]} {...anim} />
-            </BarChart>
-          </ResponsiveContainer>}
-          table={<SimpleTable head={[t("st_hours"), label(metric)]} rows={detail.histogram.map((h) => [`${h.bucket} ${t("st_h")}`, h.value])} />} />
-
-        <ChartCard id="st-bar" title={t("st_by_district", { metric: label(metric) })}
-          chart={<ResponsiveContainer>
-            <BarChart data={districts} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 8 }} barCategoryGap={2}>
-              <CartesianGrid horizontal={false} stroke={c.grid} />
-              <XAxis type="number" allowDecimals={false} {...axis} />
-              <YAxis type="category" dataKey="name" {...axis} width={150} interval={0} tick={{ fontSize: 11, fill: c.axis }} />
-              <Tooltip {...tooltip} formatter={(v: number) => [v, label(metric)]} />
-              <Bar dataKey="value" fill={c.series} radius={[0, 4, 4, 0]} label={{ position: "right", fontSize: 11, fill: c.axis }} {...anim} />
-            </BarChart>
-          </ResponsiveContainer>}
-          table={<SimpleTable head={[t("district"), label(metric)]} rows={districts.map((d) => [d.name, d.value])} />} />
+        <Charts topic={topic} data={data} fmt={fmt} />
+        <Paper variant="outlined" sx={{ p: 1.5, mt: 2 }}>
+          <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
+            onAll={() => { setDistrict(""); setDrill({ d: null, s: null }); }} />
+        </Paper>
       </Box>}
-
-
     </Stack>
   );
+}
+
+type Fmt = (v: number | null | undefined, unit: StatUnit | "h") => string;
+
+function KpiCard({ k, lead, sel, fmt, data, onClick }: { k: StatKpi; lead: boolean; sel: boolean; fmt: Fmt; data: StatTopicData; onClick: () => void }) {
+  const { t } = useI18n();
+  const d = k.value != null && k.prev != null && k.prev !== 0 ? Math.round(((k.value - k.prev) / Math.abs(k.prev)) * 1000) / 10 : null;
+  const good = d == null || d === 0 ? null : (d > 0) === k.good_up;
+  return (
+    <Tooltip title={t("st3_prev_was", { from: dmy(data.prev_from), to: dmy(data.prev_to), v: fmt(k.prev, k.unit) })}>
+      <Paper variant="outlined" onClick={onClick} data-kpi={k.key} sx={{ p: 1.25, cursor: "pointer", bgcolor: lead ? "#e8eff8" : undefined,
+        borderColor: sel ? "primary.main" : lead ? "transparent" : "divider", outline: sel ? "2px solid" : "none", outlineColor: "primary.main",
+        "&:hover": { borderColor: "primary.main" } }}>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>{t(`st3_k_${k.key}` as MessageKey)}</Typography>
+        <Typography sx={{ fontFamily: "ui-monospace, monospace", fontSize: 22, fontWeight: 700, color: lead ? "primary.main" : undefined }}>
+          {fmt(k.value, k.unit)}{k.unit === "som" && k.value != null && <Box component="span" sx={{ fontSize: 12, color: "text.secondary", fontWeight: 400 }}> {t("st3_u_som")}</Box>}</Typography>
+        <Typography variant="caption" sx={{ color: good == null ? "text.secondary" : good ? "success.main" : "error.main" }}>
+          {d == null ? "—" : `${d > 0 ? "▲ +" : d < 0 ? "▼ " : ""}${d}%`} <Box component="span" sx={{ color: "text.secondary" }}>{t("st3_vs_prev")}</Box>
+        </Typography>
+      </Paper>
+    </Tooltip>
+  );
+}
+
+function Card({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
+  return <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }} id={id}><Typography sx={{ fontWeight: 700, mb: 1 }}>{title}</Typography>{children}</Paper>;
+}
+
+function LineChart({ s, color, fmt, unit }: { s: StatTopicData["series"]; color: string; fmt: Fmt; unit: StatUnit }) {
+  const { t } = useI18n();
+  const W = 640, H = 190, n = s.cur.length;
+  const mx = Math.max(1, ...s.cur, ...s.prev.map((x) => x ?? 0));
+  const x = (i: number) => 36 + (n <= 1 ? (W - 46) / 2 : (i / (n - 1)) * (W - 46));
+  const y = (v: number) => H - 22 - (v / mx) * (H - 36);
+  const pts = (arr: (number | null)[]) => arr.map((v, i) => (v == null ? null : `${x(i)},${y(v)}`)).filter(Boolean).join(" ");
+  const step = Math.max(1, Math.ceil(n / 8));
+  return <Box>
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={t("st3_cur")}>
+      {[0, 0.5, 1].map((f) => <g key={f}><line x1={36} x2={W - 10} y1={y(mx * f)} y2={y(mx * f)} stroke="#e3e7eb" />
+        <text x={32} y={y(mx * f) + 3} fontSize={10} fill="#889" textAnchor="end">{fmt(mx * f, unit === "som" ? "som" : "cnt")}</text></g>)}
+      {s.labels.map((l, i) => i % step === 0 && <text key={i} x={x(i)} y={H - 6} fontSize={10} fill="#889" textAnchor="middle">{l}</text>)}
+      <polyline points={pts(s.prev)} fill="none" stroke="#9aa5a0" strokeWidth={2} strokeDasharray="5 4" />
+      <polyline points={pts(s.cur)} fill="none" stroke={color} strokeWidth={2.4} />
+      {s.cur.map((v, i) => <circle key={i} cx={x(i)} cy={y(v)} r={n > 40 ? 0 : 2.5} fill={color}><title>{`${s.labels[i]}: ${fmt(v, unit)}`}</title></circle>)}
+    </svg>
+    <Stack direction="row" spacing={2} sx={{ fontSize: 12, color: "text.secondary" }}>
+      <span><Box component="i" sx={{ display: "inline-block", width: 12, height: 3, bgcolor: color, mr: 0.5, verticalAlign: "middle" }} />{t("st3_cur")}</span>
+      <span><Box component="i" sx={{ display: "inline-block", width: 12, height: 3, bgcolor: "#9aa5a0", mr: 0.5, verticalAlign: "middle" }} />{t("st3_prevp")}</span>
+    </Stack>
+  </Box>;
+}
+
+function StackBars({ rows, parts, colors, fmt, unit }: { rows: { name: string; parts: number[] }[]; parts: string[]; colors: string[]; fmt: Fmt; unit: StatUnit }) {
+  const { t } = useI18n();
+  if (!rows.some((r) => r.parts.some((p) => p > 0))) return <Typography variant="body2" color="text.secondary">{t("st3_empty")}</Typography>;
+  return <Stack spacing={0.75}>
+    {rows.map((r) => { const tot = r.parts.reduce((a, b) => a + b, 0);
+      return <Box key={r.name} sx={{ display: "grid", gridTemplateColumns: "150px 1fr 80px", gap: 1, alignItems: "center", fontSize: 13 }}>
+        <Typography noWrap sx={{ fontSize: 13 }}>{r.name}</Typography>
+        <Box sx={{ height: 14, bgcolor: "#eef1f4", borderRadius: 1, overflow: "hidden", display: "flex" }}>
+          {r.parts.map((p, i) => p > 0 && <Tooltip key={i} title={`${parts[i]}: ${fmt(p, unit)}`}><Box sx={{ width: `${(p / (tot || 1)) * 100}%`, bgcolor: colors[i] }} /></Tooltip>)}
+        </Box>
+        <Typography sx={{ fontSize: 13, fontFamily: "monospace", textAlign: "right" }}>{fmt(tot, unit)}</Typography>
+      </Box>; })}
+    <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" sx={{ fontSize: 12, color: "text.secondary", pt: 0.5 }}>
+      {parts.map((p, i) => <span key={p}><Box component="i" sx={{ display: "inline-block", width: 12, height: 10, borderRadius: 0.5, bgcolor: colors[i], mr: 0.5, verticalAlign: -1 }} />{p}</span>)}
+    </Stack>
+  </Stack>;
+}
+
+function Bars({ items, color, fmt, unit }: { items: { label: string; value: number }[]; color: string; fmt: Fmt; unit: StatUnit }) {
+  return <StackBars rows={items.map((x) => ({ name: x.label, parts: [x.value] }))} parts={[""]} colors={[color]} fmt={fmt} unit={unit} />;
+}
+
+function Charts({ topic, data, fmt }: { topic: StatTopic; data: StatTopicData; fmt: Fmt }) {
+  const { t } = useI18n();
+  const c = data.charts, color = TOPIC_COLOR[topic];
+  const grid2 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, mb: 1.5 };
+  const grid3 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "repeat(3, 1fr)" } };
+  const k = (p: string, x: string) => t(`${p}${x}` as MessageKey);
+  if (topic === "req") return <>
+    <Box sx={grid2}>
+      <Card title={t("st3_c_req_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_status")}><StackBars rows={c.status ?? []} parts={["done", "progress", "overdue", "failed"].map((x) => k("st3_s_", x))} colors={SEG} fmt={fmt} unit="cnt" /></Card>
+    </Box>
+    <Box sx={grid3}>
+      <Card title={t("st3_c_source")}><Bars items={(c.source ?? []).map((x) => ({ label: k("src_", x.key), value: x.value }))} color={color} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_close")}><Bars items={(c.close ?? []).map((x) => ({ label: k("st3_b_", x.key), value: x.value }))} color={color} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_fail")}><Bars items={(c.fail ?? []).map((x) => ({ label: k("st3_f_", x.key), value: x.value }))} color="#d93a30" fmt={fmt} unit="cnt" /></Card>
+    </Box>
+  </>;
+  return <>
+    <Box sx={grid2}>
+      <Card title={t("st3_c_pay_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="som" /></Card>
+      <Card title={t("st3_c_aging")}><StackBars rows={c.aging ?? []} parts={["le30", "d31_60", "d61_90", "gt90"].map((x) => k("st3_a_", x))} colors={AGING} fmt={fmt} unit="som" /></Card>
+    </Box>
+    <Box sx={{ ...grid3, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" } }}>
+      <Card title={t("st3_c_paysrc")}><Bars items={(c.source ?? []).map((x) => ({ label: `${k("st3_ps_", x.key)} (${x.count ?? 0})`, value: x.value }))} color={color} fmt={fmt} unit="som" /></Card>
+      <Card title={t("st3_c_top")}>{c.top_debtors?.length ? <Table size="small"><TableBody>
+        {c.top_debtors.map((x) => <TableRow key={x.customer_id}><TableCell><Link component={RouterLink} to={`/admin/korxona/${x.customer_id}`}>{x.name}</Link></TableCell>
+          <TableCell align="right" sx={{ fontFamily: "monospace" }}>{fmt(x.value, "som")}</TableCell></TableRow>)}
+      </TableBody></Table> : <Typography variant="body2" color="text.secondary">{t("st3_empty")}</Typography>}</Card>
+    </Box>
+  </>;
+}
+
+function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll }: {
+  topic: StatTopic; data: StatTopicData; drill: { d: StatDistrictRow | null; s: StatStaffRow | null };
+  setDrill: (v: { d: StatDistrictRow | null; s: StatStaffRow | null }) => void; drillData: StatDrill | null; sortKey: string | null; fmt: Fmt; onAll: () => void }) {
+  const { t } = useI18n();
+  const [sort, setSort] = useState<{ key: string; asc: boolean } | null>(null);
+  useEffect(() => { if (sortKey) setSort({ key: sortKey, asc: !BAD_UP.has(sortKey) }); }, [sortKey]);
+  const dcols = DCOLS[topic] ?? [], scols = SCOLS[topic] ?? [];
+  const color = TOPIC_COLOR[topic];
+  const hint = !drill.d ? t("st3_hint_d") : !drill.s ? t("st3_hint_s") : t("st3_hint_r");
+  const crumbs = <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+    <Breadcrumbs sx={{ flex: 1, fontSize: 14 }}>
+      {drill.d ? <Link component="button" onClick={onAll}>{t("st3_all_districts")}</Link> : <Typography fontWeight={700} fontSize={14}>{t("st3_all_districts")}</Typography>}
+      {drill.d && (drill.s ? <Link component="button" onClick={() => setDrill({ d: drill.d, s: null })}>{drill.d.name}</Link>
+        : <Typography fontWeight={700} fontSize={14}>{drill.d.name}</Typography>)}
+      {drill.s && <Typography fontWeight={700} fontSize={14}>{drill.s.name}</Typography>}
+    </Breadcrumbs>
+    <Typography variant="caption" color="text.secondary">{hint}</Typography>
+  </Stack>;
+  const head = (key: string, label: string) => <TableCell align="right" sortDirection={sort?.key === key ? (sort.asc ? "asc" : "desc") : false}>
+    <TableSortLabel active={sort?.key === key} direction={sort?.key === key && !sort.asc ? "desc" : "asc"}
+      onClick={() => setSort((s) => ({ key, asc: s?.key === key ? !s.asc : true }))}>{label}</TableSortLabel></TableCell>;
+  const order = <T,>(rows: T[], val: (r: T) => number | string | null) => !sort ? rows : [...rows].sort((a, b) => {
+    const p = val(a), q = val(b); const c = p == null ? 1 : q == null ? -1 : p < q ? -1 : p > q ? 1 : 0; return sort.asc ? c : -c; });
+  const sx = { "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" } };
+
+  if (!drill.d) {
+    const rows = order(data.districts, (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
+    return <>{crumbs}<TableContainer><Table size="small" sx={sx} id="stats-districts">
+      <TableHead><TableRow><TableCell><TableSortLabel active={sort?.key === "name"} direction={sort?.key === "name" && !sort.asc ? "desc" : "asc"}
+        onClick={() => setSort((s) => ({ key: "name", asc: s?.key === "name" ? !s.asc : true }))}>{t("st3_district")}</TableSortLabel></TableCell>
+        {dcols.map(([k]) => head(k, t(`st3_k_${k}` as MessageKey)))}<TableCell>{t("st3_trend8")}</TableCell></TableRow></TableHead>
+      <TableBody>{rows.map((r) => { const mx = Math.max(1, ...r.trend);
+        return <TableRow key={r.district_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ d: r, s: null })} data-row={r.name}>
+          <TableCell sx={{ fontWeight: 600, color: "primary.main" }}>{r.name}</TableCell>
+          {dcols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace", bgcolor: sort?.key === k ? alpha(color, 0.06) : undefined }}>{fmt(r.values[k], u)}</TableCell>)}
+          <TableCell><Stack direction="row" spacing={0.3} alignItems="flex-end" sx={{ height: 20 }}>
+            {r.trend.map((v, i) => <Box key={i} sx={{ width: 6, height: Math.max(1, (v / mx) * 20), bgcolor: color, opacity: 0.8, borderRadius: 0.3 }} />)}</Stack></TableCell>
+        </TableRow>; })}</TableBody></Table></TableContainer></>;
+  }
+  if (!drillData) return <>{crumbs}<CircularProgress size={20} /></>;
+  if (drillData.level === "staff") {
+    const rows = order(drillData.rows as StatStaffRow[], (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
+    return <>{crumbs}{!rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
+      <TableContainer><Table size="small" sx={sx} id="stats-staff"><TableHead><TableRow><TableCell>{t("st3_staff")}</TableCell><TableCell>{t("st3_role")}</TableCell>
+        {scols.map(([k]) => head(k, t(`st3_sc_${k}` as MessageKey)))}</TableRow></TableHead>
+        <TableBody>{rows.map((r) => <TableRow key={r.user_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ d: drill.d, s: r })} data-row={r.name}>
+          <TableCell sx={{ fontWeight: 600, color: "primary.main" }}>{r.name}</TableCell>
+          <TableCell>{r.role ? t(`r_${r.role}` as MessageKey) : "—"}</TableCell>
+          {scols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.values[k], u)}</TableCell>)}
+        </TableRow>)}</TableBody></Table></TableContainer>}</>;
+  }
+  const recs = drillData.rows as StatRecord[];
+  const company = (r: StatRecord) => <Link component={RouterLink} to={`/admin/korxona/${r.customer_id}`}>{String(r.customer)}</Link>;
+  const KIND_COLOR: Record<string, "success" | "warning" | "error" | "default"> = { done: "success", progress: "warning", overdue: "error", failed: "default" };
+  return <>{crumbs}{!recs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
+    <TableContainer><Table size="small" sx={sx} id="stats-records">
+      {topic === "req" ? <>
+        <TableHead><TableRow>{["number", "customer", "created", "status", "finished", "as"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+        <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
+          <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>
+          <TableCell>{dt(r.created_at as string)}</TableCell>
+          <TableCell><Chip size="small" color={KIND_COLOR[String(r.kind)]} label={t(`st3_s_${r.kind}` as MessageKey)} /></TableCell>
+          <TableCell>{dt(r.finished_at as string | null)}</TableCell><TableCell>{t(`st3_as_${r.as}` as MessageKey)}</TableCell>
+        </TableRow>)}</TableBody></> : <>
+        <TableHead><TableRow>{["doc", "customer", "paid_on", "amount", "source", "status"].map((c) => <TableCell key={c} align={c === "amount" ? "right" : undefined}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+        <TableBody>{recs.map((r) => <TableRow key={String(r.id)} sx={{ opacity: r.cancelled ? 0.6 : 1 }}>
+          <TableCell sx={{ fontFamily: "monospace" }}>{String(r.doc_no ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>
+          <TableCell>{dmy(String(r.paid_on))}</TableCell><TableCell align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.amount as number, "som")}</TableCell>
+          <TableCell>{t(`st3_ps_${r.source}` as MessageKey)}</TableCell>
+          <TableCell><Chip size="small" color={r.cancelled ? "error" : "success"} variant="outlined" label={t(r.cancelled ? "st3_r_cancelled" : "st3_r_active")} /></TableCell>
+        </TableRow>)}</TableBody></>}
+    </Table></TableContainer>}
+    {recs.length >= (drillData.limit ?? Infinity) && <Typography variant="caption" color="text.secondary">{t("st3_limit", { n: drillData.limit ?? 0 })}</Typography>}
+  </>;
 }
