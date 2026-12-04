@@ -62,6 +62,7 @@ async def login(body: LoginIn, request: Request, response: Response, db: AsyncSe
     user = await auth_service.login(db, body.username, body.password, request.headers.get("host"))
     if auth_service.mfa_required(user):
         raise mfa_service.challenge(user)
+    await auth_service.touch(db, user, True)
     return _issue(request, response, user)
 
 
@@ -73,6 +74,7 @@ async def mfa_setup(body: MfaTokenIn, request: Request, db: AsyncSession = DB):
 @router.post("/2fa/enable", response_model=MfaEnableOut)
 async def mfa_enable(body: MfaCodeIn, request: Request, response: Response, db: AsyncSession = DB):
     user, codes = await mfa_service.enable(db, body.mfa_token, body.code, request.headers.get("host"))
+    await auth_service.touch(db, user, True)
     out = _issue(request, response, user)
     return MfaEnableOut(**out.model_dump(), backup_codes=codes)
 
@@ -80,6 +82,7 @@ async def mfa_enable(body: MfaCodeIn, request: Request, response: Response, db: 
 @router.post("/2fa/verify", response_model=LoginOut)
 async def mfa_verify(body: MfaCodeIn, request: Request, response: Response, db: AsyncSession = DB):
     user = await mfa_service.verify(db, body.mfa_token, body.code, request.headers.get("host"))
+    await auth_service.touch(db, user, True)
     return _issue(request, response, user)
 
 
@@ -94,6 +97,7 @@ async def refresh(request: Request, response: Response, body: RefreshIn | None =
     if auth_service.mfa_required(user) and not user.totp_enabled:
         raise AppError(401, "not_authenticated", "Sessiya tugadi, qayta kiring")
     check_portal(request.headers.get("host"), user.role.value)
+    await auth_service.touch(db, user, False)
     return _issue(request, response, user)
 
 

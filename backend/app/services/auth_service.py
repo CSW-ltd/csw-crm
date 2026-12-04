@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,10 +7,27 @@ from app.core.errors import AppError
 from app.core.portals import check_portal
 from app.core.security import hash_password, verify_password
 from app.db.base import utcnow
-from app.models import User
+from app.models import User, UserLogin
 from app.models.enums import Role, SituationLevel
 from app.repositories import users as users_repo
 from app.services import situation
+
+
+async def touch(db: AsyncSession, user: User, login: bool) -> None:
+    """Statistika «Ishchilar»: xodimning bugungi (Toshkent) kuni — login / 2FA (login=True) yoki sessiya yangilanishi. Commit qiladi."""
+    now = utcnow()
+    day = now.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=5))).date()
+    vals = {"user_id": user.id, "day": day, "first_at": now, "last_at": now, "logins": int(login)}
+    if db.bind.dialect.name == "mysql":
+        from sqlalchemy.dialects.mysql import insert
+        q = insert(UserLogin).values(**vals)
+        q = q.on_duplicate_key_update(last_at=q.inserted.last_at, logins=UserLogin.logins + int(login))
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+        q = insert(UserLogin).values(**vals).on_conflict_do_update(
+            index_elements=["user_id", "day"], set_={"last_at": now, "logins": UserLogin.logins + int(login)})
+    await db.execute(q)
+    await db.commit()
 
 
 def mfa_required(user: User) -> bool:

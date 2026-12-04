@@ -1,7 +1,7 @@
 """Admin Statistika — mavzular bo'yicha (wireframe v3, 2026-12-03).
 
 Mavzular: cov (Qamrov), pay (Tushum), ctr (Shartnomalar), tex (Texnika), wrk (Ishchilar), ident (Abonentlar identifikatsiyasi),
-req (Murojaatlar). S1 — req va pay, S1b — ctr, S2 — tex (services/stats_tex), S3 — cov (services/stats_cov) tayyor; qolganlari «tez orada» (S4). Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
+req (Murojaatlar). S1 — req va pay, S1b — ctr, S2 — tex (services/stats_tex), S3 — cov (services/stats_cov), S4 — wrk, ident (services/stats_wrk, stats_ident) — hammasi tayyor. Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
 grafik ma'lumotlari, viloyatlar va tumanlar jadvali (8 haftalik trend bilan) va drill-down: Viloyat → Tuman → Xodim → Yozuv.
 Viloyat qatori — o'z tumanlari ma'lumotidan qayta hisoblanadi (foiz va o'rtachalar qo'shilmaydi, to'g'ri hisoblanadi).
 
@@ -25,7 +25,7 @@ from app.services import oked as okd
 
 TASHKENT = timezone(timedelta(hours=5))
 TOPICS = ("cov", "pay", "ctr", "tex", "wrk", "ident", "req")
-READY = frozenset({"cov", "req", "pay", "ctr", "tex"})
+READY = frozenset({"cov", "req", "pay", "ctr", "tex", "wrk", "ident"})
 ROLE_TOPICS: dict[Role, tuple[str, ...]] = {Role.legal: ("ctr", "req"), Role.accountant: ("pay", "ident")}
 PERIODS = ("today", "week", "month", "year", "range")
 MAX_RANGE_DAYS = 400
@@ -703,9 +703,9 @@ async def topic(db: AsyncSession, user: User, key: str, period: str, d_from: dat
     if key == "tex":
         from app.services import stats_tex
         body = await stats_tex.topic(db, scope, w, now, sys.modules[__name__])
-    elif key == "cov":
-        from app.services import stats_cov
-        body = await stats_cov.topic(db, scope, w, now, sys.modules[__name__])
+    elif key in ("cov", "wrk", "ident"):
+        mod = _mod(key)
+        body = await mod.topic(db, scope, w, now, sys.modules[__name__])
     else:
         body = await {"req": _req_topic, "pay": _pay_topic, "ctr": _ctr_topic}[key](db, scope, w, now)
     return {"topic": key, "period": period, "from": w.d0.isoformat(), "to": (w.d1 - timedelta(days=1)).isoformat(),
@@ -723,6 +723,11 @@ async def tex_agent_file(db: AsyncSession, user: User, period: str, d_from: date
     ds = sorted(dist, key=lambda u: (order.get(u.region_id, 0), u.name))
     day = w.d1 - timedelta(days=1)
     return await texnika_view.export_month(db, [(u.id, u.name) for u in ds], day), day
+
+
+def _mod(key: str):
+    from app.services import stats_cov, stats_ident, stats_wrk
+    return {"cov": stats_cov, "wrk": stats_wrk, "ident": stats_ident}[key]
 
 
 async def cov_agent_file(db: AsyncSession, user: User, period: str, d_from: date | None = None, d_to: date | None = None,
@@ -754,6 +759,11 @@ async def drill(db: AsyncSession, user: User, key: str, period: str, district_id
             return {"level": "staff", "sub": sub, "rows": await stats_cov.staff(db, district_id, w, sub, now)}
         return {"level": "records", "sub": sub, "rows": await stats_cov.records(db, district_id, staff_id, w, sub, now, RECORDS_LIMIT),
                 "limit": RECORDS_LIMIT}
+    if key in ("wrk", "ident"):  # Tuman → xodimlar → amallar / korxonalar
+        mod, h = _mod(key), sys.modules[__name__]
+        if staff_id is None:
+            return {"level": "staff", "rows": await mod.staff(db, district_id, w, h)}
+        return {"level": "records", "rows": await mod.records(db, district_id, staff_id, w, h, RECORDS_LIMIT), "limit": RECORDS_LIMIT}
     if key == "tex":  # Tuman → mashinalar («Жами») → mashina kunlari (kunlik varaq); staff_id — mashina
         from app.services import stats_tex
         if staff_id is None:

@@ -512,19 +512,20 @@ export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[];
 export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>; trend: number[] }
 export interface StatRegionRow { region_id: number; name: string; districts: number; values: Record<string, number | null>; trend: number[] }
 export interface StatTopicData { topic: StatTopic; period: StatPeriod3; from: string; to: string; prev_from: string; prev_to: string;
-  checkpoints?: string[]; kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[]; regions: StatRegionRow[];
+  checkpoints?: string[]; roles?: string[]; kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[]; regions: StatRegionRow[];
   charts: { status?: { name: string; parts: number[] }[]; source?: { key: string; value: number; count?: number }[];
     close?: { key: string; value: number }[]; fail?: { key: string; value: number }[]; aging?: { name: string; parts: number[] }[];
     top_debtors?: { customer_id: number; name: string; value: number }[];
     type?: { key: string; value: number }[]; fleet?: { name: string; parts: number[] }[]; top?: { key: string; value: number; km: number }[]; balance?: { name: string; parts: number[] }[]; plan?: { name: string; parts: number[] }[];
     mfy?: { name: string; parts: number[] }[]; obj?: { name: string; parts: number[] }[];
+    roles?: { name: string; parts: number[] }[]; loc?: { name: string; parts: number[] }[]; pid?: { name: string; parts: number[] }[];
     oked?: StatOked | null } }
 export interface StatOkedRow { key: number | string; total: number; contracted: number }
 export interface StatOked { total: number; contracted: number; idle: number; pct: number | null; sectors: StatOkedRow[]; sections: StatOkedRow[] }
 export interface StatUncovered { total: number; limit: number; rows: { id: number; district: string; stir: string; name: string; oked: string | null;
   sector: number | null; address: string | null; phone: string | null; director: string | null; employees: number | null }[] }
 export interface StatStaffRow { user_id: number; name: string; role: string | null; model?: string | null; values: Record<string, number | null>;
-  week?: string | null; left_ids?: string; fast_ids?: string }
+  week?: string | null; left_ids?: string; fast_ids?: string; last?: string | null }
 export type StatRecord = Record<string, string | number | boolean | null | { since: string | null; days: number | null } | unknown[]>;
 export type StatCovSub = "mfy" | "msp" | "kon";
 export interface StatDrill { level: "staff" | "records"; sub?: StatCovSub; rows: (StatStaffRow | StatRecord)[]; limit?: number }

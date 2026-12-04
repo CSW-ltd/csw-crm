@@ -26,7 +26,14 @@ KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilm
        "c_out": "МФЙ ҳудудидан ташқари вақт", "c_in": "МФЙ ҳудудида вақт",
        **{f"{k}_{o}": f"{t}: {n}" for k, t in (("msp", "МСП"), ("kon", "Контейнер")) for o, n in (
            ("plan", "Режада"), ("done", "Борилди"), ("other", "Бошқа техника борди"), ("missed", "Борилмади"),
-           ("extra", "Режада йўқ борилган"), ("pct", "Бажарилиш %"))}}
+           ("extra", "Режада йўқ борилган"), ("pct", "Бажарилиш %"))},
+       # Ishchilar
+       "staff": "Xodimlar (faol)", "logged": "Tizimga kirgan, %", "shifts": "Haydovchi smenalari", "late": "Smenani kech ochgan",
+       "actions": "Amallar",
+       # Abonentlar identifikatsiyasi
+       "abon": "Abonentlar (amaldagi shartnoma)", "contracts": "Amaldagi shartnomalar", "loc_pct": "Joylashuv tasdiqlangan, %",
+       "loc_pending": "Joylashuv kutilmoqda", "loc_none": "Joylashuvsiz", "loc_confirmed": "Davrda tasdiqlangan",
+       "loc_changed": "Joylashuv o'zgartirilgan", "pid_pct": "Platforma ID kiritilgan, %", "pid_missing": "Platforma ID'siz shartnomalar"}
 DUR = {"t_total", "t_stop", "t_motor", "t_move", "t_idle", "trip_time", "stop_t", "c_out", "c_in"}
 
 

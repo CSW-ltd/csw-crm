@@ -27,11 +27,16 @@ const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
   pay: [["paid", "som"], ["count", "cnt"], ["collection", "pct"], ["debt", "som"]],
   ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["expiring", "cnt"], ["debit", "som"], ["credit", "som"], ["plan_pct", "pct"],
     ["coverage", "pct"], ["uncovered", "cnt"]],
+  wrk: [["staff", "cnt"], ["logged", "pct"], ["shifts", "cnt"], ["late", "cnt"], ["actions", "cnt"]],
+  ident: [["abon", "cnt"], ["loc_pct", "pct"], ["loc_pending", "cnt"], ["loc_none", "cnt"], ["loc_confirmed", "cnt"], ["loc_changed", "cnt"],
+    ["contracts", "cnt"], ["pid_pct", "pct"], ["pid_missing", "cnt"]],
 };
 const SCOLS: Partial<Record<StatTopic, [string, StatUnit | "h"][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["avg_hours", "h"]],
   pay: [["count", "cnt"], ["sum", "som"], ["imported", "cnt"], ["cancelled", "cnt"]],
   ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["returned", "cnt"], ["approve_days", "day"]],
+  wrk: [["days", "cnt"], ["actions", "cnt"], ["shifts", "cnt"], ["late", "cnt"]],
+  ident: [["confirmed", "cnt"], ["changed", "cnt"], ["pid", "cnt"]],
 };
 // Texnika — agent Excel'i ustunlari (stats_tex.KPIS / JAMI tartibida)
 const TEX_K: [string, StatUnit][] = [["went_avg", "n1"], ["idle_avg", "n1"], ["days", "cnt"], ["km", "km"], ["poligon", "cnt"], ["gaz", "cnt"],
@@ -62,7 +67,7 @@ function kLabel(t: T, key: string, cps: string[] = []): string {
   if (ob) return `${ob[1] === "msp" ? "МСП" : t("obj_kind_kon")}: ${t(OBJ_LABEL[ob[2] as (typeof OBJ_K)[number]])}`;
   return t(`st3_k_${key}` as MessageKey);
 }
-const BAD_UP = new Set(["c_left", "c_fast", "c_out", "msp_other", "msp_missed", "kon_other", "kon_missed", "overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered", "idle_avg", "t_stop",
+const BAD_UP = new Set(["late", "loc_pending", "loc_none", "loc_changed", "pid_missing", "c_left", "c_fast", "c_out", "msp_other", "msp_missed", "kon_other", "kon_missed", "overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered", "idle_avg", "t_stop",
   "t_idle", "stop_n", "stop_t", "speed_n", "sp1", "sp2", "sp3", "stuck", "stuck_max", "nogps"]);
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
@@ -293,6 +298,20 @@ function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTo
   const grid2 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, mb: 1.5 };
   const grid3 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "repeat(3, 1fr)" } };
   const k = (p: string, x: string) => t(`${p}${x}` as MessageKey);
+  if (topic === "wrk") return <Box sx={grid2}>
+    <Card title={t("st3_c_wrk_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
+    <Card title={t("st3_c_wrk_roles")}><StackBars rows={c.roles ?? []} parts={(data.roles ?? []).map((r) => t(`r_${r}` as MessageKey))}
+      colors={["#1a4e8a", "#00796b", "#8d5b00", "#b71c1c", "#6a1b9a", "#2e7d32"]} fmt={fmt} unit="cnt" /></Card>
+  </Box>;
+  if (topic === "ident") return <>
+    <Box sx={grid2}>
+      <Card title={t("st3_c_ident_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_ident_loc")}><StackBars rows={c.loc ?? []} parts={["confirmed", "pending", "none"].map((x) => k("st3_i_loc_", x))}
+        colors={[SEG[0], SEG[1], SEG[2]]} fmt={fmt} unit="cnt" /></Card>
+    </Box>
+    <Card title={t("st3_c_ident_pid")}><StackBars rows={c.pid ?? []} parts={[t("st3_k_pid_pct"), t("st3_k_pid_missing")]} colors={[SEG[0], SEG[2]]} fmt={fmt} unit="cnt" />
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>{t("st3_i_hint")}</Typography></Card>
+  </>;
   if (topic === "cov") return <Box sx={grid2}>
     <Card title={t("st3_c_cov_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="pct" /></Card>
     <Stack spacing={1.5}>
@@ -436,6 +455,39 @@ function TexDays({ recs, fmt }: { recs: StatRecord[]; fmt: Fmt }) {
   </>;
 }
 
+/** Xodim → amallar: shartnoma tarixi, murojaat holatlari, Vaziyat hodisalari va smenalar. */
+function WrkRecs({ recs, company }: { recs: StatRecord[]; company: (r: StatRecord) => ReactNode }) {
+  const { t } = useI18n();
+  const act = (r: StatRecord) => r.src === "contract" ? t(`ce_ev_${r.action}` as MessageKey) : r.src === "request" ? t(`s_${r.action}` as MessageKey)
+    : r.src === "situation" ? t(`k_${r.action}` as MessageKey) : t(`st3_w_${r.action}` as MessageKey);
+  return <>
+    <TableHead><TableRow>{["at", "src", "action", "ref"].map((c) => <TableCell key={c}>{t(`st3_w_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+    <TableBody>{recs.map((r) => <TableRow key={String(r.id)} data-src={String(r.src)}>
+      <TableCell sx={{ whiteSpace: "nowrap" }}>{dt(String(r.at))}</TableCell>
+      <TableCell><Chip size="small" variant="outlined" color={r.action === "late" ? "error" : "default"} label={t(`st3_w_${r.src}` as MessageKey)} /></TableCell>
+      <TableCell>{act(r)}</TableCell>
+      <TableCell>{r.src !== "situation" && r.customer_id ? <>{String(r.ref ?? "")} · {company({ ...r, customer: t("st3_i_customer") })}</> : String(r.ref ?? "")}</TableCell>
+    </TableRow>)}</TableBody>
+  </>;
+}
+
+/** Xodim → korxonalar: joylashuvni tasdiqlagani / o'zgartirgani, Platforma ID bilan tuzgani. */
+function IdentRecs({ recs, company }: { recs: StatRecord[]; company: (r: StatRecord) => ReactNode }) {
+  const { t } = useI18n();
+  const LOC: Record<string, "success" | "warning" | "default"> = { confirmed: "success", pending: "warning", none: "default" };
+  return <>
+    <TableHead><TableRow>{["customer", "number", "loc", "as"].map((c) => <TableCell key={c}>{t(`st3_i_${c}` as MessageKey)}</TableCell>)}
+      <TableCell>Platforma ID</TableCell><TableCell>{t("st3_w_at")}</TableCell></TableRow></TableHead>
+    <TableBody>{recs.map((r) => <TableRow key={String(r.id)} data-as={String(r.as)}>
+      <TableCell>{company(r)}</TableCell><TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? "—")}</TableCell>
+      <TableCell><Chip size="small" color={LOC[String(r.loc)] ?? "default"} label={t(`st3_i_loc_${r.loc}` as MessageKey)} /></TableCell>
+      <TableCell>{t(`st3_sc_${r.as}` as MessageKey)}</TableCell>
+      <TableCell sx={{ fontFamily: "monospace" }}>{String(r.platform_id ?? "—")}</TableCell>
+      <TableCell sx={{ whiteSpace: "nowrap" }}>{dt(r.at as string | null)}</TableCell>
+    </TableRow>)}</TableBody>
+  </>;
+}
+
 /** MFY → kunlar: agentning «Соатлик» qatorlari (B texnika, C МФЙ — sarlavhada, birinchi kirish, Кечаги якун, nazorat soatlari,
  * Кунлик қамров, ташқари / ичида вақт). Bir kunda bir necha texnika bo'lsa — kun ustunlari birlashtiriladi. */
 function CovDays({ recs, fmt, cps }: { recs: StatRecord[]; fmt: Fmt; cps: string[] }) {
@@ -498,7 +550,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const multi = data.regions.length > 1;
   const region = drill.r ?? (multi ? null : data.regions[0] ?? null);
   const atRegions = multi && !drill.r && !drill.d;
-  const hint = atRegions ? t("st3_hint_reg") : !drill.d ? t("st3_hint_d") : !drill.s ? t(cov ? "st3_cov_hint_m" : "st3_hint_s") : t("st3_hint_r");
+  const hint = atRegions ? t("st3_hint_reg") : !drill.d ? t("st3_hint_d") : !drill.s ? t(cov ? "st3_cov_hint_m" : topic === "wrk" ? "st3_hint_w" : "st3_hint_s") : t("st3_hint_r");
   const crumb = (label: string, active: boolean, go: () => void) => active ? <Link component="button" onClick={go}>{label}</Link>
     : <Typography fontWeight={700} fontSize={14}>{label}</Typography>;
   const crumbs = <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
@@ -564,11 +616,13 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
     const rows = order(drillData.rows as StatStaffRow[], (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
     return <>{crumbs}{!rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
       <TableContainer><Table size="small" sx={sx} id="stats-staff"><TableHead><TableRow><TableCell>{t(topic === "tex" ? "st3_vehicle" : "st3_staff")}</TableCell><TableCell>{t(topic === "tex" ? "st3_model" : "st3_role")}</TableCell>
-        {scols.map(([k]) => head(k, t(`${topic === "tex" ? (k === "stuck" ? "st3_j_" : "st3_k_") : "st3_sc_"}${k}` as MessageKey)))}</TableRow></TableHead>
+        {scols.map(([k]) => head(k, t(`${topic === "tex" ? (k === "stuck" ? "st3_j_" : "st3_k_") : "st3_sc_"}${k}` as MessageKey)))}
+        {topic === "wrk" && <TableCell>{t("st3_sc_last")}</TableCell>}</TableRow></TableHead>
         <TableBody>{rows.map((r) => <TableRow key={r.user_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ r: drill.r, d: drill.d, s: r })} data-row={r.name}>
           <TableCell sx={{ fontWeight: 600, color: "primary.main" }}>{r.name}</TableCell>
           <TableCell>{topic === "tex" ? r.model ?? "—" : r.role ? t(`r_${r.role}` as MessageKey) : "—"}</TableCell>
           {scols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.values[k], u)}</TableCell>)}
+          {topic === "wrk" && <TableCell sx={{ whiteSpace: "nowrap" }}>{dt(r.last ?? null)}</TableCell>}
         </TableRow>)}</TableBody></Table></TableContainer>}</>;
   }
   const recs = drillData.rows as StatRecord[];
@@ -578,7 +632,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   return <>{crumbs}{!recs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
     <TableContainer><Table size="small" sx={sx} id="stats-records">
       {topic === "tex" ? <TexDays recs={recs} fmt={fmt} /> : cov ? (sub === "mfy" ? <CovDays recs={recs} fmt={fmt} cps={data.checkpoints ?? []} />
-        : <ObjDays recs={recs} />) : topic === "ctr" ? <>
+        : <ObjDays recs={recs} />) : topic === "wrk" ? <WrkRecs recs={recs} company={company} /> : topic === "ident" ? <IdentRecs recs={recs} company={company} /> : topic === "ctr" ? <>
         <TableHead><TableRow>{["ctr_number", "customer", "day", "type", "status", "valid_to"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
         <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
           <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>

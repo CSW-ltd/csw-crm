@@ -67,8 +67,8 @@ async def test_access_and_requests_topic(world, client_factory, sessionmaker):
     assert [t["key"] for t in (await acc.get("/api/v1/stats/topics")).json()["topics"]] == ["pay", "ident"]
     assert (await gps.get("/api/v1/stats/topics")).status_code == 403
     assert (await legal.get("/api/v1/stats/topics/pay")).status_code == 403
-    r = await admin.get("/api/v1/stats/topics/wrk")
-    assert r.status_code == 422 and r.json()["error"]["code"] == "topic_not_ready"
+    r = await admin.get("/api/v1/stats/topics/xyz")  # S4 dan keyin hamma mavzu tayyor
+    assert r.status_code == 422 and r.json()["error"]["code"] == "bad_topic"
     assert (await admin.get("/api/v1/stats/topics/req", params={"period": "range", "from": "2026-03-10", "to": "2026-03-01"})).json()["error"]["code"] == "bad_range"
 
     p = {"period": "range", "from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
