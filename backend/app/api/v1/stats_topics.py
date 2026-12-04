@@ -39,9 +39,9 @@ async def topic(key: str, period: str = PERIOD, d_from: date | None = Query(None
 @router.get("/stats/topics/{key}/drill")
 async def drill(key: str, district_id: int, staff_id: int | None = None, period: str = PERIOD,
                 d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
-                user: User = Viewer, db: AsyncSession = DB) -> dict:
-    """Tuman → xodimlar; staff_id bilan — xodimning yozuvlari."""
-    return await svc.drill(db, user, key, period, district_id, staff_id, d_from, d_to)
+                sub: str = Query("mfy", pattern="^(mfy|msp|kon)$"), user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """Tuman → xodimlar; staff_id bilan — xodimning yozuvlari. Qamrov: sub — mfy | msp | kon."""
+    return await svc.drill(db, user, key, period, district_id, staff_id, d_from, d_to, sub=sub)
 
 
 @router.get("/stats/topics/tex/agent-export")
@@ -51,6 +51,15 @@ async def tex_agent_export(period: str = PERIOD, d_from: date | None = Query(Non
     content, day = await svc.tex_agent_file(db, user, period, d_from, d_to, district_id)
     return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="texnika-{day:%Y-%m}.xlsx"'})
+
+
+@router.get("/stats/topics/cov/agent-export")
+async def cov_agent_export(period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                           district_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> Response:
+    """Qamrov oylik fayllari — Windows agenti formatida (MFY, МСП, konteyner), doiradagi har tuman uchun, zip."""
+    content, day = await svc.cov_agent_file(db, user, period, d_from, d_to, district_id)
+    return Response(content, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="qamrov-{day:%Y-%m}.zip"'})
 
 
 @router.get("/stats/topics/{key}/export")

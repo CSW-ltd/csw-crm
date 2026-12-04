@@ -265,10 +265,10 @@ export const topicsApi = {
   get: (key: StatTopic, q: StatQuery) => api.get<StatTopicData>(`/stats/topics/${key}`, { params: q }).then((r) => r.data),
   uncovered: (q: { district_id?: number; sector?: number; section?: string }) =>
     api.get<StatUncovered>("/stats/topics/ctr/uncovered", { params: q }).then((r) => r.data),
-  drill: (key: StatTopic, q: StatQuery & { district_id: number; staff_id?: number }) =>
+  drill: (key: StatTopic, q: StatQuery & { district_id: number; staff_id?: number; sub?: string }) =>
     api.get<StatDrill>(`/stats/topics/${key}/drill`, { params: q }).then((r) => r.data),
-  /** Texnika — Windows agenti formatidagi oylik fayl (doiradagi barcha tumanlar). */
-  agentExport: (q: StatQuery) => topicsApi.export("tex", q, "/stats/topics/tex/agent-export"),
+  /** Windows agenti formatidagi oylik fayl: Texnika — bitta xlsx, Qamrov — zip (doiradagi barcha tumanlar). */
+  agentExport: (q: StatQuery, key: "tex" | "cov" = "tex") => topicsApi.export(key, q, `/stats/topics/${key}/agent-export`),
   export: async (key: StatTopic, q: StatQuery, path?: string) => {
     const r = await api.get<Blob>(path ?? `/stats/topics/${key}/export`, { params: q, responseType: "blob", timeout: 300_000 });
     const name = /filename="([^"]+)"/.exec(r.headers["content-disposition"] ?? "")?.[1] ?? `statistika-${key}.xlsx`;

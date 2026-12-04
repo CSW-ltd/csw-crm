@@ -1,7 +1,7 @@
 """Admin Statistika — mavzular bo'yicha (wireframe v3, 2026-12-03).
 
 Mavzular: cov (Qamrov), pay (Tushum), ctr (Shartnomalar), tex (Texnika), wrk (Ishchilar), ident (Abonentlar identifikatsiyasi),
-req (Murojaatlar). S1 — req va pay, S1b — ctr, S2 — tex (services/stats_tex) tayyor; qolganlari «tez orada» (S3–S4). Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
+req (Murojaatlar). S1 — req va pay, S1b — ctr, S2 — tex (services/stats_tex), S3 — cov (services/stats_cov) tayyor; qolganlari «tez orada» (S4). Har mavzu: KPI'lar (oldingi teng davrga solishtirish bilan),
 grafik ma'lumotlari, viloyatlar va tumanlar jadvali (8 haftalik trend bilan) va drill-down: Viloyat → Tuman → Xodim → Yozuv.
 Viloyat qatori — o'z tumanlari ma'lumotidan qayta hisoblanadi (foiz va o'rtachalar qo'shilmaydi, to'g'ri hisoblanadi).
 
@@ -25,7 +25,7 @@ from app.services import oked as okd
 
 TASHKENT = timezone(timedelta(hours=5))
 TOPICS = ("cov", "pay", "ctr", "tex", "wrk", "ident", "req")
-READY = frozenset({"req", "pay", "ctr", "tex"})
+READY = frozenset({"cov", "req", "pay", "ctr", "tex"})
 ROLE_TOPICS: dict[Role, tuple[str, ...]] = {Role.legal: ("ctr", "req"), Role.accountant: ("pay", "ident")}
 PERIODS = ("today", "week", "month", "year", "range")
 MAX_RANGE_DAYS = 400
@@ -703,6 +703,9 @@ async def topic(db: AsyncSession, user: User, key: str, period: str, d_from: dat
     if key == "tex":
         from app.services import stats_tex
         body = await stats_tex.topic(db, scope, w, now, sys.modules[__name__])
+    elif key == "cov":
+        from app.services import stats_cov
+        body = await stats_cov.topic(db, scope, w, now, sys.modules[__name__])
     else:
         body = await {"req": _req_topic, "pay": _pay_topic, "ctr": _ctr_topic}[key](db, scope, w, now)
     return {"topic": key, "period": period, "from": w.d0.isoformat(), "to": (w.d1 - timedelta(days=1)).isoformat(),
@@ -722,13 +725,35 @@ async def tex_agent_file(db: AsyncSession, user: User, period: str, d_from: date
     return await texnika_view.export_month(db, [(u.id, u.name) for u in ds], day), day
 
 
+async def cov_agent_file(db: AsyncSession, user: User, period: str, d_from: date | None = None, d_to: date | None = None,
+                         district_id: int | None = None, now: datetime | None = None) -> tuple[bytes, date]:
+    """Qamrov — agent formatidagi oylik fayllar (davr oxiri kunining oyi) zip'da: har tuman MFY, МСП, konteyner."""
+    from app.services import stats_cov
+    _check(user, "cov")
+    now = now or utcnow()
+    w = window(period, d_from, d_to, now)
+    dist, regs = await _units(db, _scope(user, district_id))
+    order = {r.id: i for i, r in enumerate(regs)}
+    ds = sorted(dist, key=lambda u: (order.get(u.region_id, 0), u.name))
+    day = w.d1 - timedelta(days=1)
+    return await stats_cov.agent_zip(db, [(u.id, u.name) for u in ds], day, now), day
+
+
 async def drill(db: AsyncSession, user: User, key: str, period: str, district_id: int, staff_id: int | None = None,
-                d_from: date | None = None, d_to: date | None = None, now: datetime | None = None) -> dict:
-    """Tuman → xodimlar (staff_id yo'q) yoki xodim → yozuvlar."""
+                d_from: date | None = None, d_to: date | None = None, now: datetime | None = None, sub: str = "mfy") -> dict:
+    """Tuman → xodimlar (staff_id yo'q) yoki xodim → yozuvlar. Qamrov'da sub: mfy | msp | kon (staff_id — mahalla / obyekt)."""
     _check(user, key)
     now = now or utcnow()
     w = window(period, d_from, d_to, now)
     access.check_scope(user, district_id)
+    if key == "cov":
+        from app.services import stats_cov
+        if sub not in ("mfy", "msp", "kon"):
+            raise invalid("bad_sub", "sub: mfy, msp, kon")
+        if staff_id is None:
+            return {"level": "staff", "sub": sub, "rows": await stats_cov.staff(db, district_id, w, sub, now)}
+        return {"level": "records", "sub": sub, "rows": await stats_cov.records(db, district_id, staff_id, w, sub, now, RECORDS_LIMIT),
+                "limit": RECORDS_LIMIT}
     if key == "tex":  # Tuman → mashinalar («Жами») → mashina kunlari (kunlik varaq); staff_id — mashina
         from app.services import stats_tex
         if staff_id is None:

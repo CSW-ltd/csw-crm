@@ -1,0 +1,88 @@
+"""Statistika S3 «Qamrov» — faqat agent Excel'lari ko'rsatkichlari: MFY haftalik «Жами» (haftalar yig'indisi), «Соатлик»
+«Жами (туман)», МСП / konteyner infografikasi; Tuman → MFY / obyekt → kunlar; agent fayllari zip. Faqat sun'iy ma'lumot."""
+import io
+import zipfile
+from datetime import timedelta
+
+from openpyxl import load_workbook
+
+from app.gps import coverage
+from app.gps.live import LivePoller
+from app.models import GpsVisit, GpsVisitDay
+from tests.test_gps_coverage import MON, T, TUE, _setup, _track, fresh_mock, utc  # noqa: F401 — fixture
+
+P = {"period": "range", "from": MON.isoformat(), "to": TUE.isoformat()}
+
+
+async def _data(world, client_factory, sessionmaker):
+    admin = await client_factory("admin")
+    a, mid, msp, _ = await _setup(admin, sessionmaker, world)
+    _track()
+    runner = coverage.Runner(LivePoller(transport=T))
+    async with sessionmaker() as db:
+        await runner.run_day(db, a, MON, utc(TUE, 10, 10))
+    async with sessionmaker() as db:
+        await runner.run_day(db, a, TUE, utc(TUE + timedelta(days=1), 10, 10))
+    await runner.poller.close()
+    async with sessionmaker() as db:  # dushanba: rejadagi МСП-1 ga rejadagi mashina 5 daqiqa — Борилди
+        db.add_all([GpsVisit(district_id=a, day=MON, kind="msp", zone_name="Test МСП-1", unit_name="60 101 AB", object_id=msp,
+                             entered_at=utc(MON, 13, 0), exited_at=utc(MON, 13, 5), dur_s=300),
+                    GpsVisitDay(district_id=a, day=MON, final=True, visits=1, computed_at=utc(TUE, 7, 0))])
+        await db.commit()
+    return admin, a, mid, msp
+
+
+async def test_cov_topic_drill_and_zip(world, client_factory, sessionmaker):
+    admin, a, mid, msp = await _data(world, client_factory, sessionmaker)
+    legal = await client_factory("legal")
+    assert (await legal.get("/api/v1/stats/topics/cov", params=P)).status_code == 403
+    assert {x["key"]: x["ready"] for x in (await admin.get("/api/v1/stats/topics")).json()["topics"]}["cov"] is True
+
+    d = (await admin.get("/api/v1/stats/topics/cov", params=P)).json()
+    k = {x["key"]: x["value"] for x in d["kpis"]}
+    # haftalik «Жами»: 2 tayoqcha, ikkalasi o'tildi (dushanba 1, seshanba 2)
+    assert (k["c_pct"], k["c_sticks"], k["c_passed"], k["c_left"], k["c_fast"]) == (100.0, 2, 2, 0, 0)
+    # «Соатлик» «Жами (туман)»: kunlik 1/2 va 2/2 → 75%; kechagi yakun 0 va 1 → 25%; 09:00 — 0+1, 10:00 — 1+1 (seshanba 10:15 da) → 25%, 50%
+    assert (k["c_day"], k["c_y"], k["cp1"], k["cp2"]) == (75.0, 25.0, 25.0, 50.0)
+    assert k["c_in"] > 0 and k["c_out"] is not None
+    assert (k["msp_plan"], k["msp_done"], k["msp_other"], k["msp_missed"], k["msp_extra"], k["msp_pct"]) == (1, 1, 0, 0, 0, 100.0)
+    assert (k["kon_plan"], k["kon_pct"]) == (0, None)
+    assert [x["key"] for x in d["kpis"]][:6] == ["c_pct", "c_sticks", "c_passed", "c_left", "c_fast", "c_y"]
+    assert d["checkpoints"] == ["09:00", "10:00", "12:00", "15:00", "18:00"]
+    assert d["series"]["labels"] == ["09.03", "10.03"] and d["series"]["cur"] == [50.0, 100.0]
+    row = next(x for x in d["districts"] if x["district_id"] == a)
+    assert row["values"]["c_passed"] == 2 and row["trend"][-1] == 2
+    assert d["regions"][0]["values"]["c_pct"] == 100.0
+
+    # tuman → MFY'lar
+    s = (await admin.get("/api/v1/stats/topics/cov/drill", params={**P, "district_id": a})).json()
+    assert s["level"] == "staff" and s["sub"] == "mfy"
+    m = s["rows"][0]
+    assert (m["user_id"], m["name"], m["values"]["c_sticks"], m["values"]["c_pct"], m["values"]["c_day"]) == (mid, "Test MFY-1", 2, 100.0, 75.0)
+    assert m["left_ids"] == "" and m["week"] == MON.isoformat()
+    # MFY → «Соатлик» qatorlari (eng yangi birinchi)
+    r = (await admin.get("/api/v1/stats/topics/cov/drill", params={**P, "district_id": a, "staff_id": mid})).json()
+    assert [(x["day"], x["vehicle"], x["c_day"], x["c_y"]) for x in r["rows"]] == [
+        (TUE.isoformat(), "60 101 AB", 100.0, 50.0), (MON.isoformat(), "60 101 AB", 50.0, 0.0)]
+    assert r["rows"][1]["first_in"] == "09:30" and r["rows"][1]["cps"][:2] == [0.0, 50.0]
+    # МСП → obyektlar → kunlar
+    s = (await admin.get("/api/v1/stats/topics/cov/drill", params={**P, "district_id": a, "sub": "msp"})).json()
+    o = next(x for x in s["rows"] if x["user_id"] == msp)
+    assert o["values"] == {"plan": 1, "done": 1, "other": 0, "missed": 0, "extra": 0, "pct": 100.0}
+    r = (await admin.get("/api/v1/stats/topics/cov/drill", params={**P, "district_id": a, "sub": "msp", "staff_id": msp})).json()
+    assert [(x["day"], x["status"], x["served"]) for x in r["rows"]] == [(MON.isoformat(), "bordi", 1)]
+    assert r["rows"][0]["visits"][0]["in"] == "13:00"
+    assert (await admin.get("/api/v1/stats/topics/cov/drill", params={**P, "district_id": world["districts"]["b"],
+                                                                       "staff_id": mid})).status_code == 404
+    assert (await admin.get("/api/v1/stats/topics/cov/drill", params={**P, "district_id": a, "sub": "x"})).status_code == 422
+
+    # Excel (umumiy) — agent sarlavhalari bilan
+    x = await admin.get("/api/v1/stats/topics/cov/export", params=P)
+    ws = load_workbook(io.BytesIO(x.content))["Ko'rsatkichlar"]
+    assert ws["A4"].value == "МФЙ: Қамров даражаси %" and ws["A10"].value == "Қамров 09:00 гача %"
+    # agent fayllari zip: MFY va МСП (konteyner ro'yxati yo'q tumanda — faqat obyekt turlari bo'yicha)
+    z = await admin.get("/api/v1/stats/topics/cov/agent-export", params=P)
+    assert z.status_code == 200 and z.headers["content-disposition"].endswith('qamrov-2026-03.zip"')
+    names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+    assert any(n.endswith("қамрови.xlsx") and "МСП" not in n for n in names) and any("МСП қамрови" in n for n in names)
+    assert (await legal.get("/api/v1/stats/topics/cov/agent-export", params=P)).status_code == 403

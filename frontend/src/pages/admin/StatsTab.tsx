@@ -11,7 +11,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { VehiclesTab } from "./VehiclesTab";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit } from "@/types";
+import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit } from "@/types";
 import type { RefData } from "./AdminHome";
 
 /**
@@ -43,7 +43,26 @@ const TEX_J = ["days", "km", "poligon", "gaz", "t_total", "t_motor", "t_move", "
 const SUFFIX: Partial<Record<StatUnit, string>> = { som: "st3_u_som", km: "st3_u_km", l: "st3_u_l", kmh: "st3_u_kmh", dur: "st3_u_hm" };
 DCOLS.tex = TEX_K;
 SCOLS.tex = TEX_J.map((k) => [k, k === "stuck" ? "day" : TEX_K.find((x) => x[0] === k)![1]]);
-const BAD_UP = new Set(["overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered", "idle_avg", "t_stop",
+// Qamrov — agent Excel'lari: MFY haftalik «Жами», «Соатлик» «Жами (туман)» (nazorat soatlari sozlamadan), МСП / konteyner infografikasi
+const OBJ_K = ["plan", "done", "other", "missed", "extra", "pct"] as const;
+const covCols = (cps: string[] = []): [string, StatUnit][] => [["c_pct", "pct"], ["c_sticks", "cnt"], ["c_passed", "cnt"], ["c_left", "cnt"],
+  ["c_fast", "cnt"], ["c_y", "pct"], ...cps.map((_, i): [string, StatUnit] => [`cp${i + 1}`, "pct"]), ["c_day", "pct"], ["c_out", "dur"], ["c_in", "dur"],
+  ...(["msp", "kon"] as const).flatMap((k) => OBJ_K.map((o): [string, StatUnit] => [`${k}_${o}`, o === "pct" ? "pct" : "cnt"]))];
+const OBJ_LABEL: Record<(typeof OBJ_K)[number], MessageKey> = { plan: "obj_k_plan", done: "obj_st_bordi", other: "obj_st_boshqa",
+  missed: "obj_st_bormadi", extra: "obj_st_qoshimcha", pct: "obj_k_pct" };
+const OBJ_COLOR: Record<string, [string, string]> = { bordi: ["#C6EFCE", "#006100"], boshqa: ["#FFE699", "#7F6000"], bormadi: ["#FFC7CE", "#9C0006"],
+  qoshimcha: ["#E2EFDA", "#375623"], yoq: ["#EDEDED", "#808080"] };
+const dcolsOf = (topic: StatTopic, data: StatTopicData | null) => topic === "cov" ? covCols(data?.checkpoints) : DCOLS[topic] ?? [];
+type T = ReturnType<typeof useI18n>["t"];
+/** Ko'rsatkich nomi: nazorat soatlari va МСП / konteyner ustunlari yig'iladi. */
+function kLabel(t: T, key: string, cps: string[] = []): string {
+  const cp = /^cp(\d+)$/.exec(key);
+  if (cp) return t("st3_k_cp", { t: cps[Number(cp[1]) - 1] ?? "" });
+  const ob = /^(msp|kon)_(\w+)$/.exec(key);
+  if (ob) return `${ob[1] === "msp" ? "МСП" : t("obj_kind_kon")}: ${t(OBJ_LABEL[ob[2] as (typeof OBJ_K)[number]])}`;
+  return t(`st3_k_${key}` as MessageKey);
+}
+const BAD_UP = new Set(["c_left", "c_fast", "c_out", "msp_other", "msp_missed", "kon_other", "kon_missed", "overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered", "idle_avg", "t_stop",
   "t_idle", "stop_n", "stop_t", "speed_n", "sp1", "sp2", "sp3", "stuck", "stuck_max", "nogps"]);
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
@@ -66,6 +85,7 @@ export function StatsTab(ref: RefData) {
   const [drill, setDrill] = useState<Drill>({ r: null, d: null, s: null });
   const [drillData, setDrillData] = useState<StatDrill | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [sub, setSub] = useState<StatCovSub>("mfy");
 
   const fmt = useCallback((v: number | null | undefined, unit: StatUnit | "h"): string => {
     if (v == null) return "—";
@@ -108,13 +128,14 @@ export function StatsTab(ref: RefData) {
 
   useEffect(() => {
     if (!drill.d || !ready) { setDrillData(null); return; }
-    topicsApi.drill(topic, { ...q, district_id: drill.d.district_id, ...(drill.s ? { staff_id: drill.s.user_id } : {}) })
+    setDrillData(null);
+    topicsApi.drill(topic, { ...q, district_id: drill.d.district_id, ...(drill.s ? { staff_id: drill.s.user_id } : {}), ...(topic === "cov" ? { sub } : {}) })
       .then(setDrillData).catch(fail);
-  }, [drill, topic, q, ready, fail]);
+  }, [drill, topic, q, ready, fail, sub]);
 
   const doExport = async (agent = false) => {
     setExporting(true);
-    try { await (agent ? topicsApi.agentExport(q) : topicsApi.export(topic, q)); } catch (e) { fail(e); } finally { setExporting(false); }
+    try { await (agent ? topicsApi.agentExport(q, topic === "cov" ? "cov" : "tex") : topicsApi.export(topic, q)); } catch (e) { fail(e); } finally { setExporting(false); }
   };
 
   if (!topics) return <CircularProgress size={24} />;
@@ -145,7 +166,7 @@ export function StatsTab(ref: RefData) {
         <Tooltip title={t("st3_by_staff_soon")}><span>
           <Button variant="outlined" startIcon={<PersonIcon />} disabled sx={{ borderWidth: 2, "&.Mui-disabled": { borderWidth: 2 } }}>{t("st3_by_staff")}</Button>
         </span></Tooltip>
-        {topic === "tex" && <Tooltip title={t("st3_agent_xlsx_hint")}><span>
+        {(topic === "tex" || topic === "cov") && <Tooltip title={t(topic === "cov" ? "st3_agent_zip_hint" : "st3_agent_xlsx_hint")}><span>
           <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => doExport(true)} disabled={!ready || exporting} id="stats-agent-xlsx">
             {t("st3_agent_xlsx")}</Button></span></Tooltip>}
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => doExport()} disabled={!ready || exporting}>Excel</Button>
@@ -178,11 +199,12 @@ export function StatsTab(ref: RefData) {
         </Stack>
         <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
           <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
+            sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }}
             onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />
         </Paper>
         <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(3, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" }, mb: 2 }}>
           {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
-            onClick={() => setSortKey(DCOLS[topic]?.some((c) => c[0] === k.key) ? k.key : null)} />)}
+            onClick={() => setSortKey(dcolsOf(topic, data).some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>
         <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />
         {topic === "tex" && <FleetBlock {...ref} />}
@@ -204,7 +226,7 @@ function KpiCard({ k, lead, sel, fmt, data, onClick }: { k: StatKpi; lead: boole
       <Paper variant="outlined" onClick={onClick} data-kpi={k.key} sx={{ p: 1.25, cursor: "pointer", bgcolor: lead ? "#e8eff8" : undefined,
         borderColor: sel ? "primary.main" : lead ? "transparent" : "divider", outline: sel ? "2px solid" : "none", outlineColor: "primary.main",
         "&:hover": { borderColor: "primary.main" } }}>
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>{t(`st3_k_${k.key}` as MessageKey)}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>{kLabel(t, k.key, data.checkpoints)}</Typography>
         <Typography sx={{ fontFamily: "ui-monospace, monospace", fontSize: 22, fontWeight: 700, color: lead ? "primary.main" : undefined }}>
           {fmt(k.value, k.unit)}{k.value != null && SUFFIX[k.unit] && <Box component="span" sx={{ fontSize: 12, color: "text.secondary", fontWeight: 400 }}> {t(SUFFIX[k.unit] as MessageKey)}</Box>}</Typography>
         <Typography variant="caption" sx={{ color: good == null ? "text.secondary" : good ? "success.main" : "error.main" }}>
@@ -230,7 +252,7 @@ function LineChart({ s, color, fmt, unit }: { s: StatTopicData["series"]; color:
   return <Box>
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={t("st3_cur")}>
       {[0, 0.5, 1].map((f) => <g key={f}><line x1={36} x2={W - 10} y1={y(mx * f)} y2={y(mx * f)} stroke="#e3e7eb" />
-        <text x={32} y={y(mx * f) + 3} fontSize={10} fill="#889" textAnchor="end">{fmt(mx * f, unit === "som" ? "som" : "cnt")}</text></g>)}
+        <text x={32} y={y(mx * f) + 3} fontSize={10} fill="#889" textAnchor="end">{fmt(mx * f, unit === "som" ? "som" : unit === "pct" ? "pct" : "cnt")}</text></g>)}
       {s.labels.map((l, i) => i % step === 0 && <text key={i} x={x(i)} y={H - 6} fontSize={10} fill="#889" textAnchor="middle">{l}</text>)}
       <polyline points={pts(s.prev)} fill="none" stroke="#9aa5a0" strokeWidth={2} strokeDasharray="5 4" />
       <polyline points={pts(s.cur)} fill="none" stroke={color} strokeWidth={2.4} />
@@ -271,6 +293,13 @@ function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTo
   const grid2 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, mb: 1.5 };
   const grid3 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "repeat(3, 1fr)" } };
   const k = (p: string, x: string) => t(`${p}${x}` as MessageKey);
+  if (topic === "cov") return <Box sx={grid2}>
+    <Card title={t("st3_c_cov_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="pct" /></Card>
+    <Stack spacing={1.5}>
+      <Card title={t("st3_c_cov_mfy")}><StackBars rows={c.mfy ?? []} parts={[t("st3_k_c_passed"), t("st3_k_c_left")]} colors={["#2e9b58", "#d93a30"]} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_cov_obj")}><StackBars rows={c.obj ?? []} parts={(["done", "other", "missed"] as const).map((x) => t(OBJ_LABEL[x]))} colors={SEG} fmt={fmt} unit="cnt" /></Card>
+    </Stack>
+  </Box>;
   if (topic === "tex") return <>
     <Box sx={grid2}>
       <Card title={t("st3_c_tex_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
@@ -407,19 +436,69 @@ function TexDays({ recs, fmt }: { recs: StatRecord[]; fmt: Fmt }) {
   </>;
 }
 
-function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll }: {
+/** MFY → kunlar: agentning «Соатлик» qatorlari (B texnika, C МФЙ — sarlavhada, birinchi kirish, Кечаги якун, nazorat soatlari,
+ * Кунлик қамров, ташқари / ичида вақт). Bir kunda bir necha texnika bo'lsa — kun ustunlari birlashtiriladi. */
+function CovDays({ recs, fmt, cps }: { recs: StatRecord[]; fmt: Fmt; cps: string[] }) {
+  const { t } = useI18n();
+  return <>
+    <TableHead><TableRow><TableCell>{t("st3_td_day")}</TableCell><TableCell>{t("st3_cd_vehicle")}</TableCell><TableCell>{t("st3_cd_first")}</TableCell>
+      <TableCell align="right">{t("st3_k_c_y")}</TableCell>
+      {cps.map((c) => <TableCell key={c} align="right">{t("st3_k_cp", { t: c })}</TableCell>)}
+      <TableCell align="right">{t("st3_k_c_day")}</TableCell><TableCell align="right">{t("st3_k_c_out")}</TableCell><TableCell align="right">{t("st3_k_c_in")}</TableCell>
+    </TableRow></TableHead>
+    <TableBody>{recs.map((r) => { const span = r.first ? Number(r.n) : 0; const cpv = (r.cps as (number | null)[]) ?? []; const same = (r.same as boolean[]) ?? [];
+      const top = { rowSpan: span, sx: { fontFamily: "monospace" } } as const;
+      return <TableRow key={String(r.id)} data-day={String(r.day)}>
+        {span > 0 && <TableCell rowSpan={span} sx={{ whiteSpace: "nowrap" }}>{dmy(String(r.day))}{r.final === false && <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{t("st3_cd_notfinal")}</Typography>}</TableCell>}
+        <TableCell sx={{ whiteSpace: "nowrap" }}>{r.vehicle ? String(r.vehicle).replace("  (SmartGPS'да йўқ)", ` (${t("st3_cd_nolink")})`) : "—"}</TableCell>
+        <TableCell>{(r.first_in as string) ?? "—"}</TableCell>
+        {span > 0 && <><TableCell align="right" {...top}>{fmt(r.c_y as number | null, "pct")}</TableCell>
+          {cps.map((c, i) => <TableCell key={c} align="right" rowSpan={span} sx={{ fontFamily: "monospace", bgcolor: same[i] && i > 0 ? "#fce4d6" : undefined }}>{fmt(cpv[i], "pct")}</TableCell>)}
+          <TableCell align="right" {...top}>{fmt(r.c_day as number | null, "pct")}</TableCell></>}
+        <TableCell align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.c_out as number | null, "dur")}</TableCell>
+        <TableCell align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.c_in as number | null, "dur")}</TableCell>
+      </TableRow>; })}</TableBody>
+  </>;
+}
+
+/** МСП / konteyner → kunlar: holat (agent ranglari), biriktirilgan texnika, xizmat tashriflari. */
+function ObjDays({ recs }: { recs: StatRecord[] }) {
+  const { t } = useI18n();
+  const hms = (s: number) => `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  return <>
+    <TableHead><TableRow><TableCell>{t("st3_td_day")}</TableCell><TableCell>{t("sch_col_status")}</TableCell><TableCell>{t("obj_col_plan")}</TableCell>
+      <TableCell>{t("obj_col_visits")}</TableCell></TableRow></TableHead>
+    <TableBody>{recs.map((r) => { const [bg, fg] = OBJ_COLOR[String(r.status)] ?? OBJ_COLOR.yoq;
+      const vs = (r.visits as { unit: string; in: string | null; out: string | null; dur_s: number }[]) ?? [];
+      return <TableRow key={String(r.id)} data-status={String(r.status)}>
+        <TableCell sx={{ whiteSpace: "nowrap" }}>{dmy(String(r.day))}</TableCell>
+        <TableCell><Chip size="small" sx={{ bgcolor: bg, color: fg, fontWeight: 700 }}
+          label={`${t(`obj_st_${r.status}` as MessageKey)}${r.status === "boshqa" && r.other ? `: ${r.other}` : ""}`} /></TableCell>
+        <TableCell sx={{ fontFamily: "monospace" }}>{String(r.plan ?? "")}</TableCell>
+        <TableCell>{vs.map((v, j) => <Typography key={j} variant="body2" sx={{ whiteSpace: "nowrap" }}><b>{v.unit}</b> {v.in}–{v.out ?? ""} · {hms(v.dur_s)}</Typography>)}</TableCell>
+      </TableRow>; })}</TableBody>
+  </>;
+}
+
+function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll, sub, setSub }: {
   topic: StatTopic; data: StatTopicData; drill: Drill;
-  setDrill: (v: Drill) => void; drillData: StatDrill | null; sortKey: string | null; fmt: Fmt; onAll: () => void }) {
+  setDrill: (v: Drill) => void; drillData: StatDrill | null; sortKey: string | null; fmt: Fmt; onAll: () => void;
+  sub: StatCovSub; setSub: (v: StatCovSub) => void }) {
   const { t } = useI18n();
   const [sort, setSort] = useState<{ key: string; asc: boolean } | null>(null);
   useEffect(() => { if (sortKey) setSort({ key: sortKey, asc: !BAD_UP.has(sortKey) }); }, [sortKey]);
-  const dcols = DCOLS[topic] ?? [], scols = SCOLS[topic] ?? [];
+  const cov = topic === "cov";
+  const dcols = dcolsOf(topic, data);
+  const scols: [string, StatUnit | "h"][] = !cov ? SCOLS[topic] ?? [] : sub === "mfy"
+    ? [["c_sticks", "cnt"], ["c_passed", "cnt"], ["c_left", "cnt"], ["c_fast", "cnt"], ["c_pct", "pct"], ["c_y", "pct"],
+      ...(data.checkpoints ?? []).map((_, i): [string, StatUnit] => [`cp${i + 1}`, "pct"]), ["c_day", "pct"], ["c_in", "dur"]]
+    : OBJ_K.map((o) => [o, o === "pct" ? "pct" : "cnt"]);
   const color = TOPIC_COLOR[topic];
   // Doiradagi tumanlar bitta viloyatda bo'lsa — viloyat pog'onasi o'tkazib yuboriladi (nomi yo'l ko'rsatkichida qoladi)
   const multi = data.regions.length > 1;
   const region = drill.r ?? (multi ? null : data.regions[0] ?? null);
   const atRegions = multi && !drill.r && !drill.d;
-  const hint = atRegions ? t("st3_hint_reg") : !drill.d ? t("st3_hint_d") : !drill.s ? t("st3_hint_s") : t("st3_hint_r");
+  const hint = atRegions ? t("st3_hint_reg") : !drill.d ? t("st3_hint_d") : !drill.s ? t(cov ? "st3_cov_hint_m" : "st3_hint_s") : t("st3_hint_r");
   const crumb = (label: string, active: boolean, go: () => void) => active ? <Link component="button" onClick={go}>{label}</Link>
     : <Typography fontWeight={700} fontSize={14}>{label}</Typography>;
   const crumbs = <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
@@ -429,6 +508,11 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
       {drill.d && crumb(drill.d.name, !!drill.s, () => setDrill({ r: drill.r, d: drill.d, s: null }))}
       {drill.s && <Typography fontWeight={700} fontSize={14}>{drill.s.name}</Typography>}
     </Breadcrumbs>
+    {cov && drill.d && <ToggleButtonGroup size="small" exclusive value={sub} onChange={(_, v: StatCovSub | null) => v && setSub(v)} id="stats-cov-sub">
+      <ToggleButton value="mfy" sx={{ py: 0.25 }}>{t("st3_cov_mfy")}</ToggleButton>
+      <ToggleButton value="msp" sx={{ py: 0.25 }}>МСП</ToggleButton>
+      <ToggleButton value="kon" sx={{ py: 0.25 }}>{t("obj_kind_kon")}</ToggleButton>
+    </ToggleButtonGroup>}
     <Typography variant="caption" color="text.secondary">{hint}</Typography>
   </Stack>;
   const head = (key: string, label: string) => <TableCell align="right" sortDirection={sort?.key === key ? (sort.asc ? "asc" : "desc") : false}>
@@ -448,7 +532,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
     return <>{crumbs}<TableContainer><Table size="small" sx={sx} id={atRegions ? "stats-regions" : "stats-districts"}>
       <TableHead><TableRow><TableCell><TableSortLabel active={sort?.key === "name"} direction={sort?.key === "name" && !sort.asc ? "desc" : "asc"}
         onClick={() => setSort((s) => ({ key: "name", asc: s?.key === "name" ? !s.asc : true }))}>{t(atRegions ? "st3_region" : "st3_district")}</TableSortLabel></TableCell>
-        {dcols.map(([k]) => head(k, t(`st3_k_${k}` as MessageKey)))}<TableCell>{t("st3_trend8")}</TableCell></TableRow></TableHead>
+        {dcols.map(([k]) => head(k, kLabel(t, k, data.checkpoints)))}<TableCell>{t("st3_trend8")}</TableCell></TableRow></TableHead>
       <TableBody>{rows.map((r) => { const mx = Math.max(1, ...r.trend);
         return <TableRow key={r.key} hover sx={{ cursor: "pointer" }} onClick={r.go} data-row={r.name}>
           <TableCell sx={{ fontWeight: 600, color: "primary.main", whiteSpace: "nowrap" }}>{r.name}
@@ -459,6 +543,23 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
         </TableRow>; })}</TableBody></Table></TableContainer></>;
   }
   if (!drillData) return <>{crumbs}<CircularProgress size={20} /></>;
+  if (cov && drillData.level === "staff") {
+    const rows = order(drillData.rows as StatStaffRow[], (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
+    const lbl = (k: string) => sub === "mfy" ? kLabel(t, k, data.checkpoints) : t(OBJ_LABEL[k as (typeof OBJ_K)[number]]);
+    return <>{crumbs}{!rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
+      <TableContainer><Table size="small" sx={sx} id="stats-staff"><TableHead><TableRow>
+        <TableCell>{sub === "mfy" ? t("st3_cov_mfy") : t("obj_col_name")}</TableCell>
+        {scols.map(([k]) => head(k, lbl(k)))}
+        {sub === "mfy" && <><TableCell>{t("st3_cov_fast_ids")}</TableCell><TableCell>{t("st3_cov_left_ids")}</TableCell></>}</TableRow></TableHead>
+        <TableBody>{rows.map((r) => <TableRow key={r.user_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ r: drill.r, d: drill.d, s: r })} data-row={r.name}>
+          <TableCell sx={{ fontWeight: 600, color: "primary.main", whiteSpace: "nowrap" }}>{r.name}</TableCell>
+          {scols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.values[k], u)}</TableCell>)}
+          {sub === "mfy" && <>
+            <TableCell sx={{ fontSize: 12, maxWidth: 220 }}>{r.fast_ids || ""}</TableCell>
+            <TableCell sx={{ fontSize: 12, maxWidth: 320 }}><Tooltip title={r.week ? `${t("st3_cov_week")}: ${dmy(r.week)}` : ""}><span>{r.left_ids || ""}</span></Tooltip></TableCell>
+          </>}
+        </TableRow>)}</TableBody></Table></TableContainer>}</>;
+  }
   if (drillData.level === "staff") {
     const rows = order(drillData.rows as StatStaffRow[], (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
     return <>{crumbs}{!rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
@@ -476,7 +577,8 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const CT_COLOR: Record<string, "success" | "warning" | "error" | "default"> = { approved: "success", signed: "warning", returned: "error" };
   return <>{crumbs}{!recs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
     <TableContainer><Table size="small" sx={sx} id="stats-records">
-      {topic === "tex" ? <TexDays recs={recs} fmt={fmt} /> : topic === "ctr" ? <>
+      {topic === "tex" ? <TexDays recs={recs} fmt={fmt} /> : cov ? (sub === "mfy" ? <CovDays recs={recs} fmt={fmt} cps={data.checkpoints ?? []} />
+        : <ObjDays recs={recs} />) : topic === "ctr" ? <>
         <TableHead><TableRow>{["ctr_number", "customer", "day", "type", "status", "valid_to"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
         <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
           <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>

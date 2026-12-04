@@ -4,7 +4,7 @@ import io
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-TOPIC = {"req": "Murojaatlar", "pay": "Tushum", "ctr": "Shartnomalar", "tex": "Texnika", "cov": "Qamrov", "tex": "Texnika", "wrk": "Ishchilar", "ident": "Abonentlar identifikatsiyasi"}
+TOPIC = {"req": "Murojaatlar", "pay": "Tushum", "ctr": "Shartnomalar", "tex": "Texnika", "cov": "Qamrov", "wrk": "Ishchilar", "ident": "Abonentlar identifikatsiyasi"}
 KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilmoqda", "overdue": "72 soatdan oshgan", "done": "Bajarildi",
        "close_days": "O'rtacha yopilish, kun", "paid": "Tushum, so'm", "count": "To'lovlar soni", "avg": "O'rtacha to'lov, so'm",
        "collection": "Yig'ilish, %", "cancelled": "Bekor qilingan to'lovlar", "debt": "Debitorlik, so'm",
@@ -19,8 +19,15 @@ KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilm
        "trip_km": "Битта қатнов: масофа (км)", "trip_fuel": "Битта қатнов: ёқилғи", "stop_n": "Тўхташ меъёри бузилган: сони",
        "stop_t": "Тўхташ меъёри бузилган: давомийлиги", "speed_n": "Тезлик режими бузилган: сони", "sp1": "Тезлик 65–75 км/соат: сони",
        "sp2": "Тезлик 76–90 км/соат: сони", "sp3": "Тезлик 91+ км/соат: сони",
-       "stuck": "Туриб қолган техника", "stuck_max": "Туриб қолган кунлар (энг кўп)", "nogps": "GPS ўрнатилмаган"}
-DUR = {"t_total", "t_stop", "t_motor", "t_move", "t_idle", "trip_time", "stop_t"}
+       "stuck": "Туриб қолган техника", "stuck_max": "Туриб қолган кунлар (энг кўп)", "nogps": "GPS ўрнатилмаган",
+       # Qamrov — agent Excel'lari (MFY haftalik «Жами», «Соатлик» «Жами (туман)», МСП / konteyner infografikasi)
+       "c_pct": "МФЙ: Қамров даражаси %", "c_sticks": "МФЙ: Жами тайоқча", "c_passed": "МФЙ: Ўтилган", "c_left": "МФЙ: Ўтилмаган",
+       "c_fast": "МФЙ: тез ўтилган тайоқчалар", "c_y": "Кечаги якун %", "c_day": "Кунлик қамров %",
+       "c_out": "МФЙ ҳудудидан ташқари вақт", "c_in": "МФЙ ҳудудида вақт",
+       **{f"{k}_{o}": f"{t}: {n}" for k, t in (("msp", "МСП"), ("kon", "Контейнер")) for o, n in (
+           ("plan", "Режада"), ("done", "Борилди"), ("other", "Бошқа техника борди"), ("missed", "Борилмади"),
+           ("extra", "Режада йўқ борилган"), ("pct", "Бажарилиш %"))}}
+DUR = {"t_total", "t_stop", "t_motor", "t_move", "t_idle", "trip_time", "stop_t", "c_out", "c_in"}
 
 
 def _cell(k: str, v):
@@ -31,6 +38,8 @@ FILL = PatternFill("solid", fgColor="E8EFF8")
 
 
 def to_xlsx(data: dict) -> bytes:
+    cps = {f"cp{i}": f"Қамров {c} гача %" for i, c in enumerate(data.get("checkpoints") or [], 1)}
+    KPI_ = KPI | cps
     wb = Workbook()
     ws = wb.active
     ws.title = "Ko'rsatkichlar"
@@ -41,7 +50,7 @@ def to_xlsx(data: dict) -> bytes:
     for c in ws[3]:
         c.font, c.fill = HEAD, FILL
     for k in data["kpis"]:
-        ws.append([KPI.get(k["key"], k["key"]), _cell(k["key"], k["value"]), _cell(k["key"], k["prev"])])
+        ws.append([KPI_.get(k["key"], k["key"]), _cell(k["key"], k["value"]), _cell(k["key"], k["prev"])])
         if k["key"] in DUR:
             for c in ws[ws.max_row][1:]:
                 c.number_format = "[h]:mm:ss"
@@ -50,7 +59,7 @@ def to_xlsx(data: dict) -> bytes:
     reg = {r["region_id"]: r["name"] for r in data.get("regions", [])}
     for title, rows, lead in (("Viloyatlar", data.get("regions", []), ["Viloyat", "Tumanlar soni"]), ("Tumanlar", data["districts"], ["Viloyat", "Tuman"])):
         ds = wb.create_sheet(title)
-        ds.append(lead + [KPI.get(k, k) for k in keys])
+        ds.append(lead + [KPI_.get(k, k) for k in keys])
         for c in ds[1]:
             c.font, c.fill = HEAD, FILL
         for r in rows:
