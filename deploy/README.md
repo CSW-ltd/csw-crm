@@ -107,6 +107,7 @@ Cheklovni qayta yoqish: `allow <IP>; ... deny all;` → `../dc exec edge nginx -
 
 **Admin 2FA (TOTP)** — prod'da har admin uchun majburiy (`APP_ENV=demo` test serverda o'chiq).
 - `.env`da `TOTP_ENC_KEY` bo'lmasa api ishga tushmaydi (yaratish buyrug'i `.env.example`da). Kalit almashtirilsa barcha adminlar 2FA'ni qayta ulaydi.
+- **Didox (B2):** `.env`ga `DIDOX_ENC_KEY` (alohida Fernet kaliti, o'sha buyruq bilan), `DIDOX_MODE=live` (faqat prod; test serverda `mock`). Ijrochi korxonalarning Didox STIR va paroli — faqat Admin › Sozlamalar › «Didox ulanishlari»da (shifrlangan); hech qayerga yozilmaydi.
 - **GPS (gps-worker, PR-B):** `.env`ga `GPS_ENC_KEY` (TOTP kalitidan **boshqa** Fernet kaliti, o'sha buyruq bilan), `GPS_WORKER_ENABLED=true`.
   Kalitsiz gps-worker ishga tushmaydi, api esa ishlayveradi (GPS ulanishi o'chiq). Ulash: admin.csw.uz → Geozonalar → «GPS ulanishlari» →
   «Ulanish qo'shish» → «Ulash» (SmartGPS'ning o'z kirish sahifasi; token faqat o'qish, bazada shifrlangan). Holat: `../dc logs gps-worker --tail 50`.

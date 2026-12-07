@@ -65,3 +65,40 @@ async def preview(body: PreviewIn, user: User = AdminOnly) -> Response:
     blocks = svc.preview(body.blocks)
     data = await run_in_threadpool(render_pdf, blocks, "Shablon — ko'rib chiqish", True, "NAMUNA — sun'iy ma'lumot")
     return Response(data, media_type="application/pdf", headers={"Cache-Control": "private, no-store"})
+
+
+# --- Didox ulanishlari (B2): admin; parol faqat yoziladi, hech qachon qaytarilmaydi ---
+didox_router = APIRouter(prefix="/admin/didox", tags=["didox"])
+
+
+class DidoxIn(BaseModel):
+    provider_id: int
+    inn: str = Field(..., min_length=9, max_length=14)
+    password: str | None = Field(None, max_length=200)
+    is_active: bool = True
+
+
+@didox_router.get("")
+async def didox_list(user: User = AdminOnly, db: AsyncSession = DB) -> dict:
+    from app.services import didox
+    return await didox.listing(db)
+
+
+@didox_router.post("")
+async def didox_save(body: DidoxIn, user: User = AdminOnly, db: AsyncSession = DB) -> dict:
+    from app.services import didox
+    return await didox.save(db, user, body.provider_id, body.inn, body.password, body.is_active)
+
+
+@didox_router.delete("/{account_id}", status_code=204)
+async def didox_delete(account_id: int, user: User = AdminOnly, db: AsyncSession = DB) -> Response:
+    from app.services import didox
+    await didox.remove(db, user, account_id)
+    return Response(status_code=204)
+
+
+@didox_router.post("/poll")
+async def didox_poll(user: User = AdminOnly, db: AsyncSession = DB) -> dict:
+    """«Hozir tekshirish» — navbatdagi aylanishni kutmasdan."""
+    from app.services import didox
+    return {"changed": await didox.poll(db)}

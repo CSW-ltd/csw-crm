@@ -17,7 +17,7 @@ import { MESSAGES } from "@/i18n/messages";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { Appeal, ContractCheck, ContractDraft, ContractItem, ContractType, District, Requisites, StirLookup } from "@/types";
+import type { Appeal, ContractCheck, ContractDraft, ContractItem, ContractType, District, Requisites, StirLookup, PaperReason } from "@/types";
 import { fmtMoney } from "./CompaniesTab";
 import { ExistingImport } from "./ExistingContracts";
 
@@ -516,7 +516,8 @@ function DocStep({ ct, busy, setBusy, fail, onSigned, onDeleted }: { ct: Contrac
   fail: (e: unknown) => void; onSigned: (c: ContractItem) => void; onDeleted: () => void }) {
   const { t } = useI18n();
   const [url, setUrl] = useState<string | null>(null);
-  const [sign, setSign] = useState({ signed_on: todayIso(), sign_method: ct.sign_method ?? "electronic" });
+  const [sign, setSign] = useState({ signed_on: todayIso(), sign_method: ct.sign_method ?? "electronic", reason: "" as PaperReason | "", note: "" });
+  const flow = !ct.source || ct.source === "flow";  // B2: yangi shartnoma — elektron faqat buxgalter tekshiruvi orqali; qog'oz — sabab bilan
   const [file, setFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -529,8 +530,10 @@ function DocStep({ ct, busy, setBusy, fail, onSigned, onDeleted }: { ct: Contrac
   const submit = async () => {
     setBusy(true);
     try {
-      onSigned(await contractsApi.sign(ct.id, { sign_method: sign.sign_method, signed_on: electronic ? undefined : sign.signed_on,
-        file: electronic ? null : file }));
+      onSigned(flow && electronic ? await contractsApi.review(ct.id)
+        : await contractsApi.sign(ct.id, { sign_method: sign.sign_method, signed_on: electronic ? undefined : sign.signed_on,
+          file: electronic ? null : file, paper_reason: flow && !electronic ? sign.reason || undefined : undefined,
+          paper_note: flow && !electronic ? sign.note.trim() || undefined : undefined }));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
   const [askDelete, setAskDelete] = useState(false);
@@ -561,6 +564,13 @@ function DocStep({ ct, busy, setBusy, fail, onSigned, onDeleted }: { ct: Contrac
               <FormControlLabel value="electronic" control={<Radio size="small" />} label={t("ctr_m_electronic")} />
               <FormControlLabel value="paper" control={<Radio size="small" />} label={t("ctr_m_paper")} />
             </RadioGroup>
+            {flow && !electronic && <Alert severity="warning" variant="outlined" sx={{ py: 0 }}>{t("ctr_paper_exception")}</Alert>}
+            {flow && !electronic && <TextField size="small" select required id="ctr-paper-reason" label={t("ctr_paper_reason")} value={sign.reason}
+              onChange={(e) => setSign({ ...sign, reason: e.target.value as PaperReason })}>
+              {(["no_eri", "no_didox", "gov", "other"] as const).map((r) => <MenuItem key={r} value={r}>{t(`pr_${r}` as MessageKey)}</MenuItem>)}
+            </TextField>}
+            {flow && !electronic && <TextField size="small" id="ctr-paper-note" label={t("ctr_paper_note")} value={sign.note} multiline
+              required={sign.reason === "other"} onChange={(e) => setSign({ ...sign, note: e.target.value })} />}
             {!electronic && <TextField size="small" type="date" name="signed_on" label={t("signed_on")} value={sign.signed_on} InputLabelProps={{ shrink: true }}
               inputProps={{ max: todayIso() }} onChange={(e) => setSign({ ...sign, signed_on: e.target.value })} />}
             {!electronic && <Box>
@@ -572,8 +582,9 @@ function DocStep({ ct, busy, setBusy, fail, onSigned, onDeleted }: { ct: Contrac
               {!file && <Typography variant="caption" color="warning.main" display="block" sx={{ mt: 0.5 }}>{t("ctr_paper_wait_hint")}</Typography>}
             </Box>}
             <Button id="ctr-signed" variant="contained" disableElevation size="large" startIcon={<DrawIcon />}
-              disabled={busy || (!electronic && (!sign.signed_on || (!file && !ct.has_scan)))} onClick={submit}
-              sx={{ bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }}>{t("ctr_signed_send")}</Button>
+              disabled={busy || (!electronic && (!sign.signed_on || (!file && !ct.has_scan)
+                || (flow && (!sign.reason || (sign.reason === "other" && sign.note.trim().length < 5)))))} onClick={submit}
+              sx={{ bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }}>{t(flow && electronic ? "ctr_review_send" : "ctr_signed_send")}</Button>
           </Stack>
         </Paper>}
         {ct.status === "draft" && <Button color="error" onClick={remove} disabled={busy} id="ctr-delete">{t("ctr_delete")}</Button>}
@@ -587,6 +598,9 @@ export function StatusChip({ status }: { status: ContractItem["status"] }) {
   const { t } = useI18n();
   const sx = useMemo(() => ({
     draft: { bgcolor: "action.selected", color: "text.primary" },
+    review: { bgcolor: "info.main", color: "#fff" },
+    ready: { bgcolor: "primary.main", color: "#fff" },
+    sent: { bgcolor: "secondary.main", color: "#fff" },
     signed: { bgcolor: STAGE.yellow.bg, color: STAGE.yellow.ink },
     returned: { bgcolor: "error.main", color: "#fff" },
     approved: { bgcolor: STAGE.green.bg, color: "#fff" },

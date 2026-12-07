@@ -61,7 +61,7 @@ async def test_versions_lock_and_editor(world, client_factory, sessionmaker):
     r = await admin.post(f"/api/v1/admin/contract-templates/{std['id']}/versions", json={"blocks": bad})
     assert r.status_code == 422 and r.json()["error"]["code"] == "unknown_placeholder" and "{nomalum_kalit}" in r.json()["error"]["message"]
     r = await admin.post(f"/api/v1/admin/contract-templates/{std['id']}/versions", json={"blocks": [["table", {"head": ["A", "B"], "rows": [["1"]]}]]})
-    assert r.json()["error"]["code"] == "bad_template"
+    assert r.json()["error"]["code"] == "bad_contract_template"
     # yangi versiya
     new = [["title", "YANGI SHARTNOMA {number}"]] + blocks[1:]
     r = await admin.post(f"/api/v1/admin/contract-templates/{std['id']}/versions", json={"blocks": new, "note": "test"})

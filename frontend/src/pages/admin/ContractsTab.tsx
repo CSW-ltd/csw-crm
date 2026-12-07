@@ -24,10 +24,11 @@ import { CONTRACTS_CHANGED, ContractWizard, DeleteContractDialog, saveBlob, Stat
 import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import { usePersisted } from "@/hooks/usePersisted";
 
-const FILTERS: ("all" | ContractStatus)[] = ["all", "draft", "signed", "returned", "approved"];
+const FILTERS: ("all" | ContractStatus)[] = ["all", "draft", "review", "ready", "sent", "signed", "returned", "approved"];
 const dt = (s?: string | null) => (s ? formatDateTime(new Date(s + "Z")) : "—");
 /** Holat rangi — faqat chap chiziq va belgi uchun (fon o'zgarmaydi: yorug'/qorong'i rejimda ham o'qiladi). */
-export const STATUS_EDGE: Record<ContractStatus, string> = { draft: "text.disabled", signed: STAGE.yellow.border, returned: "error.main", approved: "success.main" };
+export const STATUS_EDGE: Record<ContractStatus, string> = { draft: "text.disabled", review: "info.main", ready: "primary.main", sent: "secondary.main",
+  signed: STAGE.yellow.border, returned: "error.main", approved: "success.main" };
 const openBlob = (p: Promise<Blob>, fail: (e: unknown) => void) => {
   const w = window.open("", "_blank");
   p.then((b) => { const u = URL.createObjectURL(b); if (w) w.location.href = u; }).catch((e) => { w?.close(); fail(e); });
@@ -85,7 +86,7 @@ export function ContractsTab({ districts }: RefData) {
   useEffect(() => { const h = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(h); }, [q]);
   const load = useCallback(() => {
     contractsApi.list({ status: filter === "all" ? undefined : filter, q: query || undefined, limit: 300 }).then(setData).catch(fail);
-    contractsApi.list({ status: "signed,returned,draft", limit: 500 }).then((r) => {
+    contractsApi.list({ status: "review,ready,sent,signed,returned,draft", limit: 500 }).then((r) => {
       const c: Partial<Record<ContractStatus, number>> = {};
       r.items.forEach((x) => { c[x.status] = (c[x.status] ?? 0) + 1; });
       setCounts(c);
@@ -101,6 +102,10 @@ export function ContractsTab({ districts }: RefData) {
     setBusyId(c.id);
     try { await contractsApi.approve(c.id); toast(t("ctr_approved_ok"), "success"); load(); } catch (e) { fail(e); } finally { setBusyId(null); }
   };
+  const reviewOk = async (c: ContractItem) => {
+    setBusyId(c.id);
+    try { await contractsApi.reviewOk(c.id); toast(t("ctr_review_ok_done"), "success"); load(); } catch (e) { fail(e); } finally { setBusyId(null); }
+  };
   const view = (id: number, ret = false) => { setStartReturn(ret); setOpen(id); };
   const sections = accView && data ? (["paper", "electronic"] as const).map((m) => ({
     m, items: data.items.filter((c) => (c.sign_method === "electronic" ? "electronic" : "paper") === m) })) : [];
@@ -112,7 +117,7 @@ export function ContractsTab({ districts }: RefData) {
           <ToggleButtonGroup size="small" exclusive value={filter} onChange={(_, v) => v && setFilter(v)} id="ctr-filter" sx={{ flexWrap: "wrap" }}>
             {FILTERS.map((f) => <ToggleButton key={f} value={f} data-filter={f}>{t(f === "all" ? "gf_all" : `cs_${f}` as MessageKey)}
               {f !== "all" && f !== "approved" && counts[f] ? <Chip size="small" label={counts[f]} sx={{ ml: 0.75, height: 18 }}
-                color={f === "returned" ? "error" : f === "signed" ? "warning" : "default"} /> : null}</ToggleButton>)}
+                color={f === "returned" ? "error" : f === "signed" || f === "review" ? "warning" : "default"} /> : null}</ToggleButton>)}
           </ToggleButtonGroup>
           <TextField size="small" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ctr_search")} sx={{ minWidth: 260, flex: 1 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} />
@@ -130,7 +135,7 @@ export function ContractsTab({ districts }: RefData) {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t(m === "paper" ? "ctr_sec_paper_hint" : "ctr_sec_electronic_hint")}</Typography>
           <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr", xl: "1fr 1fr 1fr" } }}>
             {items.map((c) => <ContractCard key={c.id} c={c} district={districts.find((d) => d.id === c.customer?.district_id)?.name}
-              busy={busyId === c.id} onOpen={() => view(c.id)} onApprove={() => approve(c)} onReturn={() => view(c.id, true)} fail={fail} />)}
+              busy={busyId === c.id} onOpen={() => view(c.id)} onApprove={() => approve(c)} onReviewOk={() => reviewOk(c)} onReturn={() => view(c.id, true)} fail={fail} />)}
           </Box>
           {!items.length && <Typography color="text.secondary">{t("ctr_none")}</Typography>}
         </Paper>
@@ -168,8 +173,8 @@ export function ContractsTab({ districts }: RefData) {
 }
 
 /** Buxgalter navbatidagi karta: mavzuga mos fon, chapda holat rangi, katta yozuv, amallar kartaning o'zida. */
-function ContractCard({ c, district, busy, onOpen, onApprove, onReturn, fail }: { c: ContractItem; district?: string; busy: boolean;
-  onOpen: () => void; onApprove: () => void; onReturn: () => void; fail: (e: unknown) => void }) {
+function ContractCard({ c, district, busy, onOpen, onApprove, onReviewOk, onReturn, fail }: { c: ContractItem; district?: string; busy: boolean;
+  onOpen: () => void; onApprove: () => void; onReviewOk: () => void; onReturn: () => void; fail: (e: unknown) => void }) {
   const { t } = useI18n();
   const kv = (k: MessageKey, v?: string | number | null) => <Box sx={{ minWidth: 0 }}>
     <Typography variant="caption" color="text.secondary" display="block">{t(k)}</Typography>
@@ -196,7 +201,13 @@ function ContractCard({ c, district, busy, onOpen, onApprove, onReturn, fail }: 
       {c.source && c.source !== "flow" && <Typography variant="caption" color="text.secondary">{t("ctr_src_" + c.source as MessageKey)}</Typography>}
       <PriceOff c={c} />
       {c.status === "returned" && c.return_comment && <Alert severity="error" variant="outlined" sx={{ py: 0 }}>{c.return_comment}</Alert>}
+      <PaperReasonNote c={c} />
+      {c.status === "sent" && <Typography variant="body2" color="text.secondary">{t("ctr_sent_wait", { at: dt(c.sent_at) })}</Typography>}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: "auto", pt: 0.5 }}>
+        {c.status === "review" && <>
+          <Button size="medium" variant="contained" disableElevation startIcon={<CheckIcon />} disabled={busy} data-act="review-ok" onClick={onReviewOk}>{t("ctr_review_ok")}</Button>
+          <Button size="medium" color="error" variant="outlined" startIcon={<UndoIcon />} disabled={busy} data-act="return" onClick={onReturn}>{t("ctr_return")}</Button>
+        </>}
         {c.status === "signed" && <>
           <Button size="medium" variant="contained" disableElevation startIcon={<CheckIcon />} disabled={busy} data-act="approve" onClick={onApprove}
             sx={{ bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }}>{t("ctr_approve")}</Button>
@@ -220,6 +231,8 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
   const [busy, setBusy] = useState(false);
   // Elektron yangi shartnoma: buxgalter Didox'dagi imzoni tekshirib platforma, ID va sanani kiritadi
   const [apr, setApr] = useState<{ platform: string; platform_id: string; signed_on: string } | null>(null);
+  const [didoxId, setDidoxId] = useState("");
+  const [markOn, setMarkOn] = useState(new Date().toISOString().slice(0, 10));
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   useEffect(() => { contractsApi.get(id).then(setC).catch(fail); }, [id, fail]);
   const act = async (fn: () => Promise<ContractItem>, msg: MessageKey) => {
@@ -229,7 +242,7 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
   const openDoc = (p: Promise<Blob>) => openBlob(p, fail);
   if (!c) return null;
   const needPdf = c.awaiting_scan && (c.source === "manual" || c.source === "import");
-  const needPlatform = c.sign_method === "electronic" && c.source !== "manual" && c.source !== "import";
+  const needPlatform = c.sign_method === "electronic" && c.source !== "manual" && c.source !== "import" && !c.platform_id;
   const cu = c.customer;
   const row = (k: MessageKey, v?: string | number | null) => <Box><Typography variant="caption" color="text.secondary">{t(k)}</Typography>
     <Typography variant="body2">{v ?? "—"}</Typography></Box>;
@@ -241,7 +254,27 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
       <DialogContent dividers>
         <Stack spacing={2}>
           {c.status === "returned" && c.return_comment && <Alert severity="error"><b>{t("ctr_returned_by")}</b> {c.return_comment}</Alert>}
-          {c.status === "signed" && <Alert severity="warning" variant="outlined">{t("ctr_pending_hint")}</Alert>}
+          {c.status === "signed" && <Alert severity="warning" variant="outlined">{t(c.didox_state === "signed" ? "ctr_didox_signed_hint" : "ctr_pending_hint")}</Alert>}
+          {c.status === "review" && <Alert severity="info" variant="outlined" id="ctr-review-alert">{t(isAcc ? "ctr_review_hint_acc" : "ctr_review_hint")}</Alert>}
+          {c.status === "ready" && <Alert severity="success" variant="outlined" id="ctr-ready-alert">{t("ctr_ready_hint")}</Alert>}
+          {c.status === "sent" && <Alert severity="info" variant="outlined" id="ctr-sent-alert">
+            {t(c.didox_auto ? "ctr_sent_hint_auto" : "ctr_sent_hint_manual", { at: dt(c.didox_checked_at) })}
+            {c.didox_state === "unknown" && <Box sx={{ color: "error.main", mt: 0.5 }}>{t("ctr_didox_unknown")}</Box>}</Alert>}
+          <PaperReasonNote c={c} />
+          {isLegal && c.status === "ready" && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} id="ctr-send-form"
+            sx={{ p: 1.5, border: 2, borderColor: "primary.main", borderRadius: 1 }}>
+            <TextField size="small" id="ctr-didox-id" required label={t("ctr_didox_id")} value={didoxId} sx={{ flex: 1 }}
+              helperText={t("ctr_didox_id_hint")} onChange={(e) => setDidoxId(e.target.value)} />
+            <Button variant="contained" disableElevation disabled={busy || didoxId.trim().length < 6} id="ctr-send"
+              onClick={() => act(() => contractsApi.send(c.id, didoxId.trim()), "ctr_sent_ok")}>{t("ctr_send_didox")}</Button>
+          </Stack>}
+          {isLegal && c.status === "sent" && c.didox_auto === false && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} id="ctr-mark-form"
+            sx={{ p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
+            <TextField size="small" type="date" label={t("signed_on")} value={markOn} InputLabelProps={{ shrink: true }}
+              inputProps={{ max: new Date().toISOString().slice(0, 10) }} onChange={(e) => setMarkOn(e.target.value)} />
+            <Button variant="outlined" disabled={busy || !markOn} id="ctr-mark-signed"
+              onClick={() => act(() => contractsApi.markSigned(c.id, markOn), "ctr_marked_ok")}>{t("ctr_mark_signed")}</Button>
+          </Stack>}
           <PriceOff c={c} />
           {c.awaiting_scan && <Alert severity="warning" id="ctr-await-alert">{t(needPdf ? "ex_pdf_hint" : "ctr_paper_wait_hint")}</Alert>}
           <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" } }}>
@@ -296,6 +329,16 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
         {isLegal && !needPdf && (c.status === "draft" || c.status === "returned") && <Button id="ctr-continue" variant="contained" disableElevation onClick={() => onEdit(c.id)}>
           {t(c.status === "returned" ? "ctr_fix" : "ctr_continue")}</Button>}
         <Box sx={{ flex: 1 }} />
+        {isAcc && c.status === "review" && ret === null && <>
+          <Button id="ctr-return" color="error" variant="outlined" startIcon={<UndoIcon />} onClick={() => setRet("")} disabled={busy}>{t("ctr_return")}</Button>
+          <Button id="ctr-review-ok" variant="contained" disableElevation startIcon={<CheckIcon />} disabled={busy}
+            onClick={() => act(() => contractsApi.reviewOk(c.id), "ctr_review_ok_done")}>{t("ctr_review_ok")}</Button>
+        </>}
+        {isAcc && c.status === "review" && ret !== null && <>
+          <Button onClick={() => setRet(null)} disabled={busy}>{t("cancel")}</Button>
+          <Button id="ctr-return-send" color="error" variant="contained" disableElevation disabled={busy || ret.trim().length < 3}
+            onClick={() => act(() => contractsApi.returnBack(c.id, ret.trim()), "ctr_returned_ok")}>{t("ctr_return_send")}</Button>
+        </>}
         {isAcc && c.status === "signed" && (ret === null
           ? <>
             {!apr && <Button id="ctr-return" color="error" variant="outlined" startIcon={<UndoIcon />} onClick={() => setRet("")} disabled={busy}>{t("ctr_return")}</Button>}
@@ -318,4 +361,12 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
       </DialogActions>
     </Dialog>
   );
+}
+
+/** Qog'oz imzo — istisno: sabab va izoh (B2). */
+function PaperReasonNote({ c }: { c: ContractItem }) {
+  const { t } = useI18n();
+  if (!c.paper_reason) return null;
+  return <Typography variant="body2" color="warning.main" data-paper-reason={c.paper_reason}>
+    {t("ctr_paper_reason")}: <b>{t(`pr_${c.paper_reason}` as MessageKey)}</b>{c.paper_note ? ` — ${c.paper_note}` : ""}</Typography>;
 }

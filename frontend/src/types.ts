@@ -395,7 +395,7 @@ export interface ProviderReq { id: number; name: string; code: string; region_id
   phone?: string | null; oked?: string | null }
 
 /** «Yangi shartnoma» jarayoni */
-export type ContractStatus = "draft" | "signed" | "returned" | "approved";
+export type ContractStatus = "draft" | "review" | "ready" | "sent" | "signed" | "returned" | "approved";
 export interface Requisites { name: string; stir: string | null; director: string | null; phone: string | null; legal_address: string | null;
   address: string | null; bank: string | null; mfo: string | null; account: string | null; oked: string | null; cadastre: string | null;
   is_rented?: boolean; lat?: number | null; lng?: number | null; geofence?: Geofence | null }
@@ -428,7 +428,13 @@ export interface ContractItem { id: number; number: string | null; platform: str
   has_scan: boolean; return_comment: string | null; signed_at: string | null; approved_at: string | null; created_at: string;
   total: number; vat: number; is_active: boolean; used_m3?: number; usage_pct?: number; usage_level?: "ok" | "warn" | "over";
   customer: Requisites & { id: number; code: string | null; district_id: number; location_status?: LocationStatus } | null; events?: ContractEventItem[];
-  draft?: Partial<ContractDraft> & { requisites?: Requisites } | null; source?: "flow" | "manual" | "import"; awaiting_scan?: boolean; submitted_by?: string | null; tariff_price?: number | null; price_reason?: string | null }
+  draft?: Partial<ContractDraft> & { requisites?: Requisites } | null; source?: "flow" | "manual" | "import"; awaiting_scan?: boolean; submitted_by?: string | null; tariff_price?: number | null; price_reason?: string | null;
+  reviewed_at?: string | null; sent_at?: string | null; didox_state?: string | null; didox_checked_at?: string | null;
+  paper_reason?: PaperReason | null; paper_note?: string | null; didox_auto?: boolean | null }
+export type PaperReason = "no_eri" | "no_didox" | "gov" | "other";
+export interface DidoxAccountItem { id: number; provider_id: number; provider: string | null; inn: string; status: "pending" | "ok" | "invalid" | "down";
+  is_active: boolean; has_password: boolean; checked_at: string | null; last_ok_at: string | null; last_error: string | null }
+export interface DidoxList { mode: "live" | "mock" | "off"; key: boolean; items: DidoxAccountItem[] }
 export interface ExistingContract { customer_id: number; number: string; platform?: string | null; platform_id?: string | null; type: ContractType;
   price?: number | null; annual_volume?: number | null; signed_on: string; valid_from: string; valid_to: string; sign_method: "electronic" | "paper" }
 export interface ExistingImportResult { dry_run: boolean; ok: number; total: number; created: number; errors: { line: number; error: string; value: string }[];

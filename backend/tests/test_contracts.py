@@ -74,38 +74,44 @@ async def test_full_flow(world, client_factory, sessionmaker):
     dx = await legal.get(f"/api/v1/contracts/{ct['id']}/document", params={"format": "docx"})
     text = "\n".join(p.text for p in Document(io.BytesIO(dx.content)).paragraphs)
     assert "OMMAVIY SHARTNOMA" in text and "Sakkiz million" in text and REQ["cadastre"] in text
-    # Ikkinchi loyiha ustma-ust tushadi — faqat imzolangandan keyin; loyiha ustma-ust hisoblanmaydi
-    # Legal buxgalterga yuboradi (elektron): platforma/ID legal'dan olinmaydi; tasdiqqacha faol emas
-    sign = {"sign_method": "electronic"}
-    r = await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={**sign, "platform": "didox", "platform_id": "e0f94e102ced"},
-                         files={"file": ("imzolangan.pdf", b"%PDF-1.4 test", "application/pdf")})
-    assert r.status_code == 200, r.text
-    ct = r.json()
-    assert ct["status"] == "signed" and not ct["is_active"] and ct["platform_id"] is None and ct["has_scan"]
-    assert (await legal.get(f"/api/v1/contracts/{ct['id']}/scan")).content == b"%PDF-1.4 test"
-    # Yuborilgan shartnoma o'zgartirilmaydi; yangi ustma-ust shartnoma — xato (tasdiq kutayotgani ham hisobga olinadi)
+    # B2: elektron — to'g'ridan «imzolandi» yo'q; avval buxgalter tekshiruvi
+    r = await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"sign_method": "electronic"})
+    assert r.json()["error"]["code"] == "use_review"
+    ct = (await legal.post(f"/api/v1/contracts/{ct['id']}/review")).json()
+    assert ct["status"] == "review" and not ct["is_active"]
+    # Yuborilgan shartnoma o'zgartirilmaydi; yangi ustma-ust shartnoma — xato (tekshiruvdagi ham hisobga olinadi)
     assert (await legal.put(f"/api/v1/contracts/{ct['id']}", json=body(cid))).json()["error"]["code"] == "contract_locked"
     r = (await legal.post("/api/v1/contracts/check", json=body(cid))).json()
     assert {"field": "valid_from", "code": "overlap"} in r["errors"]
-    # Buxgalter navbati; legal tasdiqlay olmaydi
-    q = (await acc.get("/api/v1/contracts", params={"status": "signed"})).json()
+    # Buxgalter navbati; legal tekshira olmaydi; ruxsatsiz Didox ID kiritilmaydi
+    q = (await acc.get("/api/v1/contracts", params={"status": "review"})).json()
     assert any(x["id"] == ct["id"] for x in q["items"])
-    assert (await legal.post(f"/api/v1/contracts/{ct['id']}/approve")).status_code == 403
+    assert (await legal.post(f"/api/v1/contracts/{ct['id']}/review-ok")).status_code == 403
+    assert (await legal.post(f"/api/v1/contracts/{ct['id']}/send", json={"didox_id": "e0f94e102ced"})).json()["error"]["code"] == "contract_not_ready"
     assert (await gps.get("/api/v1/contracts")).status_code == 403
-    # Qaytarish (izoh bilan) → legal tuzatadi → qayta yuboradi
+    # Oldindan tekshiruvda qaytarish (izoh bilan) → legal tuzatadi → qayta tekshiruvga
     r = (await acc.post(f"/api/v1/contracts/{ct['id']}/return", json={"comment": "Narx noto'g'ri"})).json()
     assert r["status"] == "returned" and r["return_comment"] == "Narx noto'g'ri" and not r["is_active"]
     r = await legal.put(f"/api/v1/contracts/{ct['id']}", json=body(cid, annual_volume=120))
     assert r.status_code == 200 and r.json()["price"] == 84000 and r.json()["annual_volume"] == 120
-    r = (await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data=sign)).json()
-    assert r["status"] == "signed" and r["return_comment"] is None
-    # Buxgalter: elektron — platforma va ID majburiy; tasdiqlangach faol, raqam — platforma ID
+    r = (await legal.post(f"/api/v1/contracts/{ct['id']}/review")).json()
+    assert r["status"] == "review" and r["return_comment"] is None
+    r = (await acc.post(f"/api/v1/contracts/{ct['id']}/review-ok")).json()
+    assert r["status"] == "ready" and r["reviewed_at"]
+    # Legal Didox'da yubordi — ID; noto'g'ri ID rad etiladi
+    assert (await legal.post(f"/api/v1/contracts/{ct['id']}/send", json={"didox_id": "e0f9 4e1"})).json()["error"]["code"] == "bad_didox_id"
+    r = (await legal.post(f"/api/v1/contracts/{ct['id']}/send", json={"didox_id": "e0f94e102ced"})).json()
+    assert r["status"] == "sent" and r["platform"] == "didox" and r["platform_id"] == "e0f94e102ced" and not r["is_active"]
+    assert (await acc.post(f"/api/v1/contracts/{ct['id']}/approve", json={})).json()["error"]["code"] == "contract_not_signed"
+    # Viloyatda Didox ulanishi yo'q — legal «kontragent imzoladi»ni qo'lda belgilaydi
+    assert (await legal.get(f"/api/v1/contracts/{ct['id']}")).json()["didox_auto"] is False
+    r = (await legal.post(f"/api/v1/contracts/{ct['id']}/mark-signed", json={"signed_on": str(T)})).json()
+    assert r["status"] == "signed" and r["signed_on"] == str(T) and not r["is_active"]
+    # Buxgalter yakuniy tasdig'i: Didox ID allaqachon bor; tasdiqlangach faol, raqam — platforma ID
     r = (await acc.post(f"/api/v1/contracts/{ct['id']}/approve", json={})).json()
-    assert r["error"]["code"] == "platform_required"
-    r = (await acc.post(f"/api/v1/contracts/{ct['id']}/approve", json={"platform": "didox", "platform_id": "e0f94e102ced",
-                                                                       "signed_on": str(T)})).json()
     assert r["status"] == "approved" and r["is_active"] and r["display_number"] == "e0f94e102ced" and r["signed_on"] == str(T)
-    assert [e["action"] for e in r["events"]] == ["created", "signed", "returned", "edited", "resubmitted", "approved"]
+    assert [e["action"] for e in r["events"]] == ["created", "review", "returned", "edited", "review", "review_ok", "sent", "didox_signed",
+                                                   "approved"]
     c = (await legal.get(f"/api/v1/customers/{cid}")).json()
     assert c["missing_fields"] == [] and c["new_contract"] is True
 
@@ -117,14 +123,20 @@ async def test_pending_not_billed_until_approved(world, client_factory, sessionm
     ct = (await legal.post("/api/v1/contracts", json=body(cid, sign_method="paper"))).json()
     # Qog'ozda: skansiz «Imzolandi» bo'lmaydi — «Tugallanmagan»da skan kutadi
     r = await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper"})
+    assert r.json()["error"]["code"] == "paper_reason_required"
+    r = await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper", "paper_reason": "other",
+                                                                      "paper_note": "-"})
+    assert r.json()["error"]["code"] == "paper_note_required"
+    r = await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper", "paper_reason": "no_eri"})
     assert r.json()["error"]["code"] == "scan_required_paper"
     assert (await legal.get(f"/api/v1/contracts/{ct['id']}")).json()["awaiting_scan"]
-    bad = await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper"},
+    bad = await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper", "paper_reason": "no_eri"},
                            files={"file": ("s.png", b"png", "image/png")})
     assert bad.json()["error"]["code"] == "bad_scan"
-    ct = (await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper"},
+    ct = (await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper", "paper_reason": "no_eri"},
                            files={"file": ("s.pdf", b"%PDF-1.4", "application/pdf")})).json()
     assert ct["status"] == "signed" and ct["platform_id"] is None and ct["has_scan"] and not ct["awaiting_scan"]
+    assert ct["paper_reason"] == "no_eri"
     # Shu korxonaga bajarilgan murojaat (5 m³)
     rid = world["requests"][2]
     async with sessionmaker() as s:

@@ -13,6 +13,14 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.services.order_form_pdf import _fonts
 
 KIND_UZ = {
+    "act_contract_review": "Buxgalter tekshiruviga yuborildi",
+    "act_contract_review_ok": "Didox'ga yuborishga ruxsat berildi",
+    "act_contract_sent": "Kontragentga yuborildi (Didox)",
+    "act_contract_didox_signed": "Kontragent Didox'da imzoladi",
+    "act_contract_didox_rejected": "Kontragent Didox'da rad etdi",
+    "didox_account_changed": "Didox ulanishi o'zgardi",
+    "didox_down": "Didox ulanishi ishlamayapti",
+    "didox_ok": "Didox ulanishi tiklandi",
     "contract_template_changed": "Shartnoma shabloni o'zgardi",
     "act_request_created": "Murojaat yaratildi", "act_request_cancelled": "Murojaat bekor qilindi",
     "act_assigned": "Mashina biriktirildi", "act_reassigned": "Qayta biriktirildi", "request_reassigned": "Qayta biriktirildi (ogohlantirish)", "contract_deleted": "Shartnoma o'chirildi", "act_form_printed": "Varaqa chop etildi",

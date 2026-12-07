@@ -287,6 +287,15 @@ class Contract(TimestampMixin, Base):
     archived_number: Mapped[str | None] = mapped_column(String(90))
     # B1: hujjat shu shablon versiyasi bilan chiqadi (imzoga yuborilganda qulflanadi; loyiha — faol versiya)
     template_version_id: Mapped[int | None] = mapped_column(ForeignKey("contract_template_versions.id"))
+    # B2 (0039): elektron jarayon — buxgalter oldindan tekshiruvi, Didox'ga yuborish, holatni avtomatik o'qish; qog'oz — istisno (sabab)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    reviewed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    didox_state: Mapped[str | None] = mapped_column(String(12))  # sent | signed | rejected | cancelled | unknown
+    didox_raw: Mapped[int | None] = mapped_column(Integer)  # Didox hujjat holati kodi (tekshiruv uchun)
+    didox_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    paper_reason: Mapped[str | None] = mapped_column(String(20))  # no_eri | no_didox | gov | other
+    paper_note: Mapped[str | None] = mapped_column(String(500))
     customer: Mapped["Customer"] = relationship(viewonly=True)
     events: Mapped[list["ContractEvent"]] = relationship(order_by="ContractEvent.id", cascade="all, delete-orphan")
 
@@ -294,6 +303,21 @@ class Contract(TimestampMixin, Base):
     def display_number(self) -> str:
         """Platforma (Didox / hujjat.uz) raqami bo'lsa — o'sha, aks holda ichki raqam."""
         return self.platform_id or self.number or ""
+
+
+class DidoxAccount(TimestampMixin, Base):
+    """Ijrochi (viloyat) korxonasining Didox akkaunti (B2): STIR + parol, parol DIDOX_ENC_KEY bilan shifrlangan.
+    API har 10 daqiqada «Kontragentga yuborildi» shartnomalar holatini o'qiydi — faqat o'qish, Didox'da hech narsa o'zgarmaydi."""
+    __tablename__ = "didox_accounts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("providers.id"), unique=True)
+    inn: Mapped[str] = mapped_column(String(14))
+    password_enc: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending")  # pending | ok | invalid | down
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(String(500))
 
 
 class ContractTemplate(TimestampMixin, Base):
@@ -1045,7 +1069,7 @@ class RegistryEntity(Base):
 
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
-    "ContractEvent", "ContractTemplate", "ContractTemplateVersion", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
+    "ContractEvent", "ContractTemplate", "DidoxAccount", "ContractTemplateVersion", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
     "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
     "RegistryBatch", "RegistryEntity",
 ]

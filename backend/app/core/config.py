@@ -67,6 +67,23 @@ class Settings(BaseSettings):
     gps_worker_enabled: bool = False
     gps_sync_time: str = "05:30"  # kunlik sinxronlash (Toshkent vaqti)
 
+    # Didox (B2): ijrochilar akkauntlari paroli bazada shifrlangan (Fernet). Bo'sh — lokalda JWT_SECRET'dan, prod'da Didox o'chiq.
+    didox_enc_key: str = ""
+    # live — haqiqiy Didox (faqat prod); mock — sun'iy (test server, lokal, testlar); off — tekshiruv o'chiq. Bo'sh: prod — live, qolgani — mock.
+    didox_mode: str = ""
+    didox_base_url: str = "https://api-partners.didox.uz"
+    didox_partner_token: str = ""  # Didox hamkor tokeni (Partner-Authorization), bo'lsa
+    didox_poll_min: int = 10
+
+    @property
+    def didox_effective_mode(self) -> str:
+        """Prod'da kalitsiz — o'chiq (test server ham APP_ENV=production bo'lishi mumkin: u yerda DIDOX_MODE=mock qo'yiladi)."""
+        if self.didox_mode:
+            return self.didox_mode
+        if self.app_env == "production":
+            return "live" if self.didox_enc_key else "off"
+        return "mock"
+
     @property
     def cors_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

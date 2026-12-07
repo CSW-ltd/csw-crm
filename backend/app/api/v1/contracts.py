@@ -126,7 +126,9 @@ async def search(status: str | None = Query(None, max_length=40), q: str | None 
 @router.get("/{contract_id}")
 async def get(contract_id: int, user: User = Viewer, db: AsyncSession = DB) -> dict:
     ct = await svc.get(db, user, contract_id)
-    return svc.out(ct, (await svc.used_m3(db, [ct])).get(ct.id), with_events=True)
+    d = svc.out(ct, (await svc.used_m3(db, [ct])).get(ct.id), with_events=True)
+    d["didox_auto"] = await svc.didox_auto(db, ct.id) if ct.status == "sent" else None
+    return d
 
 
 @router.put("/{contract_id}")
@@ -154,11 +156,46 @@ async def document(contract_id: int, format: str = Query("pdf", pattern="^(pdf|d
 
 @router.post("/{contract_id}/sign")
 async def sign(contract_id: int, signed_on: date | None = Form(None), sign_method: str = Form(...), platform: str | None = Form(None),
-               platform_id: str | None = Form(None, max_length=40), file: UploadFile | None = File(None), user: User = Legal,
+               platform_id: str | None = Form(None, max_length=40), file: UploadFile | None = File(None),
+               paper_reason: str | None = Form(None, max_length=20), paper_note: str | None = Form(None, max_length=500), user: User = Legal,
                db: AsyncSession = DB, storage: Storage = Depends(get_storage)) -> dict:
     """«Buxgalterga yuborish»: imzo usuli (qog'oz — skan PDF va sana). Imzolanganini faqat buxgalter tasdiqlaydi; tasdiqqacha faol emas."""
     f = (await file.read(), file.content_type or "", file.filename or "") if file and file.filename else None
-    return svc.out(await svc.sign(db, storage, user, contract_id, signed_on, sign_method, platform, platform_id, f), with_events=True)
+    return svc.out(await svc.sign(db, storage, user, contract_id, signed_on, sign_method, platform, platform_id, f, paper_reason, paper_note),
+                   with_events=True)
+
+
+# --- B2: elektron jarayon ---
+class SendIn(BaseModel):
+    didox_id: str = Field(min_length=6, max_length=40)
+
+
+class MarkSignedIn(BaseModel):
+    signed_on: date | None = None
+
+
+@router.post("/{contract_id}/review")
+async def submit_review(contract_id: int, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """Legal: loyiha → buxgalter oldindan tekshiruvi."""
+    return svc.out(await svc.submit_review(db, user, contract_id), with_events=True)
+
+
+@router.post("/{contract_id}/review-ok")
+async def review_ok(contract_id: int, user: User = Accountant, db: AsyncSession = DB) -> dict:
+    """Buxgalter: tekshirdi — Didox'ga yuborish mumkin."""
+    return svc.out(await svc.review_ok(db, user, contract_id), with_events=True)
+
+
+@router.post("/{contract_id}/send")
+async def send(contract_id: int, body: SendIn, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """Legal: Didox'da kontragentga yubordi — Didox ID."""
+    return svc.out(await svc.send(db, user, contract_id, body.didox_id), with_events=True)
+
+
+@router.post("/{contract_id}/mark-signed")
+async def mark_signed(contract_id: int, body: MarkSignedIn, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """Legal: kontragent imzoladi (qo'lda) — faqat viloyatda Didox ulanishi bo'lmasa."""
+    return svc.out(await svc.mark_signed(db, user, contract_id, body.signed_on), with_events=True)
 
 
 @router.get("/{contract_id}/scan")

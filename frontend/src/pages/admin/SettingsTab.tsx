@@ -14,6 +14,7 @@ import type { RefData } from "./AdminHome";
 import { TariffsTab } from "./TariffsTab";
 import { RegistryPanel } from "./RegistryPanel";
 import { ContractTemplatesPanel } from "./ContractTemplatesPanel";
+import { DidoxPanel } from "./DidoxPanel";
 
 const MARKS = [100, 150, 200, 250, 300].map((v) => ({ value: v, label: `${v} m` }));
 const OPTIONS = Array.from({ length: 21 }, (_, i) => 100 + i * 10);
@@ -43,6 +44,7 @@ export function SettingsTab(ref: RefData) {
   return (
     <Stack spacing={2}>
       {isAdmin && <ContractTemplatesPanel />}
+      {isAdmin && <DidoxPanel />}
       <Paper variant="outlined" sx={{ p: 3 }}>
         <Stack spacing={2} sx={{ maxWidth: 520 }}>
           <Typography variant="subtitle1" fontWeight={600}>{t("radius_default_title")}: <span style={{ fontVariantNumeric: "tabular-nums" }}>{radius} m</span></Typography>

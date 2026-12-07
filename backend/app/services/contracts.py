@@ -32,6 +32,11 @@ from app.services.storage import Storage
 
 VAT = Decimal("12")
 LIVE = ("signed", "returned", "approved")  # faol shartnoma holatlari
+# B2: elektron jarayon — loyiha → «Buxgalter tekshiruvida» (review) → «Didox'ga yuborishga tayyor» (ready) → «Kontragentga yuborildi»
+# (sent, Didox ID) → Didox'da imzolandi → «Tasdiq kutilmoqda» (signed) → buxgalter tasdig'i / qaytarish. Qog'oz — istisno: sabab + skan.
+FLOW = ("review", "ready", "sent")
+OPEN = LIVE + FLOW  # ustma-ust shartnoma tekshiruvi
+PAPER_REASONS = ("no_eri", "no_didox", "gov", "other")
 PLATFORMS = ("didox", "hujjat", "soliq", "other")
 SCAN_TYPES = {"application/pdf": "pdf"}  # imzolangan nusxa / asl hujjat — faqat PDF
 NEW_BADGE_DAYS = 30  # GPS kartasida «Yangi shartnoma» belgisi
@@ -131,7 +136,7 @@ def _err(field: str, code: str) -> dict:
 
 async def _overlap(db: AsyncSession, customer_id: int, vf: date, vt: date, own_id: int | None) -> Contract | None:
     # Buxgalter tasdig'ini kutayotgani ham (hali faol emas) — ustma-ust shartnoma bo'lmasin
-    q = select(Contract).where(Contract.customer_id == customer_id, Contract.status.in_(LIVE),
+    q = select(Contract).where(Contract.customer_id == customer_id, Contract.status.in_(OPEN),
                                Contract.valid_from <= vt, Contract.valid_to >= vf)
     if own_id:
         q = q.where(Contract.id != own_id)
@@ -295,8 +300,8 @@ def _apply(cust: Customer, ct: Contract, body: ContractDraftIn) -> None:
         ct.tariff_price = ct.price_reason = None
 
 
-def _event(ct: Contract, actor: User, action: str, comment: str | None = None) -> None:
-    ct.events.append(ContractEvent(actor_id=actor.id, action=action, comment=comment))
+def _event(ct: Contract, actor: User | None, action: str, comment: str | None = None) -> None:
+    ct.events.append(ContractEvent(actor_id=actor.id if actor else None, action=action, comment=comment))
 
 
 async def create(db: AsyncSession, actor: User, body: ContractDraftIn) -> Contract:
@@ -361,11 +366,20 @@ def _promote_existing(db: AsyncSession, ct: Contract, cust: Customer, actor: Use
     log(db, ct, cust, actor, "act_contract_signed", f"Mavjud shartnoma PDF'i yuklandi, buxgalteriyaga yuborildi: {ct.display_number} «{cust.name}»")
 
 
-def log(db: AsyncSession, ct: Contract, cust: Customer, actor: User, kind: str, text: str, comment: str | None = None) -> None:
+def log(db: AsyncSession, ct: Contract, cust: Customer, actor: User | None, kind: str, text: str, comment: str | None = None) -> None:
     from app.services import situation
     situation.activity(db, kind, text + (f" — {comment}" if comment else ""),
                        params={"contract": ct.display_number, "customer": cust.name, "comment": comment},
-                       district_id=cust.district_id, actor_id=actor.id, ref=("customer", cust.id))
+                       district_id=cust.district_id, actor_id=actor.id if actor else None, ref=("customer", cust.id))
+
+
+def _notify(db: AsyncSession, ct: Contract, actor: User | None, kind: str, text: str, comment: str | None = None) -> None:
+    """Shartnomani tuzgan legal'ga bildirishnoma (o'zi qilgan amal bo'lmasa)."""
+    from app.services import notifications
+    if ct.created_by_id and (actor is None or ct.created_by_id != actor.id):
+        notifications.add(db, ct.created_by_id, kind, text + (f" — {comment}" if comment else ""),
+                          params={"contract": ct.display_number, "customer": ct.customer.name, "comment": comment},
+                          actor_id=actor.id if actor else None, ref=("customer", ct.customer_id))
 
 
 async def _own(db: AsyncSession, actor: User, contract_id: int, lock: bool = False, fresh: bool = False) -> Contract:
@@ -580,7 +594,8 @@ async def delete_draft(db: AsyncSession, actor: User, contract_id: int, reason: 
 
 
 async def sign(db: AsyncSession, storage: Storage, actor: User, contract_id: int, signed_on: date | None, method: str,
-               platform: str | None, platform_id: str | None, file: tuple[bytes, str, str] | None) -> Contract:
+               platform: str | None, platform_id: str | None, file: tuple[bytes, str, str] | None,
+               paper_reason: str | None = None, paper_note: str | None = None) -> Contract:
     """Legal: imzo usulini belgilab buxgalterga yuboradi («Tasdiq kutilmoqda»). Imzolanganini FAQAT buxgalter tasdiqlaydi:
     elektron — Didox'da imzolangach platforma ID bilan; qog'oz — legal yuklagan skan (PDF) bo'yicha. Tasdiqqacha faol emas.
     platform/platform_id legal'dan qabul qilinmaydi (eski mijozlar uchun parametrlar qoldi)."""
@@ -591,6 +606,15 @@ async def sign(db: AsyncSession, storage: Storage, actor: User, contract_id: int
         raise conflict("contract_incomplete", "Avval ma'lumotlarni tekshirib, saqlang")
     if method not in ("electronic", "paper"):
         raise invalid("bad_sign_method", "Imzo usuli: elektron yoki qog'oz")
+    manual = ct.source in ("manual", "import")
+    note = (paper_note or "").strip() or None
+    if not manual and method == "electronic":  # B2: elektron — buxgalter tekshiruvi → Didox
+        raise conflict("use_review", "Elektron shartnoma avval buxgalter tekshiruviga yuboriladi")
+    if not manual and method == "paper":
+        if paper_reason not in PAPER_REASONS:
+            raise invalid("paper_reason_required", "Qog'oz imzo sababini tanlang")
+        if paper_reason == "other" and len(note or "") < 5:
+            raise invalid("paper_note_required", "Sabab «boshqa» — izoh yozing")
     if signed_on and signed_on > local_day(utcnow()):
         raise invalid("bad_dates", "Imzolangan sana kelajakda bo'lmasin")
     if method == "paper":
@@ -601,8 +625,9 @@ async def sign(db: AsyncSession, storage: Storage, actor: User, contract_id: int
     if file:
         await _put_scan(storage, ct, file)
     was_returned = ct.status == "returned"
-    manual = ct.source in ("manual", "import")
     ct.status, ct.sign_method = "signed", method
+    if not manual:
+        ct.paper_reason, ct.paper_note = (paper_reason, note) if method == "paper" else (None, None)
     prov = await _provider(db, ct.customer.district_id)
     await contract_tpl.lock(db, ct, prov.id if prov else None)  # hujjat matni shu versiyada qulflanadi
     ct.is_active = manual  # yangi shartnoma — faqat buxgalter tasdig'idan keyin faol (murojaat, GPS)
@@ -610,9 +635,10 @@ async def sign(db: AsyncSession, storage: Storage, actor: User, contract_id: int
     if not manual:
         ct.platform = ct.platform_id = None
     ct.signed_at, ct.return_comment = utcnow(), None
-    _event(ct, actor, "resubmitted" if was_returned else "signed")
+    _event(ct, actor, "resubmitted" if was_returned else "signed", f"qog'oz: {paper_reason}" + (f" — {note}" if note else "")
+           if method == "paper" and not manual else None)
     log(db, ct, ct.customer, actor, "act_contract_signed", f"Shartnoma buxgalter tasdig'iga yuborildi: {ct.display_number} «{ct.customer.name}»"
-        + (" (qayta)" if was_returned else ""))
+        + (" (qayta)" if was_returned else "") + (" — qog'oz" if method == "paper" and not manual else ""))
     await db.commit()
     return await get(db, actor, ct.id)
 
@@ -656,7 +682,7 @@ async def approve(db: AsyncSession, actor: User, contract_id: int, body: Approve
     if body.signed_on and body.signed_on > local_day(utcnow()):
         raise invalid("bad_dates", "Imzolangan sana kelajakda bo'lmasin")
     pid = (body.platform_id or "").strip() or None
-    if ct.sign_method == "electronic" and ct.source not in ("manual", "import"):
+    if ct.sign_method == "electronic" and ct.source not in ("manual", "import") and not ct.platform_id:
         if not body.platform or not pid:
             raise invalid("platform_required", "Elektron shartnomada platforma va hujjat ID kiritiladi")
     if pid:
@@ -670,19 +696,141 @@ async def approve(db: AsyncSession, actor: User, contract_id: int, body: Approve
     ct.status, ct.approved_at, ct.approved_by_id = "approved", utcnow(), actor.id
     _event(ct, actor, "approved")
     log(db, ct, ct.customer, actor, "act_contract_approved", f"Buxgalter tasdiqladi: {ct.display_number} «{ct.customer.name}»")
+    _notify(db, ct, actor, "contract_approved", f"Buxgalter tasdiqladi: {ct.display_number} «{ct.customer.name}»")
     await db.commit()
+    await _publish(db)
     return await get(db, actor, ct.id)
 
 
 async def return_(db: AsyncSession, actor: User, contract_id: int, comment: str) -> Contract:
+    """Buxgalter qaytaradi: oldindan tekshiruvda (review) yoki kontragent imzolagandan keyin (signed)."""
     ct = await _own(db, actor, contract_id, lock=True)
-    if ct.status != "signed":
-        raise conflict("contract_not_signed", "Faqat tasdiq kutayotgan shartnoma qaytariladi")
+    if ct.status not in ("signed", "review"):
+        raise conflict("contract_not_signed", "Faqat tekshiruvdagi yoki tasdiq kutayotgan shartnoma qaytariladi")
+    pre = ct.status == "review"
     ct.status, ct.return_comment = "returned", comment.strip()
+    if pre:
+        ct.template_version_id = None  # loyiha yana faol shablon bilan
     _event(ct, actor, "returned", comment.strip())
     log(db, ct, ct.customer, actor, "act_contract_returned", f"Buxgalter qaytardi: {ct.display_number} «{ct.customer.name}»", comment.strip())
+    _notify(db, ct, actor, "contract_returned", f"Buxgalter qaytardi: {ct.display_number} «{ct.customer.name}»", comment.strip())
+    await db.commit()
+    await _publish(db)
+    return await get(db, actor, ct.id)
+
+
+async def _publish(db: AsyncSession) -> None:
+    from app.services import notifications
+    await notifications.publish(db)
+
+
+# --- B2: elektron jarayon ---
+async def submit_review(db: AsyncSession, actor: User, contract_id: int) -> Contract:
+    """Legal: tayyor loyiha → buxgalter oldindan tekshiruviga. Hujjat matni shu paytdagi faol shablon versiyasida qulflanadi."""
+    ct = await _own(db, actor, contract_id, lock=True)
+    if ct.status not in ("draft", "returned"):
+        raise conflict("contract_locked", "Shartnoma allaqachon buxgalterga yuborilgan")
+    if ct.source in ("manual", "import"):
+        raise conflict("not_flow_contract", "Mavjud shartnoma tekshiruvga yuborilmaydi")
+    if not ct.number or ct.draft_data:
+        raise conflict("contract_incomplete", "Avval ma'lumotlarni tekshirib, saqlang")
+    was_returned = ct.status == "returned"
+    ct.status, ct.sign_method, ct.return_comment = "review", "electronic", None
+    ct.paper_reason = ct.paper_note = None
+    ct.platform = ct.platform_id = ct.didox_state = ct.didox_raw = None
+    ct.reviewed_at = ct.reviewed_by_id = ct.sent_at = None
+    prov = await _provider(db, ct.customer.district_id)
+    await contract_tpl.lock(db, ct, prov.id if prov else None)
+    _event(ct, actor, "review")
+    log(db, ct, ct.customer, actor, "act_contract_review", f"Buxgalter tekshiruviga yuborildi: {ct.display_number} «{ct.customer.name}»"
+        + (" (qayta)" if was_returned else ""))
     await db.commit()
     return await get(db, actor, ct.id)
+
+
+async def review_ok(db: AsyncSession, actor: User, contract_id: int) -> Contract:
+    """Buxgalter: loyihani tekshirdi — legal Didox'ga yuborishi mumkin."""
+    ct = await _own(db, actor, contract_id, lock=True)
+    if ct.status != "review":
+        raise conflict("contract_not_review", "Shartnoma tekshiruvda emas")
+    ct.status, ct.reviewed_at, ct.reviewed_by_id = "ready", utcnow(), actor.id
+    _event(ct, actor, "review_ok")
+    log(db, ct, ct.customer, actor, "act_contract_review_ok", f"Buxgalter Didox'ga yuborishga ruxsat berdi: {ct.display_number} «{ct.customer.name}»")
+    _notify(db, ct, actor, "contract_ready", f"Didox'ga yuborishga ruxsat berildi: {ct.display_number} «{ct.customer.name}»")
+    await db.commit()
+    await _publish(db)
+    return await get(db, actor, ct.id)
+
+
+async def send(db: AsyncSession, actor: User, contract_id: int, didox_id: str) -> Contract:
+    """Legal: hujjatni Didox'da kontragentga yubordi — Didox ID kiritiladi; holat avtomatik o'qiladi."""
+    from app.didox.client import ID_RE
+    ct = await _own(db, actor, contract_id, lock=True)
+    if ct.status != "ready":
+        raise conflict("contract_not_ready", "Avval buxgalter tekshiruvi kerak")
+    did = (didox_id or "").strip()
+    if not ID_RE.match(did):
+        raise invalid("bad_didox_id", "Didox ID: 6–40 ta lotin harf, raqam yoki «-»")
+    dup = (await db.execute(select(Contract.id).where(Contract.platform_id == did, Contract.id != ct.id))).first()
+    if dup:
+        raise conflict("platform_id_taken", "Bu platforma ID boshqa shartnomada bor")
+    ct.status, ct.platform, ct.platform_id, ct.sent_at = "sent", "didox", did, utcnow()
+    ct.didox_state, ct.didox_raw, ct.didox_checked_at = "sent", None, None
+    _event(ct, actor, "sent", did)
+    log(db, ct, ct.customer, actor, "act_contract_sent", f"Kontragentga Didox orqali yuborildi: {ct.display_number} «{ct.customer.name}» (ID {did})")
+    await db.commit()
+    return await get(db, actor, ct.id)
+
+
+async def didox_auto(db: AsyncSession, contract_id: int) -> bool:
+    """Shu shartnoma viloyatida faol Didox ulanishi bormi (bo'lsa — «kontragent imzoladi» faqat avtomatik)."""
+    from app.models import DidoxAccount
+    from app.core.config import get_settings
+    if get_settings().didox_effective_mode == "off":
+        return False
+    ct = await db.get(Contract, contract_id)
+    cust = await db.get(Customer, ct.customer_id) if ct else None
+    prov = await _provider(db, cust.district_id) if cust else None
+    if not prov:
+        return False
+    return (await db.execute(select(DidoxAccount.id).where(DidoxAccount.provider_id == prov.id, DidoxAccount.is_active.is_(True)))).first() is not None
+
+
+async def mark_signed(db: AsyncSession, actor: User, contract_id: int, signed_on: date | None) -> Contract:
+    """Legal: kontragent imzoladi (qo'lda) — faqat viloyatda Didox ulanishi bo'lmasa."""
+    ct = await _own(db, actor, contract_id, lock=True)
+    if ct.status != "sent":
+        raise conflict("contract_not_sent", "Shartnoma kontragentga yuborilmagan")
+    if await didox_auto(db, ct.id):
+        raise conflict("didox_auto", "Didox ulangan — imzo holati avtomatik o'qiladi")
+    if signed_on and signed_on > local_day(utcnow()):
+        raise invalid("bad_dates", "Imzolangan sana kelajakda bo'lmasin")
+    apply_didox(db, ct, "signed", None, actor, signed_on)
+    await db.commit()
+    await _publish(db)
+    return await get(db, actor, ct.id)
+
+
+def apply_didox(db: AsyncSession, ct: Contract, state: str, raw: int | None, actor: User | None = None, signed_on: date | None = None) -> bool:
+    """Didox holati (avtomatik yoki qo'lda) → shartnoma. O'zgarsa True. ct.customer va ct.events yuklangan bo'lsin."""
+    ct.didox_checked_at, ct.didox_raw = utcnow(), raw if raw is not None else ct.didox_raw
+    if ct.status != "sent" or state == ct.didox_state or state not in ("signed", "rejected", "cancelled"):
+        return False
+    ct.didox_state = state
+    name = f"{ct.display_number} «{ct.customer.name}»"
+    if state == "signed":
+        ct.status, ct.signed_at, ct.is_active = "signed", utcnow(), False
+        ct.signed_on = signed_on or local_day(utcnow())
+        _event(ct, actor, "didox_signed")
+        log(db, ct, ct.customer, actor, "act_contract_didox_signed", f"Kontragent Didox'da imzoladi: {name} — buxgalter tasdig'i kutilmoqda")
+        _notify(db, ct, actor, "contract_didox_signed", f"Kontragent Didox'da imzoladi: {name}")
+    else:
+        why = "Kontragent Didox'da rad etdi" if state == "rejected" else "Didox'da hujjat bekor qilindi"
+        ct.status, ct.return_comment, ct.template_version_id = "returned", why, None
+        _event(ct, actor, "didox_rejected", why)
+        log(db, ct, ct.customer, actor, "act_contract_didox_rejected", f"{why}: {name}")
+        _notify(db, ct, actor, "contract_didox_rejected", f"Didox: {name} qaytdi", why)
+    return True
 
 
 async def scan(db: AsyncSession, storage: Storage, actor: User, contract_id: int) -> tuple[bytes, str, str]:
@@ -724,7 +872,8 @@ async def search(db: AsyncSession, actor: User, status: str | None = None, q: st
     return rows, total
 
 
-STATUS_LABEL = {"draft": "loyiha", "signed": "tasdiq kutilmoqda", "returned": "qaytarilgan", "approved": "tasdiqlangan"}
+STATUS_LABEL = {"draft": "loyiha", "review": "buxgalter tekshiruvida", "ready": "Didox'ga yuborishga tayyor", "sent": "kontragentga yuborildi",
+                "signed": "tasdiq kutilmoqda", "returned": "qaytarilgan", "approved": "tasdiqlangan"}
 
 
 def out(ct: Contract, used: float | None = None, with_events: bool = False) -> dict:
@@ -743,6 +892,8 @@ def out(ct: Contract, used: float | None = None, with_events: bool = False) -> d
                       "geofence": json.loads(c.geofence) if c.geofence else None} if c else None,
          "draft": json.loads(ct.draft_data) if ct.draft_data else None, "source": ct.source, "awaiting_scan": awaiting_scan(ct),
          "tariff_price": float(ct.tariff_price) if ct.tariff_price is not None else None, "price_reason": ct.price_reason,
+         "reviewed_at": ct.reviewed_at, "sent_at": ct.sent_at, "didox_state": ct.didox_state, "didox_checked_at": ct.didox_checked_at,
+         "paper_reason": ct.paper_reason, "paper_note": ct.paper_note,
          "submitted_by": next((e.actor.full_name for e in reversed(ct.events) if e.action in ("signed", "resubmitted", "imported") and e.actor),
                               None) if "events" in ct.__dict__ else None}
     if used is not None:

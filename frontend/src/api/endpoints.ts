@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
 export const locationsApi = {
@@ -404,10 +404,12 @@ export const contractsApi = {
     api.get<Blob>(`/contracts/${id}/document`, { params: { format }, responseType: "blob", timeout: 60_000 }).then((r) => r.data),
   scan: (id: number) => api.get<Blob>(`/contracts/${id}/scan`, { responseType: "blob" }).then((r) => r.data),
   /** Legal: buxgalter tasdig'iga yuborish (qog'oz — sana va skan majburiy). */
-  sign: (id: number, body: { signed_on?: string; sign_method: string; file?: File | null }) => {
+  sign: (id: number, body: { signed_on?: string; sign_method: string; file?: File | null; paper_reason?: string; paper_note?: string }) => {
     const fd = new FormData();
     if (body.signed_on) fd.append("signed_on", body.signed_on);
     fd.append("sign_method", body.sign_method);
+    if (body.paper_reason) fd.append("paper_reason", body.paper_reason);
+    if (body.paper_note) fd.append("paper_note", body.paper_note);
     if (body.file) fd.append("file", body.file, body.file.name);
     return api.post<ContractItem>(`/contracts/${id}/sign`, fd, { timeout: 60_000 }).then((r) => r.data);
   },
@@ -415,6 +417,20 @@ export const contractsApi = {
   approve: (id: number, body?: { platform?: string; platform_id?: string; signed_on?: string }) =>
     api.post<ContractItem>(`/contracts/${id}/approve`, body ?? {}).then((r) => r.data),
   returnBack: (id: number, comment: string) => api.post<ContractItem>(`/contracts/${id}/return`, { comment }).then((r) => r.data),
+  /** B2: legal — buxgalter oldindan tekshiruviga; buxgalter — ruxsat; legal — Didox ID; Didox ulanmagan viloyatda — imzoni qo'lda belgilash. */
+  review: (id: number) => api.post<ContractItem>(`/contracts/${id}/review`).then((r) => r.data),
+  reviewOk: (id: number) => api.post<ContractItem>(`/contracts/${id}/review-ok`).then((r) => r.data),
+  send: (id: number, didox_id: string) => api.post<ContractItem>(`/contracts/${id}/send`, { didox_id }).then((r) => r.data),
+  markSigned: (id: number, signed_on: string) => api.post<ContractItem>(`/contracts/${id}/mark-signed`, { signed_on }).then((r) => r.data),
+};
+
+/** Didox ulanishlari (B2, admin): parol faqat yuboriladi, hech qachon qaytmaydi. */
+export const didoxApi = {
+  list: () => api.get<DidoxList>("/admin/didox").then((r) => r.data),
+  save: (body: { provider_id: number; inn: string; password?: string; is_active?: boolean }) =>
+    api.post<DidoxAccountItem>("/admin/didox", body, { timeout: 60_000 }).then((r) => r.data),
+  remove: (id: number) => api.delete(`/admin/didox/${id}`),
+  poll: () => api.post<{ changed: number }>("/admin/didox/poll", {}, { timeout: 120_000 }).then((r) => r.data),
 };
 
 /** GPS dispatch (PR-A): gps_eksport zip importi — avval tekshirish, keyin import; mapping — bo'lim (tuman) → CRM tumani */

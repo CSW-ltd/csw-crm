@@ -47,9 +47,9 @@ def _strings(x):
 
 
 def validate(blocks) -> list:
-    """Bloklar tuzilishi va o'rinbosarlar tekshiruvi; xato — `bad_template` (sabab bilan) yoki `unknown_placeholder`."""
+    """Bloklar tuzilishi va o'rinbosarlar tekshiruvi; xato — `bad_contract_template` (sabab bilan) yoki `unknown_placeholder`."""
     def bad(msg: str):
-        raise invalid("bad_template", msg)
+        raise invalid("bad_contract_template", msg)
     if not isinstance(blocks, list) or not blocks:
         bad("Shablon bo'sh")
     if len(blocks) > MAX_BLOCKS:

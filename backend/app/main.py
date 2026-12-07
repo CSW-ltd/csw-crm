@@ -73,6 +73,22 @@ async def _live_feed() -> None:
         await asyncio.sleep(15)
 
 
+async def _didox_poll() -> None:
+    """B2: har DIDOX_POLL_MIN daqiqada «Kontragentga yuborildi» shartnomalar holati Didox'dan (faqat o'qish)."""
+    from app.db.session import SessionLocal
+    from app.services.didox import poll
+    await asyncio.sleep(30)
+    while True:
+        try:
+            async with SessionLocal() as db:
+                n = await poll(db)
+            if n:
+                log.info("didox: %s ta shartnoma holati o'zgardi", n)
+        except Exception:  # noqa: BLE001
+            log.exception("didox poll failed")
+        await asyncio.sleep(max(1, get_settings().didox_poll_min) * 60)
+
+
 def create_app(storage=None) -> FastAPI:
     s = get_settings()
     s.check_production()
@@ -83,7 +99,10 @@ def create_app(storage=None) -> FastAPI:
         purge = asyncio.create_task(_purge_situation_daily(app.state.storage))
         overdue = asyncio.create_task(_overdue_watch())
         feed = asyncio.create_task(_live_feed())
+        didox = asyncio.create_task(_didox_poll()) if s.didox_effective_mode != "off" and s.app_env != "test" else None
         yield
+        if didox:
+            didox.cancel()
         purge.cancel()
         overdue.cancel()
         feed.cancel()
@@ -95,7 +114,7 @@ def create_app(storage=None) -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=s.cors_list, allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Request-ID"])
     for r in (auth.router, driver.router, gps.router, admin.router, customers.router, situation.router, callcenter.router, stats_topics.router,
-              orders.router, integrations.router, accounting.router, accounting.public_router, contracts.router, contract_templates.router, tariffs.router, notifications.router, dispatch.router, registry.router):
+              orders.router, integrations.router, accounting.router, accounting.public_router, contracts.router, contract_templates.router, contract_templates.didox_router, tariffs.router, notifications.router, dispatch.router, registry.router):
         app.include_router(r, prefix="/api/v1")
 
     @app.get("/api/v1/health", tags=["system"])
