@@ -2398,6 +2398,11 @@ export const MESSAGES = {
   st3_sc_review_ok: ["Didox'ga ruxsat", "Разрешено в Didox", "Approved for Didox"],
   st3_sc_sent: ["Kontragentga yuborilgan", "Отправлено контрагенту", "Sent to counterparty"],
   st3_sc_in_process: ["Jarayonda (hozir)", "В процессе (сейчас)", "In process (now)"],
+  st3_c_oked_table: ["Tumanlar × OKED bo'limi: reestr qamrovi", "Районы × разделы ОКЭД: охват реестра", "Districts × OKED sections: registry coverage"],
+  st3_ot_hint: ["Katakda: imzolangan / reestrdagi faol subyektlar va %; «+N» — shartnomasi jarayonda. Katak bosilsa — shartnomasizlar ro'yxati, ustun sarlavhasi — saralash.", "В ячейке: подписано / действующих в реестре и %; «+N» — договор в процессе. Клик по ячейке — список без договора, по заголовку — сортировка.", "Cell: signed / active in registry and %; «+N» in process. Click a cell for the list without a contract, a header to sort."],
+  st3_ot_total: ["Jami", "Итого", "Total"],
+  st3_ot_none: ["OKEDsiz", "Без ОКЭД", "No OKED"],
+  st3_ot_noreg: ["Reestr yuklanmagan", "Реестр не загружен", "Registry not loaded"],
   // backend xato kodlari
   err_use_review: ["Elektron shartnoma avval buxgalter tekshiruviga yuboriladi", "Электронный договор сначала отправляется на проверку бухгалтеру", "Electronic contracts go to accountant review first"],
   err_paper_reason_required: ["Qog'oz imzo sababini tanlang", "Выберите причину бумажной подписи", "Pick the paper signing reason"],

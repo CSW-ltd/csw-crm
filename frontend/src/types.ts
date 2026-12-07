@@ -519,7 +519,12 @@ export interface StatKpi { key: string; value: number | null; prev: number | nul
 export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[]; cur: number[]; prev: (number | null)[] }
 export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>; trend: number[] }
 export interface StatRegionRow { region_id: number; name: string; districts: number; values: Record<string, number | null>; trend: number[] }
+/** B4: Tuman × OKED — katak [reestrda, imzolangan, jarayonda]. */
+export interface StatOkedTRow { kind: "district" | "region" | "total"; id?: number; region_id?: number; name: string; has_reg: boolean;
+  cells: Record<string, [number, number, number]> }
+export interface StatOkedTable { cols: string[]; districts: StatOkedTRow[]; regions: StatOkedTRow[]; total: StatOkedTRow }
 export interface StatTopicData { topic: StatTopic; period: StatPeriod3; from: string; to: string; prev_from: string; prev_to: string;
+  oked_table?: StatOkedTable | null;
   checkpoints?: string[]; roles?: string[]; cols?: string[]; kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[]; regions: StatRegionRow[];
   charts: { status?: { name: string; parts: number[] }[]; source?: { key: string; value: number; count?: number }[];
     close?: { key: string; value: number }[]; fail?: { key: string; value: number }[]; aging?: { name: string; parts: number[] }[];

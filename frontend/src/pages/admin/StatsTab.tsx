@@ -12,7 +12,7 @@ import { getSocket } from "@/lib/socket";
 import { VehiclesTab } from "./VehiclesTab";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit } from "@/types";
+import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit, StatOkedTable, StatOkedTRow } from "@/types";
 import type { RefData } from "./AdminHome";
 
 /**
@@ -407,6 +407,7 @@ function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTo
       <Card title={t("st3_c_oked")} id="chart-oked">{c.oked ? <OkedCard o={c.oked} district={district} />
         : <Alert severity="info" variant="outlined">{t("st3_oked_none")}</Alert>}</Card>
     </Box>
+    {data.oked_table && <Card title={t("st3_c_oked_table")} id="oked-table"><OkedTable tb={data.oked_table} /></Card>}
   </>;
   if (topic === "req") return <>
     <Box sx={grid2}>
@@ -466,7 +467,55 @@ function OkedCard({ o, district }: { o: StatOked; district?: number }) {
   </Box>;
 }
 
-function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; sector?: number; section?: string }; title: string; onClose: () => void }) {
+/** B4: Tuman × OKED bo'limi (A–U). Katak: imzolangan / reestrda · % (+ jarayonda); bosilsa — shartnomasizlar ro'yxati. */
+function OkedTable({ tb }: { tb: StatOkedTable }) {
+  const { t } = useI18n();
+  const [sort, setSort] = useState<string | null>(null);
+  const [open, setOpen] = useState<{ q: { district_id?: number; region_id?: number; section?: string }; label: string } | null>(null);
+  const cols = [...tb.cols, "total"];
+  const pctOf = (r: StatOkedTRow, k: string) => { const v = r.cells[k]; return v && v[0] ? (100 * v[1]) / v[0] : null; };
+  const color = (p: number | null) => p == null ? undefined : p >= 70 ? "rgba(46,155,88,.22)" : p >= 40 ? "rgba(249,168,37,.25)" : "rgba(217,58,48,.18)";
+  const colName = (k: string) => k === "total" ? t("st3_ot_total") : k === "?" ? t("st3_ot_none") : k;
+  const colTitle = (k: string) => k === "total" ? t("st3_ot_total") : t(`oked_s_${k === "?" ? "none" : k}` as MessageKey);
+  const byRegion = (rid: number) => {
+    const ds = tb.districts.filter((d) => d.region_id === rid);
+    return sort ? [...ds].sort((a, b) => (pctOf(a, sort) ?? 101) - (pctOf(b, sort) ?? 101)) : ds;
+  };
+  const cell = (r: StatOkedTRow, k: string) => {
+    const v = r.cells[k];
+    if (!v) return <TableCell key={k} />;
+    const p = pctOf(r, k);
+    const q = { ...(r.kind === "district" ? { district_id: r.id } : r.kind === "region" ? { region_id: r.id } : {}), ...(k === "total" ? {} : { section: k }) };
+    return <TableCell key={k} align="center" data-cell={`${r.kind}-${r.id ?? 0}-${k}`} onClick={() => setOpen({ q, label: `${r.name || t("st3_ot_total")} · ${colTitle(k)}` })}
+      sx={{ bgcolor: color(p), cursor: "pointer", whiteSpace: "nowrap", px: 0.75, "&:hover": { outline: "2px solid", outlineColor: "primary.main" } }}>
+      <Box sx={{ fontSize: 12, fontFamily: "monospace" }}>{v[1].toLocaleString("ru-RU")}/{v[0].toLocaleString("ru-RU")}</Box>
+      <Box sx={{ fontSize: 11.5, fontWeight: 700 }}>{p == null ? "—" : `${Math.round(p)}%`}
+        {v[2] ? <Box component="span" sx={{ color: "secondary.main", fontWeight: 600 }} title={t("st3_in_process")}> +{v[2]}</Box> : null}</Box>
+    </TableCell>;
+  };
+  const line = (r: StatOkedTRow, bold = false) => <TableRow key={`${r.kind}-${r.id ?? 0}`} data-row={r.kind} sx={bold ? { "& td": { fontWeight: 700, borderTop: 2, borderColor: "divider" } } : undefined}>
+    <TableCell sx={{ position: "sticky", left: 0, bgcolor: "background.paper", zIndex: 1, whiteSpace: "nowrap", fontWeight: bold ? 700 : 400 }}>
+      {r.name || t("st3_ot_total")}</TableCell>
+    {r.has_reg ? cols.map((k) => cell(r, k)) : <TableCell colSpan={cols.length}><Typography variant="caption" color="text.secondary">{t("st3_ot_noreg")}</Typography></TableCell>}
+  </TableRow>;
+  return <Box>
+    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>{t("st3_ot_hint")}</Typography>
+    <TableContainer sx={{ maxHeight: 560 }}><Table size="small" stickyHeader id="oked-table-grid">
+      <TableHead><TableRow>
+        <TableCell sx={{ position: "sticky", left: 0, zIndex: 3, bgcolor: "background.paper" }}>{t("district")}</TableCell>
+        {cols.map((k) => <TableCell key={k} align="center" sx={{ fontWeight: 700, cursor: "pointer", px: 0.75 }} onClick={() => setSort(sort === k ? null : k)}>
+          <Tooltip title={colTitle(k)}><span>{colName(k)}{sort === k ? " ↑" : ""}</span></Tooltip></TableCell>)}
+      </TableRow></TableHead>
+      <TableBody>
+        {tb.regions.map((rg) => [...byRegion(rg.id!).map((d) => line(d)), ...(tb.regions.length > 1 || byRegion(rg.id!).length > 1 ? [line(rg, true)] : [])])}
+        {tb.regions.length > 1 && line(tb.total, true)}
+      </TableBody>
+    </Table></TableContainer>
+    {open && <UncoveredDialog q={open.q} title={open.label} onClose={() => setOpen(null)} />}
+  </Box>;
+}
+
+function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; region_id?: number; sector?: number; section?: string }; title: string; onClose: () => void }) {
   const { t, tErr } = useI18n();
   const [data, setData] = useState<StatUncovered | null>(null);
   useEffect(() => { topicsApi.uncovered(q).then(setData).catch((e) => { toast(tErr(errorCode(e), errorMessage(e)), "error"); onClose(); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps

@@ -263,7 +263,7 @@ export const registryApi = {
 export const topicsApi = {
   list: () => api.get<{ topics: { key: StatTopic; ready: boolean }[]; roles: { key: StatTopic; ready: boolean }[] }>("/stats/topics").then((r) => r.data),
   get: (key: StatTopic, q: StatQuery) => api.get<StatTopicData>(`/stats/topics/${key}`, { params: q }).then((r) => r.data),
-  uncovered: (q: { district_id?: number; sector?: number; section?: string }) =>
+  uncovered: (q: { district_id?: number; region_id?: number; sector?: number; section?: string }) =>
     api.get<StatUncovered>("/stats/topics/ctr/uncovered", { params: q }).then((r) => r.data),
   drill: (key: StatTopic, q: StatQuery & { district_id: number; staff_id?: number; sub?: string }) =>
     api.get<StatDrill>(`/stats/topics/${key}/drill`, { params: q }).then((r) => r.data),

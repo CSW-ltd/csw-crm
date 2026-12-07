@@ -311,3 +311,34 @@ async def test_contracts_live_feed_and_in_process(world, client_factory, session
     assert (o["total"], o["contracted"], o["in_process"]) == (1, 0, 1)
     u = (await legal.get("/api/v1/stats/topics/ctr/uncovered")).json()
     assert u["total"] == 1 and u["rows"][0]["in_process"] is True
+
+
+async def test_oked_district_table(world, client_factory, sessionmaker):
+    """B4: Tuman × OKED bo'limi — katak [reestrda, imzolangan, jarayonda]; viloyat va jami qatorlari; viloyat bo'yicha shartnomasizlar; Excel."""
+    from app.models import District
+    a, b = world["districts"]["a"], world["districts"]["b"]
+    async with sessionmaker() as s:
+        s.add_all([RegistryEntity(district_id=a, stir=world["customer"].stir, name="Namuna A", oked="47190", sector=4),
+                   RegistryEntity(district_id=a, stir="300000077", name="Namuna B", oked="47110", sector=4),
+                   RegistryEntity(district_id=a, stir="300000078", name="Namuna C", oked="01110", sector=1),
+                   RegistryEntity(district_id=a, stir="300000079", name="Namuna D", oked=None, sector=None, status="idle")])
+        ra = (await s.get(District, a)).region_id
+        await s.commit()
+    admin = await client_factory("admin")
+    p = {"period": "month"}
+    t = (await admin.get("/api/v1/stats/topics/ctr", params=p)).json()["oked_table"]
+    assert t["cols"][0] == "A" and t["cols"][-2:] == ["U", "?"]
+    da = next(x for x in t["districts"] if x["id"] == a)
+    assert da["has_reg"] and da["cells"] == {"G": [2, 1, 0], "A": [1, 0, 0], "total": [3, 1, 0]}
+    assert next(x for x in t["districts"] if x["id"] == b)["has_reg"] is False
+    assert next(x for x in t["regions"] if x["id"] == ra)["cells"]["total"] == [3, 1, 0]
+    assert t["total"]["cells"]["G"] == [2, 1, 0]
+    u = (await admin.get("/api/v1/stats/topics/ctr/uncovered", params={"region_id": ra, "section": "G"})).json()
+    assert [x["name"] for x in u["rows"]] == ["Namuna B"]
+    assert (await admin.get("/api/v1/stats/topics/ctr/uncovered", params={"region_id": ra + 999})).json()["total"] == 0
+    r = await admin.get("/api/v1/stats/topics/ctr/export", params=p)
+    ws = load_workbook(io.BytesIO(r.content))["OKED"]
+    assert ws["C1"].value == "A" and ws["D2"].value == "Imzolangan"
+    rows = {(x[0].value, x[1].value or ""): x for x in ws.iter_rows(min_row=3)}
+    g = 2 + 6 * 4  # G — 7-bo'lim: reestrda / imzolangan / % / jarayonda
+    assert [c.value for c in rows[("Jami", "")][g:g + 4]] == [2, 1, 50.0, 0]

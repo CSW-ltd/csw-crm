@@ -94,6 +94,43 @@ def to_xlsx(data: dict) -> bytes:
                     ds.cell(ds.max_row, i).number_format = "[h]:mm:ss"
         ds.column_dimensions["A"].width = 24
         ds.column_dimensions["B"].width = 24
+    if data.get("oked_table"):
+        _oked_sheet(wb, data["oked_table"])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _oked_sheet(wb: Workbook, t: dict) -> None:
+    """B4: «OKED» varag'i — Tuman × OKED bo'limi; har bo'lim uchun: reestrda, imzolangan, %, jarayonda."""
+    from openpyxl.utils import get_column_letter
+    ws = wb.create_sheet("OKED")
+    cols = t["cols"] + ["total"]
+    sub = ["Reestrda", "Imzolangan", "%", "Jarayonda"]
+    ws.append(["Viloyat", "Tuman"] + [x for c in cols for x in ([("OKEDsiz" if c == "?" else "Jami" if c == "total" else c)] + [None] * 3)])
+    ws.append([None, None] + sub * len(cols))
+    for i in range(len(cols)):
+        c0 = 3 + i * 4
+        ws.merge_cells(start_row=1, start_column=c0, end_row=1, end_column=c0 + 3)
+    for r in (1, 2):
+        for c in ws[r]:
+            c.font, c.fill = HEAD, FILL
+    def line(a: str, b: str, row: dict, bold: bool = False) -> None:
+        vals = []
+        for c in cols:
+            v = row["cells"].get(c)
+            vals += [v[0], v[1], round(100 * v[1] / v[0], 1) if v[0] else None, v[2]] if v else [None] * 4
+        ws.append([a, b] + vals)
+        if bold:
+            for x in ws[ws.max_row]:
+                x.font = HEAD
+    for rg in t["regions"]:
+        for d in t["districts"]:
+            if d["region_id"] == rg["id"]:
+                line(rg["name"], d["name"] if d["has_reg"] else f"{d['name']} (reestr yo'q)", d)
+        line(rg["name"], "Viloyat jami", rg, True)
+    line("Jami", "", t["total"], True)
+    ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 22, 26
+    for i in range(3, 3 + 4 * len(cols)):
+        ws.column_dimensions[get_column_letter(i)].width = 9
+    ws.freeze_panes = "C3"

@@ -700,7 +700,36 @@ async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
                        "balance": [{"name": r["name"], "parts": [r["values"]["debit"], r["values"]["credit"]]} for r in rows],
                        "plan": [{"name": d.name, "parts": [plan_d[d.id][k] for k in PLAN]} for d in dist],
                        "oked": oked_card},  # reestr yuklanmagan bo'lsa — None
+            "oked_table": _oked_table(dist, regs, reg_d, covered, inproc) if reg else None,
             "districts": rows, "regions": [_urow(u, vals(u), True) for u in regs]}
+
+
+def _oked_cells(reg: list[tuple], covered: set[str], inproc: set[str]) -> dict:
+    """OKED bo'limi → [reestrda (faol), imzolangan, jarayonda]; «total» — jami."""
+    m: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
+    for _, stir, oked, _, status in reg:
+        if status != "active":
+            continue
+        c = stir in covered
+        for k in (okd.section(oked) or "?", "total"):
+            v = m[k]
+            v[0] += 1
+            v[1] += c
+            v[2] += (not c) and stir in inproc
+    return dict(m)
+
+
+def _oked_table(dist: list[Unit], regs: list[Unit], reg_d: dict, covered: set[str], inproc: set[str]) -> dict:
+    """B4: Tuman × OKED bo'limi (A–U, «?» — OKEDsiz) — har katak [reestrda, imzolangan, jarayonda]; viloyat va jami qatorlari.
+    Reestr yuklanmagan tuman — `has_reg: false`."""
+    cols = [x[0] for x in okd.SECTIONS] + ["?"]
+    def row(u: Unit, kind: str) -> dict:
+        r = _pick(reg_d, u.ids)
+        return {"kind": kind, "id": u.id, "region_id": u.region_id if kind == "district" else u.id, "name": u.name,
+                "has_reg": bool(r), "cells": _oked_cells(r, covered, inproc)}
+    allr = [x for lst in reg_d.values() for x in lst]
+    return {"cols": cols, "districts": [row(u, "district") for u in dist], "regions": [row(u, "region") for u in regs],
+            "total": {"kind": "total", "name": "", "has_reg": bool(allr), "cells": _oked_cells(allr, covered, inproc)}}
 
 
 # ---------- reestr bo'yicha qamrov (S1c-3): faol subyektlar (faoliyatsizlar maxrajga kirmaydi) vs shartnoma tuzilganlar (STIR) ----------
@@ -741,10 +770,13 @@ def _coverage(reg: list[tuple], covered: set[str], inproc: set[str] = frozenset(
 
 
 async def uncovered(db: AsyncSession, user: User, district_id: int | None = None, sector: int | None = None,
-                    section: str | None = None) -> dict:
-    """Shartnomasiz faol subyektlar — legal'ning ish ro'yxati (soha / OKED bo'limi bo'yicha)."""
+                    section: str | None = None, region_id: int | None = None) -> dict:
+    """Shartnomasiz faol subyektlar — legal'ning ish ro'yxati (soha / OKED bo'limi bo'yicha; B4: viloyat bo'yicha ham)."""
     _check(user, "ctr")
     scope = _scope(user, district_id)
+    if region_id is not None:
+        ids = {d.id for d in await _districts(db, scope) if d.region_id == region_id}
+        scope = ids or {-1}
     q = select(RegistryEntity).where(RegistryEntity.status == "active")
     if scope is not None:
         q = q.where(RegistryEntity.district_id.in_(scope))
