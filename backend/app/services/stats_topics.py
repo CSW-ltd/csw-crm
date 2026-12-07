@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid
 from app.db.base import utcnow
-from app.models import Contract, Customer, District, Invoice, Payment, Region, RegistryEntity, Request, User
+from app.models import Contract, ContractEvent, Customer, District, Invoice, Payment, Region, RegistryEntity, Request, User
 from app.models.enums import DONE_STATUSES, ContractType, RequestStatus, Role
 from app.services import access
 from app.services import oked as okd
@@ -490,7 +490,15 @@ async def _pay_records(db: AsyncSession, district_id: int, staff_id: int, w: Win
 # =====================================================================
 EXPIRING_DAYS = 30
 PLAN = ("normal", "over", "behind")  # fakt / kutilgan (muddatning o'tgan qismi): 90–110% — me'yorda, >110% — oshgan, <90% — orqada
-CT_STATUSES = ("approved", "signed", "returned", "draft")
+CT_STATUSES = ("approved", "signed", "sent", "ready", "review", "returned", "draft")
+# B3: har bosqichga o'tish (davrda, shartnoma bo'yicha bir marta) — shartnoma tarixi (ContractEvent) bo'yicha
+STAGES = ("created", "review", "review_ok", "sent", "signed", "approved", "returned")
+EV_STAGE = {"created": "created", "imported": "created", "review": "review", "review_ok": "review_ok", "sent": "sent",
+            "returned": "returned", "didox_rejected": "returned"}  # tuzilgan — imzolangan sana, tasdiqlangan — approved_at bo'yicha
+IN_PROCESS = ("review", "ready", "sent")
+SIGNED = ("signed", "approved")  # kontragent imzolagan; qamrov ham shu
+PAPER = ("no_eri", "no_didox", "gov", "other", "none")
+DURS = ("d_review", "d_counterparty", "d_approve", "d_total")
 
 
 def ctr_day(c: Contract) -> date:
@@ -507,7 +515,62 @@ async def _contracts(db: AsyncSession, scope) -> list[tuple[Contract, int]]:
 
 
 def _made(c: Contract, d0: date, d1: date) -> bool:
-    return c.status != "draft" and d0 <= ctr_day(c) < d1
+    """Tuzilgan (kontragent imzolagan) — imzolangan kuni davrda."""
+    return c.status in SIGNED and d0 <= ctr_day(c) < d1
+
+
+async def _ctr_events(db: AsyncSession, scope) -> dict[int, list[tuple[str, datetime]]]:
+    """Shartnoma → [(amal, vaqt)] (vaqt tartibida) — bosqichlar va muddatlar uchun."""
+    q = (select(ContractEvent.contract_id, ContractEvent.action, ContractEvent.created_at).join(Contract, Contract.id == ContractEvent.contract_id)
+         .join(Customer, Customer.id == Contract.customer_id).where(Contract.status != "deleted").order_by(ContractEvent.id))
+    if scope is not None:
+        q = q.where(Customer.district_id.in_(scope))
+    out: dict[int, list] = defaultdict(list)
+    for cid, a, at in (await db.execute(q)).all():
+        out[cid].append((a, at))
+    return out
+
+
+def _stage_set(c: Contract, evs: dict, w: Window) -> set[str]:
+    """Davrda shu shartnoma o'tgan bosqichlar (`returned_acc` — buxgalter, `returned_dx` — Didox rad etdi)."""
+    st = {"signed"} if _made(c, w.d0, w.d1) else set()
+    if _approved_in(c, w.d0, w.d1):
+        st.add("approved")
+    for a, at in evs.get(c.id, ()):
+        if w.since <= at < w.until and (x := EV_STAGE.get(a)):
+            st.add(x)
+            if x == "returned":
+                st.add("returned_dx" if a == "didox_rejected" else "returned_acc")
+    return st
+
+
+def _durations(c: Contract, evs: dict, w: Window) -> dict[str, float]:
+    """Davrda yakunlangan bosqichlar muddati (kun): tekshiruv, kontragent imzosi, yakuniy tasdiq, to'liq (tekshiruvdan tasdiqqacha)."""
+    out: dict[str, float] = {}
+    last: dict[str, datetime] = {}
+    first_review = None
+    day = lambda a, b: round((b - a).total_seconds() / 86400, 2)  # noqa: E731
+    for a, at in evs.get(c.id, ()):
+        inside = w.since <= at < w.until
+        if a == "review":
+            first_review = first_review or at
+        if a == "review_ok" and "review" in last and inside:
+            out["d_review"] = day(last["review"], at)
+        if a == "didox_signed" and "sent" in last and inside:
+            out["d_counterparty"] = day(last["sent"], at)
+        if a == "approved" and inside:
+            sig = last.get("didox_signed") or last.get("signed") or last.get("resubmitted")
+            if sig:
+                out["d_approve"] = day(sig, at)
+            start = first_review or sig
+            if start:
+                out["d_total"] = day(start, at)
+        last[a] = at
+    return out
+
+
+def _avg(xs: list[float]) -> float | None:
+    return round(sum(xs) / len(xs), 1) if xs else None
 
 
 def _approved_in(c: Contract, d0: date, d1: date) -> bool:
@@ -549,10 +612,18 @@ def _balances(led, at: date) -> dict[int, tuple[float, float]]:
     return out
 
 
-def _ctr_kpis(cts: list[tuple[Contract, int]], w: Window, today: date, bal: dict, plans: list[tuple[float, float]]) -> dict:
+def _ctr_kpis(cts: list[tuple[Contract, int]], w: Window, today: date, bal: dict, plans: list[tuple[float, float]], evs: dict) -> dict:
     fact, exp = sum(p[0] for p in plans), sum(p[1] for p in plans)
-    return {"signed": sum(_made(c, w.d0, w.d1) for c, _ in cts), "approved": sum(_approved_in(c, w.d0, w.d1) for c, _ in cts),
-            "awaiting": sum(c.status == "signed" for c, _ in cts), "returned": sum(c.status == "returned" for c, _ in cts),
+    stage: dict[str, int] = defaultdict(int)
+    durs: dict[str, list[float]] = defaultdict(list)
+    for c, _ in cts:
+        for x in _stage_set(c, evs, w):
+            stage[x] += 1
+        for k, v in _durations(c, evs, w).items():
+            durs[k].append(v)
+    return {**{k: stage[k] for k in STAGES}, "returned_acc": stage["returned_acc"], "returned_dx": stage["returned_dx"],
+            "in_process": sum(c.status in IN_PROCESS for c, _ in cts), "awaiting": sum(c.status == "signed" for c, _ in cts),
+            **{k: _avg(durs[k]) for k in DURS},
             "expiring": sum(c.status == "approved" and c.is_active and today <= c.valid_to < today + timedelta(days=EXPIRING_DAYS) for c, _ in cts),
             "debit": round(sum(v[0] for v in bal.values()), 2), "credit": round(sum(v[1] for v in bal.values()), 2),
             "plan_pct": _pct(fact, exp)}
@@ -562,29 +633,36 @@ async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
     p = w.prev()
     today = local(now).date()
     cts = await _contracts(db, scope)
+    evs = await _ctr_events(db, scope)
     led = await _ledger(db, scope)
     at_c, at_p = min(w.d1 - timedelta(days=1), today), min(p.d1 - timedelta(days=1), today)
     bal_c, bal_p = _balances(led, at_c), _balances(led, at_p)
     plans = {c.id: x for c, _ in cts if (x := _plan(led, c, today)) is not None and x[1] > 0}
-    a = _ctr_kpis(cts, w, today, bal_c, list(plans.values()))
-    b = _ctr_kpis(cts, p, today, bal_p, [])
-    kpis = [_kpi("signed", a["signed"], b["signed"], "cnt"), _kpi("approved", a["approved"], b["approved"], "cnt"),
-            _kpi("awaiting", a["awaiting"], None, "cnt", False), _kpi("returned", a["returned"], None, "cnt", False),
+    a = _ctr_kpis(cts, w, today, bal_c, list(plans.values()), evs)
+    b = _ctr_kpis(cts, p, today, bal_p, [], evs)
+    kpis = [_kpi("signed", a["signed"], b["signed"], "cnt"), _kpi("created", a["created"], b["created"], "cnt"),
+            _kpi("review", a["review"], b["review"], "cnt"), _kpi("review_ok", a["review_ok"], b["review_ok"], "cnt"),
+            _kpi("sent", a["sent"], b["sent"], "cnt"), _kpi("approved", a["approved"], b["approved"], "cnt"),
+            _kpi("returned", a["returned"], b["returned"], "cnt", False), _kpi("in_process", a["in_process"], None, "cnt"),
+            _kpi("awaiting", a["awaiting"], None, "cnt", False), _kpi("d_total", a["d_total"], b["d_total"], "day", False),
             _kpi("expiring", a["expiring"], None, "cnt", False), _kpi("debit", a["debit"], b["debit"], "som", False),
             _kpi("credit", a["credit"], b["credit"], "som"), _kpi("plan_pct", a["plan_pct"], None, "pct")]
     reg = await _registry(db, scope)
     covered = await _covered_stirs(db) if reg else set()
-    oked_card = _coverage(reg, covered)
+    inproc = await _covered_stirs(db, IN_PROCESS) if reg else set()
+    oked_card = _coverage(reg, covered, inproc)
     kpis.append(_kpi("coverage", oked_card["pct"] if oked_card else None, None, "pct"))
     reg_d: dict[int, list] = defaultdict(list)
     for x in reg:
         reg_d[x[0]].append(x)
     sc, sp = defaultdict(int), defaultdict(int)
     types = defaultdict(int)
+    sign = defaultdict(int)
     for c, _ in cts:
         if _made(c, w.d0, w.d1):
             sc[_key(w, ctr_day(c))] += 1
             types[c.type.value] += 1
+            sign["electronic" if c.sign_method == "electronic" else (c.paper_reason or "none")] += 1
         if _made(c, p.d0, p.d1):
             sp[_key(p, ctr_day(c))] += 1
     dist, regs = await _units(db, scope)
@@ -603,17 +681,21 @@ async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
             plan_v[d].append(plans[c.id])
     trend: dict[int, list[int]] = defaultdict(lambda: [0] * 8)
     for c, d in cts:
-        if c.status != "draft" and (i := _week_idx(w.d1, ctr_day(c))) is not None:
+        if c.status in SIGNED and (i := _week_idx(w.d1, ctr_day(c))) is not None:
             trend[d][i] += 1
     def vals(u: Unit) -> dict:
         cs = _pick(by_d, u.ids)
-        m = _ctr_kpis(cs, w, today, {k: v for i in u.ids for k, v in bal_d.get(i, {}).items()}, _pick(plan_v, u.ids))
-        cv = _coverage(_pick(reg_d, u.ids), covered)
+        m = _ctr_kpis(cs, w, today, {k: v for i in u.ids for k, v in bal_d.get(i, {}).items()}, _pick(plan_v, u.ids), evs)
+        cv = _coverage(_pick(reg_d, u.ids), covered, inproc)
         m["coverage"], m["uncovered"] = (cv["pct"], cv["total"] - cv["contracted"]) if cv else (None, None)
         return {"values": m, "trend": _tsum(trend, u.ids), "parts": [sum(c.status == s for c, _ in cs) for s in CT_STATUSES]}
     rows = [_urow(u, vals(u)) for u in dist]
     return {"kpis": kpis, "series": _series(w, sc, sp),
             "charts": {"status": [{"name": r["name"], "parts": r.pop("parts")} for r in rows],
+                       "funnel": [{"name": r["name"], "parts": [r["values"][k] for k in ("review", "review_ok", "sent", "signed", "approved")]}
+                                  for r in rows],
+                       "durations": [{"key": k, "value": a[k]} for k in DURS if a[k] is not None],
+                       "sign": [{"key": k, "value": v} for k, v in sorted(sign.items(), key=lambda x: -x[1])],
                        "type": [{"key": k, "value": v} for k, v in sorted(types.items(), key=lambda x: -x[1])],
                        "balance": [{"name": r["name"], "parts": [r["values"]["debit"], r["values"]["credit"]]} for r in rows],
                        "plan": [{"name": d.name, "parts": [plan_d[d.id][k] for k in PLAN]} for d in dist],
@@ -629,30 +711,33 @@ async def _registry(db: AsyncSession, scope) -> list[tuple[int, str, str | None,
     return [tuple(r) for r in (await db.execute(q)).all()]
 
 
-async def _covered_stirs(db: AsyncSession) -> set[str]:
-    """Shartnomasi bor (loyiha va o'chirilgandan tashqari) korxonalar STIR'i — tumanidan qat'i nazar."""
+async def _covered_stirs(db: AsyncSession, statuses=SIGNED) -> set[str]:
+    """Shartnomasi bor korxonalar STIR'i (B3: faqat kontragent imzolagan — imzolangan / tasdiqlangan) — tumanidan qat'i nazar.
+    `statuses=IN_PROCESS` — jarayondagilar (tekshiruv / tayyor / yuborilgan)."""
     q = (select(Customer.stir).join(Contract, Contract.customer_id == Customer.id)
-         .where(Contract.status.notin_(("draft", "deleted")), Customer.stir.is_not(None)))
+         .where(Contract.status.in_(statuses), Customer.stir.is_not(None)))
     return {s for (s,) in (await db.execute(q)).all()}
 
 
-def _coverage(reg: list[tuple], covered: set[str]) -> dict | None:
+def _coverage(reg: list[tuple], covered: set[str], inproc: set[str] = frozenset()) -> dict | None:
+    """Qamrov: faqat imzolangan shartnomalar; `in_process` — shartnomasi hali jarayonda (tekshiruv / tayyor / yuborilgan)."""
     if not reg:
         return None
     act = [x for x in reg if x[4] == "active"]
-    sec: dict[int, list[int]] = {k: [0, 0] for k in (*okd.SECTORS, 0)}
-    part: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    sec: dict[int, list[int]] = {k: [0, 0, 0] for k in (*okd.SECTORS, 0)}
+    part: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
     for _, stir, oked, sector, _ in act:
         c = stir in covered
-        sec[sector or 0][0] += 1
-        sec[sector or 0][1] += c
-        p = part[okd.section(oked) or "?"]
-        p[0] += 1
-        p[1] += c
+        ip = not c and stir in inproc
+        for v in (sec[sector or 0], part[okd.section(oked) or "?"]):
+            v[0] += 1
+            v[1] += c
+            v[2] += ip
     n, cn = len(act), sum(1 for x in act if x[1] in covered)
-    return {"total": n, "contracted": cn, "idle": len(reg) - n, "pct": _pct(cn, n),
-            "sectors": [{"key": k, "total": v[0], "contracted": v[1]} for k, v in sec.items() if v[0]],
-            "sections": [{"key": k, "total": v[0], "contracted": v[1]} for k, v in sorted(part.items())]}
+    ipn = sum(1 for x in act if x[1] not in covered and x[1] in inproc)
+    return {"total": n, "contracted": cn, "in_process": ipn, "idle": len(reg) - n, "pct": _pct(cn, n),
+            "sectors": [{"key": k, "total": v[0], "contracted": v[1], "in_process": v[2]} for k, v in sec.items() if v[0]],
+            "sections": [{"key": k, "total": v[0], "contracted": v[1], "in_process": v[2]} for k, v in sorted(part.items())]}
 
 
 async def uncovered(db: AsyncSession, user: User, district_id: int | None = None, sector: int | None = None,
@@ -666,43 +751,52 @@ async def uncovered(db: AsyncSession, user: User, district_id: int | None = None
     if sector is not None:
         q = q.where(RegistryEntity.sector.is_(None) if sector == 0 else RegistryEntity.sector == sector)
     covered = await _covered_stirs(db)
+    inproc = await _covered_stirs(db, IN_PROCESS)
     rows = [e for e in (await db.execute(q)).scalars() if e.stir not in covered
             and (section is None or (okd.section(e.oked) or "?") == section)]
     rows.sort(key=lambda e: (e.district_id, e.name))
     names = {d.id: d.name for d in await _districts(db, scope)}
     return {"total": len(rows), "limit": RECORDS_LIMIT,
             "rows": [{"id": e.id, "district": names.get(e.district_id, ""), "stir": e.stir, "name": e.name, "oked": e.oked, "sector": e.sector,
-                      "address": e.address, "phone": e.phone, "director": e.director, "employees": e.employees}
+                      "address": e.address, "phone": e.phone, "director": e.director, "employees": e.employees,
+                      "in_process": e.stir in inproc}
                      for e in rows[:RECORDS_LIMIT]]}
 
 
 async def _ctr_staff(db: AsyncSession, district_id: int, w: Window) -> list[dict]:
-    st: dict[int, dict] = defaultdict(lambda: {"signed": 0, "approved": 0, "awaiting": 0, "returned": 0, "days": []})
+    """Xodim (shartnomani tuzgan legal) — davrdagi bosqichlar, hozir jarayonda, o'rtacha to'liq muddat (tekshiruvdan tasdiqqacha)."""
+    evs = await _ctr_events(db, {district_id})
+    st: dict[int, dict] = defaultdict(lambda: {**{k: 0 for k in STAGES}, "in_process": 0, "days": []})
     for c, _ in await _contracts(db, {district_id}):
-        if not c.created_by_id or not _made(c, w.d0, w.d1):
+        if not c.created_by_id:
+            continue
+        stages = _stage_set(c, evs, w)
+        if not stages and c.status not in IN_PROCESS:
             continue
         s = st[c.created_by_id]
-        s["signed"] += 1
-        s["approved"] += c.status == "approved"
-        s["awaiting"] += c.status == "signed"
-        s["returned"] += c.status == "returned"
-        if c.approved_at and c.signed_at:
-            s["days"].append((c.approved_at - c.signed_at).total_seconds() / 86400)
+        for k in STAGES:
+            s[k] += k in stages
+        s["in_process"] += c.status in IN_PROCESS
+        if (d := _durations(c, evs, w).get("d_total")) is not None:
+            s["days"].append(d)
     users = await _users(db, set(st))
     out = [{"user_id": uid, "name": users[uid].full_name if uid in users else f"#{uid}", "role": users[uid].role.value if uid in users else None,
-            "values": {k: v for k, v in s.items() if k != "days"} | {"approve_days": round(sum(s["days"]) / len(s["days"]), 1) if s["days"] else None}}
+            "values": {k: v for k, v in s.items() if k != "days"} | {"approve_days": _avg(s["days"])}}
            for uid, s in st.items()]
-    return sorted(out, key=lambda x: -x["values"]["signed"])
+    return sorted(out, key=lambda x: (-x["values"]["signed"], -x["values"]["created"]))
 
 
 async def _ctr_records(db: AsyncSession, district_id: int, staff_id: int, w: Window) -> list[dict]:
-    rows = [c for c, _ in await _contracts(db, {district_id}) if c.created_by_id == staff_id and _made(c, w.d0, w.d1)]
-    rows.sort(key=lambda c: (ctr_day(c), c.id), reverse=True)
+    evs = await _ctr_events(db, {district_id})
+    rows = [(c, st) for c, _ in await _contracts(db, {district_id}) if c.created_by_id == staff_id
+            and ((st := _stage_set(c, evs, w)) or c.status in IN_PROCESS)]
+    rows.sort(key=lambda x: (max((at for _, at in evs.get(x[0].id, ())), default=x[0].created_at), x[0].id), reverse=True)
     rows = rows[:RECORDS_LIMIT]
-    custs = {c.id: c for c in (await db.execute(select(Customer).where(Customer.id.in_({c.customer_id for c in rows} or {-1})))).scalars()}
+    custs = {c.id: c for c in (await db.execute(select(Customer).where(Customer.id.in_({c.customer_id for c, _ in rows} or {-1})))).scalars()}
     return [{"id": c.id, "number": c.display_number, "customer_id": c.customer_id, "customer": custs[c.customer_id].name if c.customer_id in custs else "",
              "day": ctr_day(c).isoformat(), "type": c.type.value, "status": c.status, "source": c.source,
-             "valid_to": c.valid_to.isoformat()} for c in rows]
+             "valid_to": c.valid_to.isoformat(), "stages": [k for k in STAGES if k in st], "platform_id": c.platform_id,
+             "paper_reason": c.paper_reason, "days": _durations(c, evs, w).get("d_total")} for c, st in rows]
 
 
 # =====================================================================

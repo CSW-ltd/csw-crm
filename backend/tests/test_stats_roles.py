@@ -26,6 +26,11 @@ async def _data(world, sessionmaker):
                    WorkSchedule(day=today, district_id=a, vehicle_id=world["vehicles"]["v2"], created_by_id=u["gps"]),  # bir kun
                    ContractEvent(contract_id=ct.id, actor_id=u["legal"], action="created", created_at=now - timedelta(days=4)),
                    ContractEvent(contract_id=ct.id, actor_id=acc, action="approved", created_at=now - timedelta(days=1))])
+        # B2: tekshiruv → oldindan qaytarildi → qayta tekshiruv → ruxsat (0.5 soat) → Didox → imzolandi (avtomatik)
+        d4 = now - timedelta(days=4)
+        ev = lambda who, a, h: ContractEvent(contract_id=ct.id, actor_id=who, action=a, created_at=d4 + timedelta(hours=h))  # noqa: E731
+        s.add_all([ev(u["legal"], "review", 1), ev(acc, "returned", 2), ev(u["legal"], "review", 2.5), ev(acc, "review_ok", 3),
+                   ev(u["legal"], "sent", 12), ev(None, "didox_signed", 24)])
         await s.commit()
     return today, acc
 
@@ -45,11 +50,12 @@ async def test_role_views(world, client_factory, sessionmaker):
     assert k(g) == {"g_assigned": 1, "g_printed": 1, "g_closed72": 100.0, "g_acked": 1, "g_sched_days": 1, "g_loc": 0}
     assert g["cols"][0] == "g_assigned" and sum(g["series"]["cur"]) == 1
     lg = (await admin.get("/api/v1/stats/topics/r_legal", params=p)).json()
-    assert k(lg) == {"l_created": 1, "l_approved": 1, "l_returned": 0, "l_days": 2.0, "l_deleted": 0}
+    assert k(lg) == {"l_created": 1, "l_review": 2, "l_sent": 1, "l_approved": 1, "l_returned": 1, "l_paper": 0, "l_days": 3.0, "l_deleted": 0}
     o = (await admin.get("/api/v1/stats/topics/r_operator", params=p)).json()
     assert k(o) == {"o_received": 2, "o_repeat": 0, "o_overdue": 0, "o_done": 1, "o_new_company": 0}
     ac = (await admin.get("/api/v1/stats/topics/r_accountant", params=p)).json()
-    assert k(ac) == {"a_payments": 1, "a_imported": 1, "a_sum": 600000.0, "a_approved": 1, "a_pid": 1, "a_returned": 0}
+    assert k(ac) == {"a_payments": 1, "a_imported": 1, "a_sum": 600000.0, "a_review_ok": 1, "a_review_ret": 1, "a_review_hours": 0.5,
+                     "a_approved": 1, "a_pid": 1, "a_returned": 0}
     al = k((await admin.get("/api/v1/stats/topics/r_all", params=p)).json())
     assert (al["g_assigned"], al["l_created"], al["o_received"], al["a_payments"]) == (1, 1, 2, 1) and al["staff"] >= 3 and al["logged"] > 0
     assert k((await legal.get("/api/v1/stats/topics/r_legal", params=p)).json())["l_created"] == 1
@@ -64,7 +70,7 @@ async def test_role_views(world, client_factory, sessionmaker):
     roles = {x["role"] for x in s["rows"]}
     assert {"gps", "legal", "operator", "accountant"} <= roles and "admin" not in roles
     r = (await admin.get("/api/v1/stats/topics/r_accountant/drill", params={**p, "district_id": a, "staff_id": acc})).json()
-    assert sorted(x["m"] for x in r["rows"]) == ["a_approved", "a_imported", "a_payments", "a_pid"]
+    assert sorted(x["m"] for x in r["rows"]) == ["a_approved", "a_imported", "a_payments", "a_pid", "a_review_ok", "a_review_ret"]
     x = await admin.get("/api/v1/stats/topics/r_gps/export", params=p)
     assert x.status_code == 200
     assert st.TOPICS == ("cov", "pay", "ctr", "tex", "wrk", "ident", "req")

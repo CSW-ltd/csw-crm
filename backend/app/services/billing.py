@@ -24,7 +24,7 @@ from app.services import access
 
 TASHKENT = timezone(timedelta(hours=5))
 GREEN = (RequestStatus.done, RequestStatus.suspect)
-PENDING = ("signed", "returned")
+PENDING = ("signed", "returned", "review", "ready", "sent")  # B2: jarayondagilar ham — tasdiqqacha hisobga kirmaydi
 ZERO = Decimal("0")
 
 

@@ -107,3 +107,9 @@ async def emit_appeal_updated(payload: dict) -> None:
     """Murojaat yaratildi/ko'rib chiqildi: yuridik bo'lim navbati va operator ekrani."""
     await sio.emit("appeal:updated", payload, room=["legal", "operators", "managers"])
 
+
+
+async def emit_stats_changed(districts: list[int]) -> None:
+    """B3: shartnoma statistikasi o'zgardi — admin/manager, legal va tuman buxgalterlari statistika oynalari qayta yuklaydi."""
+    rooms = ["managers", "legal"] + [f"sit:{d}" for d in districts]
+    await sio.emit("stats:changed", {"topic": "ctr", "districts": districts}, room=rooms)

@@ -14,7 +14,7 @@ from app.models.enums import LocationStatus, SituationLevel
 from app.services import access, notifications, situation
 from app.services.geo import coords_error, distance_m, geofence_error
 
-QUEUE_STATUSES = ("signed", "returned", "approved", "draft")  # shartnomasi bor korxonalar (loyiha ham)
+QUEUE_STATUSES = ("signed", "returned", "approved", "draft", "review", "ready", "sent")  # shartnomasi bor korxonalar (loyiha va B2 jarayoni ham)
 
 
 def geofence_of(c: Customer) -> dict | None:

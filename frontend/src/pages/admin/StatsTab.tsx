@@ -8,6 +8,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
+import { getSocket } from "@/lib/socket";
 import { VehiclesTab } from "./VehiclesTab";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -30,12 +31,15 @@ const RCOLS: Record<string, [string, StatUnit][]> = {
   r_all: [["staff", "cnt"], ["logged", "pct"], ["g_assigned", "cnt"], ["l_created", "cnt"], ["o_received", "cnt"], ["a_payments", "cnt"]],
 };
 const isRole = (t: StatTopic) => t.startsWith("r_");
+/** B3: shartnoma hodisalarida jonli yangilanadigan mavzular. */
+const LIVE_TOPICS = new Set<string>(["ctr", "ident", "wrk", "r_all", "r_legal", "r_accountant"]);
 const PERIODS: StatPeriod3[] = ["today", "week", "month", "year", "range"];
 // Tumanlar jadvali ustunlari (kalit — KPI nomi bilan bir xil bo'lsa, KPI bosilganda shu ustun bo'yicha tartiblanadi)
 const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["pending", "cnt"], ["overdue", "cnt"], ["repeat", "pct"]],
   pay: [["paid", "som"], ["count", "cnt"], ["collection", "pct"], ["debt", "som"]],
-  ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["expiring", "cnt"], ["debit", "som"], ["credit", "som"], ["plan_pct", "pct"],
+  ctr: [["signed", "cnt"], ["created", "cnt"], ["review", "cnt"], ["review_ok", "cnt"], ["sent", "cnt"], ["approved", "cnt"], ["returned", "cnt"],
+    ["in_process", "cnt"], ["awaiting", "cnt"], ["d_total", "day"], ["expiring", "cnt"], ["debit", "som"], ["credit", "som"], ["plan_pct", "pct"],
     ["coverage", "pct"], ["uncovered", "cnt"]],
   wrk: [["staff", "cnt"], ["logged", "pct"], ["shifts", "cnt"], ["late", "cnt"], ["actions", "cnt"]],
   ident: [["abon", "cnt"], ["loc_pct", "pct"], ["loc_pending", "cnt"], ["loc_none", "cnt"], ["loc_confirmed", "cnt"], ["loc_changed", "cnt"],
@@ -44,7 +48,8 @@ const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
 const SCOLS: Partial<Record<StatTopic, [string, StatUnit | "h"][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["avg_hours", "h"]],
   pay: [["count", "cnt"], ["sum", "som"], ["imported", "cnt"], ["cancelled", "cnt"]],
-  ctr: [["signed", "cnt"], ["approved", "cnt"], ["awaiting", "cnt"], ["returned", "cnt"], ["approve_days", "day"]],
+  ctr: [["created", "cnt"], ["review", "cnt"], ["review_ok", "cnt"], ["sent", "cnt"], ["signed", "cnt"], ["approved", "cnt"], ["returned", "cnt"],
+    ["in_process", "cnt"], ["approve_days", "day"]],
   wrk: [["days", "cnt"], ["actions", "cnt"], ["shifts", "cnt"], ["late", "cnt"]],
   ident: [["confirmed", "cnt"], ["changed", "cnt"], ["pid", "cnt"]],
 };
@@ -77,9 +82,10 @@ function kLabel(t: T, key: string, cps: string[] = []): string {
   if (ob) return `${ob[1] === "msp" ? "МСП" : t("obj_kind_kon")}: ${t(OBJ_LABEL[ob[2] as (typeof OBJ_K)[number]])}`;
   return t(`st3_k_${key}` as MessageKey);
 }
-const BAD_UP = new Set(["l_returned", "l_days", "l_deleted", "o_repeat", "o_overdue", "a_returned", "late", "loc_pending", "loc_none", "loc_changed", "pid_missing", "c_left", "c_fast", "c_out", "msp_other", "msp_missed", "kon_other", "kon_missed", "overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "debit", "uncovered", "idle_avg", "t_stop",
+const BAD_UP = new Set(["l_returned", "l_days", "l_deleted", "o_repeat", "o_overdue", "a_returned", "late", "loc_pending", "loc_none", "loc_changed", "pid_missing", "c_left", "c_fast", "c_out", "msp_other", "msp_missed", "kon_other", "kon_missed", "overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "d_total", "d_review", "d_counterparty", "d_approve", "approve_days", "l_paper", "a_review_ret", "a_review_hours", "debit", "uncovered", "idle_avg", "t_stop",
   "t_idle", "stop_n", "stop_t", "speed_n", "sp1", "sp2", "sp3", "stuck", "stuck_max", "nogps"]);
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
+const CT_SEG = ["#2e9b58", "#f9a825", "#8e24aa", "#3949ab", "#0288d1", "#d93a30", "#9aa5a0"];  // tasdiqlangan … loyiha
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
@@ -104,6 +110,8 @@ export function StatsTab(ref: RefData) {
   const [drillData, setDrillData] = useState<StatDrill | null>(null);
   const [exporting, setExporting] = useState(false);
   const [sub, setSub] = useState<StatCovSub>("mfy");
+  const [live, setLive] = useState(0);  // B3: shartnoma o'zgarsa — jonli qayta yuklash
+  const [liveAt, setLiveAt] = useState<Date | null>(null);
 
   const fmt = useCallback((v: number | null | undefined, unit: StatUnit | "h"): string => {
     if (v == null) return "—";
@@ -152,6 +160,25 @@ export function StatsTab(ref: RefData) {
       .then(setDrillData).catch(fail);
   }, [drill, topic, q, ready, fail, sub]);
 
+  useEffect(() => {
+    if (!LIVE_TOPICS.has(topic)) return;
+    const s = getSocket();
+    let h: number | undefined;
+    const on = (p: { districts?: number[] }) => {
+      if (district !== "" && p.districts && !p.districts.includes(district)) return;
+      window.clearTimeout(h);
+      h = window.setTimeout(() => setLive((x) => x + 1), 1500);
+    };
+    s.on("stats:changed", on);
+    return () => { s.off("stats:changed", on); window.clearTimeout(h); };
+  }, [topic, district]);
+  useEffect(() => {
+    if (!live || !ready) return;
+    topicsApi.get(topic, q).then((d) => { setData(d); setLiveAt(new Date()); }).catch(() => undefined);
+    if (drill.d) topicsApi.drill(topic, { ...q, district_id: drill.d.district_id, ...(drill.s ? { staff_id: drill.s.user_id } : {}) })
+      .then(setDrillData).catch(() => undefined);
+  }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const doExport = async (agent = false) => {
     setExporting(true);
     try { await (agent ? topicsApi.agentExport(q, topic === "cov" ? "cov" : "tex") : topicsApi.export(topic, q)); } catch (e) { fail(e); } finally { setExporting(false); }
@@ -196,6 +223,8 @@ export function StatsTab(ref: RefData) {
         {(topic === "tex" || topic === "cov") && <Tooltip title={t(topic === "cov" ? "st3_agent_zip_hint" : "st3_agent_xlsx_hint")}><span>
           <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => doExport(true)} disabled={!ready || exporting} id="stats-agent-xlsx">
             {t("st3_agent_xlsx")}</Button></span></Tooltip>}
+        {LIVE_TOPICS.has(topic) && <Tooltip title={t("st3_live_hint")}><Chip size="small" color="success" variant="outlined" id="stats-live"
+          label={liveAt ? t("st3_live_at", { at: liveAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) }) : t("st3_live")} /></Tooltip>}
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => doExport()} disabled={!ready || exporting}>Excel</Button>
       </Stack>
 
@@ -356,7 +385,17 @@ function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTo
   if (topic === "ctr") return <>
     <Box sx={grid2}>
       <Card title={t("st3_c_ctr_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
-      <Card title={t("st3_c_ctr_status")}><StackBars rows={c.status ?? []} parts={["approved", "signed", "returned", "draft"].map((x) => k("cs_", x))} colors={SEG} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_ctr_status")}><StackBars rows={c.status ?? []} parts={["approved", "signed", "sent", "ready", "review", "returned", "draft"].map((x) => k("cs_", x))}
+        colors={CT_SEG} fmt={fmt} unit="cnt" /></Card>
+    </Box>
+    <Box sx={{ ...grid3, gridTemplateColumns: { xs: "1fr", lg: "2fr 1fr 1fr" } }}>
+      <Card title={t("st3_c_funnel")} id="chart-funnel"><StackBars rows={c.funnel ?? []} parts={["review", "review_ok", "sent", "signed", "approved"].map((x) => k("st3_k_", x))}
+        colors={["#0288d1", "#3949ab", "#8e24aa", "#f9a825", "#2e9b58"]} fmt={fmt} unit="cnt" /></Card>
+      <Card title={t("st3_c_durations")} id="chart-durations">{(c.durations ?? []).length
+        ? <Bars items={(c.durations ?? []).map((x) => ({ label: k("st3_k_", x.key), value: x.value }))} color={color} fmt={(v) => fmt(v, "day")} unit="cnt" />
+        : <Typography color="text.secondary" variant="body2">{t("st3_empty")}</Typography>}</Card>
+      <Card title={t("st3_c_sign")} id="chart-sign"><Bars items={(c.sign ?? []).map((x) => ({ label: x.key === "electronic" ? t("sm_electronic") : k("pr_", x.key), value: x.value }))}
+        color={color} fmt={fmt} unit="cnt" /></Card>
     </Box>
     <Box sx={{ ...grid2, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" } }}>
       <Card title={t("st3_c_balance")}><StackBars rows={c.balance ?? []} parts={[t("st3_k_debit"), t("st3_k_credit")]} colors={["#d93a30", "#2e9b58"]} fmt={fmt} unit="som" /></Card>
@@ -415,10 +454,11 @@ function OkedCard({ o, district }: { o: StatOked; district?: number }) {
     <Stack spacing={0.5} sx={{ maxHeight: 320, overflowY: "auto" }}>
       {rows.map((r) => { const pct = r.total ? Math.round((100 * r.contracted) / r.total) : 0;
         return <Tooltip key={String(r.key)} title={t("st3_oked_open")}><Box data-oked={r.key} onClick={() => setOpen({ ...(by === "sector" ? { sector: Number(r.key) } : { section: String(r.key) }), label: label(r.key) })}
-          sx={{ display: "grid", gridTemplateColumns: "minmax(0, 190px) 1fr 110px", gap: 1, alignItems: "center", fontSize: 13, cursor: "pointer", borderRadius: 1, px: 0.5, "&:hover": { bgcolor: "action.hover" } }}>
+          sx={{ display: "grid", gridTemplateColumns: "minmax(0, 190px) 1fr 130px", gap: 1, alignItems: "center", fontSize: 13, cursor: "pointer", borderRadius: 1, px: 0.5, "&:hover": { bgcolor: "action.hover" } }}>
           <Typography noWrap sx={{ fontSize: 13 }}>{by === "section" && r.key !== "?" ? `${r.key} · ` : ""}{label(r.key)}</Typography>
           <Box sx={{ height: 12, bgcolor: "#e6e9ec", borderRadius: 1, overflow: "hidden" }}><Box sx={{ width: `${pct}%`, height: "100%", bgcolor: "#2e9b58" }} /></Box>
-          <Typography sx={{ fontSize: 12.5, fontFamily: "monospace", textAlign: "right" }}>{r.contracted.toLocaleString("ru-RU")}/{r.total.toLocaleString("ru-RU")} · {pct}%</Typography>
+          <Typography sx={{ fontSize: 12.5, fontFamily: "monospace", textAlign: "right" }}>{r.contracted.toLocaleString("ru-RU")}/{r.total.toLocaleString("ru-RU")} · {pct}%
+            {r.in_process ? <Box component="span" sx={{ color: "secondary.main" }} title={t("st3_in_process")}> +{r.in_process}</Box> : null}</Typography>
         </Box></Tooltip>; })}
     </Stack>
     <Button size="small" sx={{ mt: 1 }} onClick={() => setOpen({ label: t("st3_oked_all") })} id="uncovered-all">{t("st3_oked_list")}</Button>
@@ -437,7 +477,8 @@ function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; sec
         <TableContainer><Table size="small" id="uncovered-table" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" } }}>
           <TableHead><TableRow>{["district", "stir", "name", "oked", "address", "phone", "director"].map((k) => <TableCell key={k}>{t(`st3_u_${k}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
           <TableBody>{data.rows.map((r) => <TableRow key={r.id}>
-            <TableCell>{r.district}</TableCell><TableCell sx={{ fontFamily: "monospace" }}>{r.stir}</TableCell><TableCell>{r.name}</TableCell>
+            <TableCell>{r.district}</TableCell><TableCell sx={{ fontFamily: "monospace" }}>{r.stir}</TableCell>
+            <TableCell>{r.name}{r.in_process && <Chip size="small" color="secondary" variant="outlined" label={t("st3_in_process")} sx={{ ml: 1 }} />}</TableCell>
             <TableCell sx={{ fontFamily: "monospace" }}>{r.oked ?? "—"}</TableCell><TableCell>{r.address ?? "—"}</TableCell>
             <TableCell>{r.phone ?? "—"}</TableCell><TableCell>{r.director ?? "—"}</TableCell>
           </TableRow>)}</TableBody></Table></TableContainer>}
@@ -671,16 +712,20 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const recs = drillData.rows as StatRecord[];
   const company = (r: StatRecord) => <Link component={RouterLink} to={`/admin/korxona/${r.customer_id}`}>{String(r.customer)}</Link>;
   const KIND_COLOR: Record<string, "success" | "warning" | "error" | "default"> = { done: "success", progress: "warning", overdue: "error", failed: "default" };
-  const CT_COLOR: Record<string, "success" | "warning" | "error" | "default"> = { approved: "success", signed: "warning", returned: "error" };
+  const CT_COLOR: Record<string, "success" | "warning" | "error" | "info" | "primary" | "secondary" | "default"> = { approved: "success", signed: "warning",
+    returned: "error", review: "info", ready: "primary", sent: "secondary" };
   return <>{crumbs}{!recs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
     <TableContainer><Table size="small" sx={sx} id="stats-records">
       {topic === "tex" ? <TexDays recs={recs} fmt={fmt} /> : role ? <RoleRecs recs={recs} company={company} /> : cov ? (sub === "mfy" ? <CovDays recs={recs} fmt={fmt} cps={data.checkpoints ?? []} />
         : <ObjDays recs={recs} />) : topic === "wrk" ? <WrkRecs recs={recs} company={company} /> : topic === "ident" ? <IdentRecs recs={recs} company={company} /> : topic === "ctr" ? <>
-        <TableHead><TableRow>{["ctr_number", "customer", "day", "type", "status", "valid_to"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{["ctr_number", "customer", "day", "type", "status", "stages", "days", "valid_to"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
         <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
           <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>
           <TableCell>{dmy(String(r.day))}</TableCell><TableCell>{t(`ct_${r.type}` as MessageKey)}</TableCell>
-          <TableCell><Chip size="small" color={CT_COLOR[String(r.status)] ?? "default"} label={t(`cs_${r.status}` as MessageKey)} /></TableCell>
+          <TableCell><Chip size="small" color={CT_COLOR[String(r.status)] ?? "default"} label={t(`cs_${r.status}` as MessageKey)} />
+            {r.paper_reason ? <Typography variant="caption" display="block" color="warning.main">{t(`pr_${r.paper_reason}` as MessageKey)}</Typography> : null}</TableCell>
+          <TableCell sx={{ fontSize: 12 }}>{((r.stages as string[] | undefined) ?? []).map((x) => t(`st3_k_${x}` as MessageKey)).join(" → ") || "—"}</TableCell>
+          <TableCell>{r.days != null ? fmt(Number(r.days), "day") : "—"}</TableCell>
           <TableCell>{dmy(String(r.valid_to))}</TableCell>
         </TableRow>)}</TableBody></> : topic === "req" ? <>
         <TableHead><TableRow>{["number", "customer", "created", "status", "finished", "as"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>

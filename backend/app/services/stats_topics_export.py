@@ -10,6 +10,10 @@ KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilm
        "close_days": "O'rtacha yopilish, kun", "paid": "Tushum, so'm", "count": "To'lovlar soni", "avg": "O'rtacha to'lov, so'm",
        "collection": "Yig'ilish, %", "cancelled": "Bekor qilingan to'lovlar", "debt": "Debitorlik, so'm",
        "signed": "Tuzilgan shartnomalar", "approved": "Tasdiqlangan", "awaiting": "Tasdiq kutilmoqda", "returned": "Qaytarilgan",
+       "created": "Yaratilgan (loyiha)", "review": "Buxgalter tekshiruviga yuborilgan", "review_ok": "Didox'ga ruxsat berilgan",
+       "sent": "Kontragentga yuborilgan (Didox)", "in_process": "Jarayonda (hozir)", "returned_acc": "Buxgalter qaytargan",
+       "returned_dx": "Didox'da rad etilgan", "d_review": "Tekshiruv, o'rtacha kun", "d_counterparty": "Kontragent imzosi, o'rtacha kun",
+       "d_approve": "Yakuniy tasdiq, o'rtacha kun", "d_total": "To'liq jarayon, o'rtacha kun",
        "expiring": "30 kunda muddati tugaydi", "debit": "Debet, so'm", "credit": "Kredit, so'm", "plan_pct": "Yillik reja bajarilishi, %",
        "coverage": "Reestr qamrovi, %", "uncovered": "Shartnomasiz (reestr)",
        # Texnika — agent Excel'i ustunlari
@@ -39,11 +43,14 @@ KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilm
        "g_assigned": "GPS: murojaat biriktirdi", "g_printed": "GPS: varaqa chop etdi", "g_closed72": "GPS: 72 soatda yopildi, %",
        "g_acked": "GPS: ogohlantirish «Ko'rdim»", "g_sched_days": "GPS: ish jadvali to'ldirilgan kunlar", "g_loc": "GPS: joylashuv tasdiqladi",
        "l_created": "Legal: shartnoma tuzdi", "l_approved": "Legal: tasdiqlandi", "l_returned": "Legal: qaytarildi",
-       "l_days": "Legal: tasdiqqacha o'rtacha kun", "l_deleted": "Legal: o'chirildi (izoh bilan)",
+       "l_days": "Legal: tekshiruvdan tasdiqqacha o'rtacha kun",
+       "l_review": "Legal: tekshiruvga yubordi", "l_sent": "Legal: Didox'ga yubordi", "l_paper": "Legal: qog'oz imzo (istisno)", "l_deleted": "Legal: o'chirildi (izoh bilan)",
        "o_received": "Call-center: qabul qildi", "o_repeat": "Call-center: takroriy", "o_overdue": "Call-center: 72 soatdan oshgan",
        "o_done": "Call-center: bajarildi", "o_new_company": "Call-center: yangi korxona murojaati",
        "a_payments": "Buxgalter: to'lov kiritdi", "a_imported": "Buxgalter: ko'chirma importi", "a_sum": "Buxgalter: summa, so'm",
-       "a_approved": "Buxgalter: shartnoma tasdiqladi", "a_pid": "Buxgalter: Platforma ID bilan", "a_returned": "Buxgalter: qaytardi"}
+       "a_approved": "Buxgalter: shartnoma tasdiqladi", "a_pid": "Buxgalter: Platforma ID bilan", "a_returned": "Buxgalter: qaytardi",
+       "a_review_ok": "Buxgalter: oldindan ruxsat berdi", "a_review_ret": "Buxgalter: tekshiruvda qaytardi",
+       "a_review_hours": "Buxgalter: tekshiruv, o'rtacha soat"}
 DUR = {"t_total", "t_stop", "t_motor", "t_move", "t_idle", "trip_time", "stop_t", "c_out", "c_in"}
 
 

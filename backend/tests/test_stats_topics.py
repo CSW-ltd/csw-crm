@@ -3,14 +3,14 @@ import io
 from datetime import date, timedelta
 
 from openpyxl import load_workbook
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.core.security import hash_password
 from app.core.permissions import apply_template
 from app.db.base import utcnow
 import json
 
-from app.models import District, Contract, Customer, Invoice, Payment, RegistryEntity, Request, User, UserDistrict, VehicleDay, WorkSchedule
+from app.models import District, Contract, ContractEvent, Customer, Invoice, Payment, RegistryEntity, Request, User, UserDistrict, VehicleDay, WorkSchedule
 from app.models.enums import ContractType, FailReason, RequestStatus, Role
 from app.services import stats_topics as st
 from tests.conftest import PASSWORD
@@ -135,26 +135,42 @@ async def test_contracts_topic(world, client_factory, sessionmaker):
             Contract(number="SH-T/3", type=ContractType.per_trip, status="signed", signed_on=today - timedelta(days=1), valid_from=today, **base),
             Contract(number="SH-T/4", type=ContractType.monthly, status="returned", signed_on=today - timedelta(days=3), valid_from=today, **base),
             Contract(number=None, type=ContractType.monthly, status="draft", valid_from=today, **base),
+            Contract(number="SH-T/5", type=ContractType.monthly, status="sent", platform="didox", platform_id="DX-5", valid_from=today, **base),
             Payment(customer_id=c2.id, paid_on=today - timedelta(days=1), amount=50_000)])
+        await s.flush()
+        ids = {n: i for n, i in (await s.execute(select(Contract.number, Contract.id).where(Contract.number.like("SH-T/%")))).all()}
+        ev = lambda n, a, d: ContractEvent(contract_id=ids[n], action=a, actor_id=u["legal"], created_at=now - timedelta(days=d))  # noqa: E731
+        # B3: bosqichlar — T2 to'liq yo'l (tekshiruv 1 kun, kontragent 2 kun, tasdiq 1 kun, jami 4 kun); T4 tekshiruvda qaytdi; T5 yuborilgan
+        s.add_all([ev("SH-T/2", "review", 5), ev("SH-T/2", "review_ok", 4), ev("SH-T/2", "sent", 4), ev("SH-T/2", "didox_signed", 2),
+                   ev("SH-T/2", "approved", 1), ev("SH-T/4", "review", 3), ev("SH-T/4", "returned", 2),
+                   ev("SH-T/5", "created", 1), ev("SH-T/5", "review", 1), ev("SH-T/5", "review_ok", 1), ev("SH-T/5", "sent", 0.5)])
         await s.commit()
     admin, legal = await client_factory("admin"), await client_factory("legal")
     p = {"period": "range", "from": (today - timedelta(days=6)).isoformat(), "to": today.isoformat()}
     d = (await legal.get("/api/v1/stats/topics/ctr", params=p)).json()
     k = {x["key"]: x["value"] for x in d["kpis"]}
-    assert k == {"signed": 4, "approved": 1, "awaiting": 1, "returned": 1, "expiring": 1, "debit": 200_000, "credit": 50_000, "plan_pct": 0.0, "coverage": None}
+    assert k == {"signed": 3, "created": 1, "review": 3, "review_ok": 2, "sent": 2, "approved": 1, "returned": 1, "in_process": 1, "awaiting": 1,
+                 "d_total": 4.0, "expiring": 1, "debit": 200_000, "credit": 50_000, "plan_pct": 0.0, "coverage": None}
     prev = {x["key"]: x["prev"] for x in d["kpis"]}
-    assert (prev["signed"], prev["debit"], prev["credit"], prev["awaiting"]) == (0, 200_000, 0, None)
+    assert (prev["signed"], prev["review"], prev["debit"], prev["credit"], prev["awaiting"]) == (0, 0, 200_000, 0, None)
     row = next(x for x in d["districts"] if x["district_id"] == a)
-    assert row["values"]["signed"] == 4 and row["trend"][-1] == 4
-    assert next(x for x in d["charts"]["status"] if x["name"] == row["name"])["parts"] == [2, 1, 1, 1]
+    assert row["values"]["signed"] == 3 and row["trend"][-1] == 3 and row["values"]["returned_acc"] == 1
+    assert next(x for x in d["charts"]["status"] if x["name"] == row["name"])["parts"] == [2, 1, 1, 0, 0, 1, 1]
+    assert next(x for x in d["charts"]["funnel"] if x["name"] == row["name"])["parts"] == [3, 2, 2, 3, 1]
+    assert d["charts"]["durations"] == [{"key": "d_review", "value": 0.5}, {"key": "d_counterparty", "value": 2.0},
+                                        {"key": "d_approve", "value": 1.0}, {"key": "d_total", "value": 4.0}]
     assert next(x for x in d["charts"]["plan"] if x["name"] == row["name"])["parts"] == [0, 0, 1]
     assert next(x for x in d["charts"]["balance"] if x["name"] == row["name"])["parts"] == [200_000, 50_000]
-    assert sum(x["value"] for x in d["charts"]["type"]) == 4 and d["charts"]["oked"] is None
+    assert sum(x["value"] for x in d["charts"]["type"]) == 3 and d["charts"]["oked"] is None
+    assert sum(x["value"] for x in d["charts"]["sign"]) == 3
     s = (await admin.get("/api/v1/stats/topics/ctr/drill", params={**p, "district_id": a})).json()
     assert s["rows"] == [{"user_id": u["legal"], "name": "Yurist", "role": "legal",
-                          "values": {"signed": 3, "approved": 1, "awaiting": 1, "returned": 1, "approve_days": 1.0}}]
+                          "values": {"created": 1, "review": 3, "review_ok": 2, "sent": 2, "signed": 2, "approved": 1, "returned": 1,
+                                     "in_process": 1, "approve_days": 4.0}}]
     rec = (await admin.get("/api/v1/stats/topics/ctr/drill", params={**p, "district_id": a, "staff_id": u["legal"]})).json()
-    assert [x["number"] for x in rec["rows"]] == ["SH-T/3", "SH-T/2", "SH-T/4"]
+    assert {x["number"] for x in rec["rows"]} == {"SH-T/2", "SH-T/3", "SH-T/4", "DX-5"}  # yuborilgan — Didox ID bilan
+    t2 = next(x for x in rec["rows"] if x["number"] == "SH-T/2")
+    assert t2["stages"] == ["review", "review_ok", "sent", "signed", "approved"] and t2["days"] == 4.0
     # buxgalter va GPS xodimiga Shartnomalar ochiq emas
     acc = User(username="bux2", password_hash=hash_password(PASSWORD), full_name="B", role=Role.accountant)
     async with sessionmaker() as s:
@@ -179,8 +195,10 @@ async def test_contracts_registry_coverage(world, client_factory, sessionmaker):
     d = (await legal.get("/api/v1/stats/topics/ctr", params={"period": "month"})).json()
     o = d["charts"]["oked"]
     assert (o["total"], o["contracted"], o["idle"], o["pct"]) == (3, 1, 1, 33.3)
-    assert o["sectors"] == [{"key": 1, "total": 1, "contracted": 0}, {"key": 4, "total": 1, "contracted": 1}, {"key": 0, "total": 1, "contracted": 0}]
-    assert o["sections"] == [{"key": "?", "total": 1, "contracted": 0}, {"key": "A", "total": 1, "contracted": 0}, {"key": "G", "total": 1, "contracted": 1}]
+    assert o["sectors"] == [{"key": 1, "total": 1, "contracted": 0, "in_process": 0}, {"key": 4, "total": 1, "contracted": 1, "in_process": 0},
+                            {"key": 0, "total": 1, "contracted": 0, "in_process": 0}]
+    assert o["sections"] == [{"key": "?", "total": 1, "contracted": 0, "in_process": 0}, {"key": "A", "total": 1, "contracted": 0, "in_process": 0},
+                             {"key": "G", "total": 1, "contracted": 1, "in_process": 0}]
     assert {x["key"]: x["value"] for x in d["kpis"]}["coverage"] == 33.3
     row = next(x for x in d["districts"] if x["district_id"] == a)
     assert (row["values"]["coverage"], row["values"]["uncovered"]) == (33.3, 2)
@@ -271,3 +289,25 @@ async def test_regions_level(world, client_factory, sessionmaker):
     x = await admin.get("/api/v1/stats/topics/req/export", params=p)
     wb = load_workbook(io.BytesIO(x.content))
     assert wb["Viloyatlar"]["A2"].value == "Andijon viloyati" and wb["Viloyatlar"]["B2"].value == 2 and wb["Tumanlar"]["A1"].value == "Viloyat"
+
+
+async def test_contracts_live_feed_and_in_process(world, client_factory, sessionmaker):
+    """B3: shartnoma tarixiga yangi hodisa — o'sha tuman `stats:changed`; jarayondagi shartnoma qamrovga kirmaydi, alohida ko'rinadi."""
+    from app.services.stats_live import Feed
+    a = world["districts"]["a"]
+    feed = Feed()
+    async with sessionmaker() as s:
+        assert await feed.changes(s) == set()  # boshlang'ich nuqta
+        ct = (await s.execute(select(Contract).where(Contract.customer_id == world["customer"].id))).scalar_one()
+        s.add(ContractEvent(contract_id=ct.id, action="review"))
+        await s.commit()
+        assert await feed.changes(s) == {a}
+        assert await feed.changes(s) == set()
+        await s.execute(update(Contract).where(Contract.id == ct.id).values(status="sent"))
+        s.add(RegistryEntity(district_id=a, stir=world["customer"].stir, name="Namuna A", oked="47190", sector=4))
+        await s.commit()
+    legal = await client_factory("legal")
+    o = (await legal.get("/api/v1/stats/topics/ctr", params={"period": "month"})).json()["charts"]["oked"]
+    assert (o["total"], o["contracted"], o["in_process"]) == (1, 0, 1)
+    u = (await legal.get("/api/v1/stats/topics/ctr/uncovered")).json()
+    assert u["total"] == 1 and u["rows"][0]["in_process"] is True

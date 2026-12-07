@@ -28,15 +28,19 @@ ROLE = {"r_gps": Role.gps, "r_legal": Role.legal, "r_operator": Role.operator, "
 COLS: dict[str, list[tuple[str, str, bool]]] = {
     "r_gps": [("g_assigned", "cnt", True), ("g_printed", "cnt", True), ("g_closed72", "pct", True), ("g_acked", "cnt", True),
               ("g_sched_days", "cnt", True), ("g_loc", "cnt", True)],
-    "r_legal": [("l_created", "cnt", True), ("l_approved", "cnt", True), ("l_returned", "cnt", False), ("l_days", "day", False),
-                ("l_deleted", "cnt", False)],
+    "r_legal": [("l_created", "cnt", True), ("l_review", "cnt", True), ("l_sent", "cnt", True), ("l_approved", "cnt", True),
+                ("l_returned", "cnt", False), ("l_paper", "cnt", False), ("l_days", "day", False), ("l_deleted", "cnt", False)],
     "r_operator": [("o_received", "cnt", True), ("o_repeat", "cnt", False), ("o_overdue", "cnt", False), ("o_done", "cnt", True),
                    ("o_new_company", "cnt", True)],
-    "r_accountant": [("a_payments", "cnt", True), ("a_imported", "cnt", True), ("a_sum", "som", True), ("a_approved", "cnt", True),
-                     ("a_pid", "cnt", True), ("a_returned", "cnt", False)],
+    "r_accountant": [("a_payments", "cnt", True), ("a_imported", "cnt", True), ("a_sum", "som", True), ("a_review_ok", "cnt", True),
+                     ("a_review_ret", "cnt", False), ("a_review_hours", "h", False), ("a_approved", "cnt", True), ("a_pid", "cnt", True),
+                     ("a_returned", "cnt", False)],
     "r_all": [("staff", "cnt", True), ("logged", "pct", True), ("g_assigned", "cnt", True), ("l_created", "cnt", True),
               ("o_received", "cnt", True), ("a_payments", "cnt", True)],
 }
+
+
+AVG = ("l_days", "a_review_hours")
 
 
 def _f(did, uid, m, at, ref=None, cust=None, v=1) -> dict:
@@ -103,17 +107,49 @@ async def _contract_events(db: AsyncSession, scope, w, actions) -> list[tuple]:
     return list((await db.execute(q)).all())
 
 
+async def _history(db: AsyncSession, ids: set[int]) -> dict[int, list[ContractEvent]]:
+    """Shartnomalarning to'liq tarixi (vaqt tartibida) — muddatlar va qaytarish bosqichi uchun."""
+    out: dict[int, list[ContractEvent]] = defaultdict(list)
+    if ids:
+        for e in (await db.execute(select(ContractEvent).where(ContractEvent.contract_id.in_(ids)).order_by(ContractEvent.id))).scalars():
+            out[e.contract_id].append(e)
+    return out
+
+
+def _before(hist: list[ContractEvent], e: ContractEvent, actions: tuple[str, ...]) -> ContractEvent | None:
+    """`e`dan oldingi oxirgi shu turdagi hodisa."""
+    prev = None
+    for x in hist:
+        if x.id >= e.id:
+            break
+        if x.action in actions:
+            prev = x
+    return prev
+
+
 async def _legal(db: AsyncSession, scope, w, now) -> list[dict]:
+    """B3: yaratdi, tekshiruvga yubordi, Didox'ga yubordi, tasdiqlandi, qaytarildi (buxgalter / Didox), qog'oz (istisno),
+    to'liq muddat (birinchi tekshiruvdan — yoki imzodan — yakuniy tasdiqqacha), o'chirdi."""
     out = []
-    for e, ct, c in await _contract_events(db, scope, w, ("created", "imported", "approved", "returned", "deleted")):
-        ref, cust = ct.number or ct.archived_number or f"#{ct.id}", (c.id, c.name)
-        if e.action in ("created", "imported", "deleted") and e.actor_id:
-            out.append(_f(c.district_id, e.actor_id, {"deleted": "l_deleted"}.get(e.action, "l_created"), e.created_at, ref, cust))
-        elif e.action in ("approved", "returned") and ct.created_by_id:
-            out.append(_f(c.district_id, ct.created_by_id, f"l_{e.action}", e.created_at, ref, cust))
-            if e.action == "approved" and ct.signed_at:
-                out.append(_f(c.district_id, ct.created_by_id, "l_days", e.created_at, ref, cust,
-                              round((e.created_at - ct.signed_at).total_seconds() / 86400, 1)))
+    rows = await _contract_events(db, scope, w, ("created", "imported", "approved", "returned", "didox_rejected", "deleted", "review", "sent",
+                                                 "signed", "resubmitted"))
+    hist = await _history(db, {ct.id for e, ct, _c in rows if e.action == "approved"})
+    for e, ct, c in rows:
+        ref, cust = ct.display_number or ct.number or ct.archived_number or f"#{ct.id}", (c.id, c.name)
+        if e.action in ("created", "imported", "deleted", "review", "sent") and e.actor_id:
+            m = {"deleted": "l_deleted", "review": "l_review", "sent": "l_sent"}.get(e.action, "l_created")
+            out.append(_f(c.district_id, e.actor_id, m, e.created_at, ref, cust))
+        elif e.action in ("signed", "resubmitted") and e.actor_id and (e.comment or "").startswith("qog'oz"):
+            out.append(_f(c.district_id, e.actor_id, "l_paper", e.created_at, ref, cust))
+        elif e.action in ("approved", "returned", "didox_rejected") and ct.created_by_id:
+            out.append(_f(c.district_id, ct.created_by_id, "l_approved" if e.action == "approved" else "l_returned", e.created_at, ref, cust))
+            if e.action == "approved":
+                h = hist.get(ct.id, [])
+                start = next((x.created_at for x in h if x.action == "review"), None) \
+                    or (x.created_at if (x := _before(h, e, ("signed", "resubmitted", "didox_signed"))) else ct.signed_at)
+                if start:
+                    out.append(_f(c.district_id, ct.created_by_id, "l_days", e.created_at, ref, cust,
+                                  round((e.created_at - start).total_seconds() / 86400, 1)))
     return out
 
 
@@ -151,11 +187,20 @@ async def _accountant(db: AsyncSession, scope, w, now) -> list[dict]:
         out.append(_f(c.district_id, p.created_by_id, "a_sum", p.created_at, p.doc_no, cust, float(p.amount)))
         if p.source == "import":
             out.append(_f(c.district_id, p.created_by_id, "a_imported", p.created_at, p.doc_no, cust))
-    for e, ct, c in await _contract_events(db, scope, w, ("approved", "returned")):
-        if not e.actor_id:
+    rows = [x for x in await _contract_events(db, scope, w, ("approved", "returned", "review_ok")) if x[0].actor_id]
+    hist = await _history(db, {ct.id for e, ct, _ in rows if e.action in ("returned", "review_ok")})
+    for e, ct, c in rows:
+        ref, cust = ct.display_number or ct.number or f"#{ct.id}", (c.id, c.name)
+        h = hist.get(ct.id, [])
+        if e.action == "review_ok":  # B2: oldindan ruxsat + tekshiruv tezligi (soat)
+            out.append(_f(c.district_id, e.actor_id, "a_review_ok", e.created_at, ref, cust))
+            if r := _before(h, e, ("review",)):
+                out.append(_f(c.district_id, e.actor_id, "a_review_hours", e.created_at, ref, cust,
+                              round((e.created_at - r.created_at).total_seconds() / 3600, 1)))
             continue
-        ref, cust = ct.number or f"#{ct.id}", (c.id, c.name)
-        out.append(_f(c.district_id, e.actor_id, f"a_{e.action}", e.created_at, ref, cust))
+        pre = e.action == "returned" and (b := _before(h, e, ("review", "review_ok", "sent", "signed", "resubmitted", "didox_signed"))) \
+            and b.action == "review"
+        out.append(_f(c.district_id, e.actor_id, "a_review_ret" if pre else f"a_{e.action}", e.created_at, ref, cust))
         if e.action == "approved" and (ct.platform_id or "").strip():
             out.append(_f(c.district_id, e.actor_id, "a_pid", e.created_at, ct.platform_id, cust))
     return out
@@ -178,10 +223,10 @@ async def facts(db: AsyncSession, view: str, scope, w, now, h) -> list[dict]:
 
 def values(view: str, fs: list[dict], extra: dict | None = None) -> dict:
     cnt: dict[str, float] = defaultdict(float)
-    days: list[float] = []
+    avg: dict[str, list[float]] = defaultdict(list)  # o'rtacha ko'rsatkichlar (kun / soat)
     for f in fs:
-        if f["m"] == "l_days":
-            days.append(f["v"])
+        if f["m"] in AVG:
+            avg[f["m"]].append(f["v"])
         else:
             cnt[f["m"]] += f["v"]
     out = {}
@@ -190,8 +235,8 @@ def values(view: str, fs: list[dict], extra: dict | None = None) -> dict:
             out[k] = (extra or {}).get(k)
         elif k == "g_closed72":
             out[k] = round(100 * cnt["g_closed72"] / cnt["g_closed"], 1) if cnt["g_closed"] else None
-        elif k == "l_days":
-            out[k] = round(sum(days) / len(days), 1) if days else None
+        elif k in AVG:
+            out[k] = round(sum(avg[k]) / len(avg[k]), 1) if avg[k] else None
         elif unit == "som":
             out[k] = round(cnt[k], 2)
         else:
@@ -265,7 +310,7 @@ async def records(db: AsyncSession, view: str, district_id: int, staff_id: int, 
     if await db.get(User, staff_id) is None:
         raise not_found("user")
     fs = [f for f in await facts(db, view, {district_id}, w, now, h)
-          if f["user_id"] == staff_id and f["m"] not in ("a_sum", "g_closed", "l_days")]
+          if f["user_id"] == staff_id and f["m"] not in ("a_sum", "g_closed", "l_days", "a_review_hours")]
     fs.sort(key=lambda f: f["at"], reverse=True)
     return [{"id": f"{f['m']}-{i}", "at": f["at"].isoformat(timespec="seconds"), "m": f["m"], "ref": f["ref"],
              "customer_id": f["customer_id"], "customer": f["customer"]} for i, f in enumerate(fs[:limit])]
