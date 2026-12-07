@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
 export const locationsApi = {
@@ -347,6 +347,22 @@ export const accountingApi = {
   /** Telefoni yo'q korxona: PDF qo'lda topshirildi — raqam beriladi, faktura qulflanadi */
   markInvoiceSent: (id: number) => api.post<InvoiceItem>(`/accounting/invoices/${id}/mark-sent`).then((r) => r.data),
   invoicePdf: (id: number) => api.get<Blob>(`/accounting/invoices/${id}/pdf`, { responseType: "blob", timeout: 60_000 }).then((r) => r.data),
+};
+
+export const tplApi = {
+  list: () => api.get<TplList>("/admin/contract-templates").then((r) => r.data),
+  version: (id: number) => api.get<TplVersion>(`/admin/contract-templates/versions/${id}`).then((r) => r.data),
+  create: (body: { provider_id: number | null; kind: string; name: string }) => api.post<{ id: number }>("/admin/contract-templates", body).then((r) => r.data),
+  save: (id: number, blocks: TplBlock[], note: string) =>
+    api.post<{ id: number; version: number }>(`/admin/contract-templates/${id}/versions`, { blocks, note }).then((r) => r.data),
+  activate: (id: number, vid: number) => api.post(`/admin/contract-templates/${id}/versions/${vid}/activate`),
+  /** Ko'rib chiqish — namuna ma'lumot bilan PDF (yangi oynada). */
+  preview: async (blocks: TplBlock[]) => {
+    const r = await api.post<Blob>("/admin/contract-templates/preview", { blocks }, { responseType: "blob", timeout: 60_000 });
+    const url = URL.createObjectURL(r.data);
+    window.open(url, "_blank");
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  },
 };
 
 export const providersApi = {

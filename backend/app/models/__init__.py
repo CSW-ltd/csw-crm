@@ -285,6 +285,8 @@ class Contract(TimestampMixin, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime)
     delete_reason: Mapped[str | None] = mapped_column(String(500))
     archived_number: Mapped[str | None] = mapped_column(String(90))
+    # B1: hujjat shu shablon versiyasi bilan chiqadi (imzoga yuborilganda qulflanadi; loyiha — faol versiya)
+    template_version_id: Mapped[int | None] = mapped_column(ForeignKey("contract_template_versions.id"))
     customer: Mapped["Customer"] = relationship(viewonly=True)
     events: Mapped[list["ContractEvent"]] = relationship(order_by="ContractEvent.id", cascade="all, delete-orphan")
 
@@ -292,6 +294,29 @@ class Contract(TimestampMixin, Base):
     def display_number(self) -> str:
         """Platforma (Didox / hujjat.uz) raqami bo'lsa — o'sha, aks holda ichki raqam."""
         return self.platform_id or self.number or ""
+
+
+class ContractTemplate(TimestampMixin, Base):
+    """Shartnoma shabloni (B1): viloyat (yetkazib beruvchi; bo'sh — standart, boshqa viloyatlar uchun) + tur (main | amendment)."""
+    __tablename__ = "contract_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider_id: Mapped[int | None] = mapped_column(ForeignKey("providers.id"))
+    kind: Mapped[str] = mapped_column(String(12), default="main")
+    name: Mapped[str] = mapped_column(String(150))
+
+
+class ContractTemplateVersion(Base):
+    """Shablon versiyasi: bloklar (JSON, `{kalit}` o'rinbosarlari bilan). Saqlash — yangi versiya; eskisi o'zgarmaydi."""
+    __tablename__ = "contract_template_versions"
+    __table_args__ = (UniqueConstraint("template_id", "version", name="uq_ctv_template_version"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("contract_templates.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    blocks: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    note: Mapped[str | None] = mapped_column(String(300))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Tariff(Base):
@@ -1020,7 +1045,7 @@ class RegistryEntity(Base):
 
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
-    "ContractEvent", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
+    "ContractEvent", "ContractTemplate", "ContractTemplateVersion", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
     "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
     "RegistryBatch", "RegistryEntity",
 ]

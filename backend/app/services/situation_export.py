@@ -13,6 +13,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from app.services.order_form_pdf import _fonts
 
 KIND_UZ = {
+    "contract_template_changed": "Shartnoma shabloni o'zgardi",
     "act_request_created": "Murojaat yaratildi", "act_request_cancelled": "Murojaat bekor qilindi",
     "act_assigned": "Mashina biriktirildi", "act_reassigned": "Qayta biriktirildi", "request_reassigned": "Qayta biriktirildi (ogohlantirish)", "contract_deleted": "Shartnoma o'chirildi", "act_form_printed": "Varaqa chop etildi",
     "act_print_confirmed": "Varaqa printerdan chiqdi", "act_form_closed": "Murojaat varaqa bilan yopildi",

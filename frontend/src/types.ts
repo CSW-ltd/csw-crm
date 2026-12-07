@@ -570,3 +570,10 @@ export interface TexRow { vehicle_id: number; plate: string; model: string | nul
 export interface TexReport { day: string; district_id: number; rows: TexRow[]; final: boolean; computed_at: string | null;
   timeline: { vehicle_id: number; plate: string; segs: [number, number, "mv" | "st"][] }[];
   kpi: { out: number; all: number; idle: number; idle_max: number; km: number; fuel: number; poligon: number; stop10: number; stop10_s: number; speed: number } }
+
+// --- Shartnoma shablonlari (B1) ---
+export type TplBlock = [string, ...unknown[]];
+export interface TplVersionMeta { id: number; version: number; active: boolean; note: string | null; by: string | null; at: string; contracts: number }
+export interface TplItem { id: number; name: string; kind: "main" | "amendment"; provider_id: number | null; provider: string | null; versions: TplVersionMeta[] }
+export interface TplList { templates: TplItem[]; placeholders: string[]; sample: Record<string, string> }
+export interface TplVersion { id: number; template_id: number; version: number; active: boolean; note: string | null; blocks: TplBlock[] }

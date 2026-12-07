@@ -1,4 +1,8 @@
-"""Shartnoma shablonlari (viloyat bo'yicha). Matn namunalardan olingan; tomonlar, summa va sanalar formadan qo'yiladi.
+"""Shartnoma shablonlarining 1-VERSIYASI (B1, 2026-12-07): endi shablonlar bazada (contract_templates / contract_template_versions),
+admin panelida tahrirlanadi. Bu fayl faqat 0038 migratsiyasi uchun boshlang'ich (1-versiya) manbasi — O'ZGARTIRILMAYDI: mavjud
+shartnomalar aynan shu matn bilan chiqadi. Bloklar `{kalit}` o'rinbosarlari bilan `placeholder_blocks()` orqali olinadi.
+
+Matn namunalardan olingan; tomonlar, summa va sanalar formadan qo'yiladi.
 
 Blok turlari (PDF va DOCX bir xil chiqariladi — app.services.contract_doc):
   ("title", matn)            — markazda, qalin, katta
@@ -233,8 +237,8 @@ def didox(c: dict) -> list:
         ("p", "11.3. QMCh grafik asosida «signal» usuli bo‘yicha olinganda konteynerlar yuzasidan shartnoma tuzish istisno qilinadi. Bunda "
               "tashkilotlarga QMChni yig‘ish va saqlash uchun jamoat joylariga qo‘yilgan konteynerlardan foydalanishiga ruxsat etiladi."),
         ("p", "11.4. Grafik asosida xizmat ko‘rsatilganda Ijrochi tomonidan ish to‘liq bajarilgan deb e’tirof etiladi."),
-        ("p", f"11.5. Xizmatlar {c['object_address']} manzilida joylashgan" + (f", kadastr raqami: {c['cadastre']} bo‘lgan" if c["cadastre"] != "______" else "")
-              + f" ko‘chmas mulk obyekti uchun ko‘rsatiladi. Ushbu obyekt Buyurtmachiga {c['ownership_text']}."),
+        ("p", f"11.5. Xizmatlar {c['object_address']} manzilida joylashgan{c['cadastre_clause']}"
+              f" ko‘chmas mulk obyekti uchun ko‘rsatiladi. Ushbu obyekt Buyurtmachiga {c['ownership_text']}."),
         ("h", "12. SHARTNOMANING AMAL QILISH MUDDATI"),
         ("p", f"12.1. Ushbu shartnomaning amal qilish muddati “{c['vf_d']}” {c['vf_m']} {c['vf_y']} yildan “{c['vt_d']}”.{c['vt_m']}.{c['vt_y']} "
               f"yilgacha belgilanadi. (Izoh bunda byudjet tashkilotlari bilan tuzilgan shartnomalarning kuchga kirish sanasi tuman G‘aznachilik "
@@ -569,8 +573,8 @@ def ommaviy(c: dict) -> list:
         ("p", "10.2. Mazkur Shartnomaning biron bir bandi ijrosi ta’minlanmasa yoki amal qilishi bekor bo‘lsa, bu o‘z navbatida Shartnomaning "
               "boshqa bandlari ijrosi ta’minlanmasligiga yoki amal qilishini bekor bo‘lishiga ta’sir ko‘rsatmasa, Tomonlar o‘zaro kelishuv asosida "
               "ushbu bandlarni yanada qulay shakllarga o‘zgartirish bo‘yicha qo‘shimcha kelishuvlar imzolashi mumkin."),
-        ("p", f"10.3. Xizmatlar {c['object_address']} manzilida joylashgan" + (f", kadastr raqami: {c['cadastre']} bo‘lgan" if c["cadastre"] != "______" else "")
-              + f" ko‘chmas mulk obyekti uchun amalga oshiriladi. Ushbu obyekt Buyurtmachiga {c['ownership_text']}."),
+        ("p", f"10.3. Xizmatlar {c['object_address']} manzilida joylashgan{c['cadastre_clause']}"
+              f" ko‘chmas mulk obyekti uchun amalga oshiriladi. Ushbu obyekt Buyurtmachiga {c['ownership_text']}."),
         ("p", "10.4. Tomonlardan birining yuridik manzili, rekvizitlari o‘zgarganda tomonlar 3 (uch) kalendar kuni ichida tegishli o‘zgarishlar "
               "to‘g‘risida bir-birlarini yozma ravishda xabardor qilish majburiyatini oladilar."),
         ("p", "10.5. Ushbu Shartnoma bo‘yicha ma’lumotlar almashinuvida tomonlarning rasmiy elektron pochtalaridan foydalaniladi."),
@@ -586,6 +590,20 @@ def ommaviy(c: dict) -> list:
         }),
         ("sign",),
     ]
+
+
+# Kontekst kalitlari (app.services.contracts.context) — o'rinbosarlar ro'yxati, shu tartibda
+KEYS = ["number", "place", "date", "valid_from", "valid_to", "vf_d", "vf_m", "vf_y", "vt_d", "vt_m", "vt_y",
+        "provider_name", "provider_director", "provider_address", "provider_phone", "provider_inn", "provider_oked", "provider_account",
+        "provider_bank", "provider_mfo", "customer_name", "customer_director", "customer_address", "customer_phone", "customer_stir",
+        "customer_oked", "customer_account", "customer_bank", "customer_mfo", "object_address", "cadastre", "cadastre_clause",
+        "ownership", "ownership_text", "qty", "unit", "unit_net", "net", "vat", "total", "total_words", "price", "price_words"]
+
+
+def placeholder_blocks(build) -> list:
+    """Shablon funksiyasi → `{kalit}` o'rinbosarli bloklar (JSON ro'yxatlari)."""
+    import json
+    return json.loads(json.dumps(build({k: "{" + k + "}" for k in KEYS})))
 
 
 # Viloyat (provider kodi) → shablon. Ro'yxatda bo'lmagan viloyat — standart (didox) shablon.

@@ -22,7 +22,7 @@ from app.core.errors import AppError, conflict, invalid, not_found
 from app.db.base import utcnow
 from app.models import Appeal, Contract, ContractEvent, ContractRequest, Customer, District, Provider, User
 from app.models.enums import AppealStatus, ContractType, LocationStatus
-from app.services import access, billing, contract_templates, tariffs
+from app.services import access, billing, contract_tpl, tariffs
 from app.services.geo import coords_error, geofence_error
 from app.services.billing import local_day
 from app.services.customer_service import _check_stir
@@ -603,6 +603,8 @@ async def sign(db: AsyncSession, storage: Storage, actor: User, contract_id: int
     was_returned = ct.status == "returned"
     manual = ct.source in ("manual", "import")
     ct.status, ct.sign_method = "signed", method
+    prov = await _provider(db, ct.customer.district_id)
+    await contract_tpl.lock(db, ct, prov.id if prov else None)  # hujjat matni shu versiyada qulflanadi
     ct.is_active = manual  # yangi shartnoma — faqat buxgalter tasdig'idan keyin faol (murojaat, GPS)
     ct.signed_on = signed_on if method == "paper" else None  # elektron — sanani buxgalter kiritadi
     if not manual:
@@ -649,6 +651,8 @@ async def approve(db: AsyncSession, actor: User, contract_id: int, body: Approve
     ct = await _own(db, actor, contract_id, lock=True)
     if ct.status != "signed":
         raise conflict("contract_not_signed", "Faqat imzolangan (tasdiq kutayotgan) shartnoma tasdiqlanadi")
+    prov = await _provider(db, ct.customer.district_id)
+    await contract_tpl.lock(db, ct, prov.id if prov else None)
     if body.signed_on and body.signed_on > local_day(utcnow()):
         raise invalid("bad_dates", "Imzolangan sana kelajakda bo'lmasin")
     pid = (body.platform_id or "").strip() or None
@@ -777,6 +781,7 @@ def context(ct: Contract, cust: Customer, prov: Provider | None) -> dict:
         "customer_stir": _blank(cust.stir), "customer_oked": _blank(cust.oked), "customer_account": _blank(cust.account),
         "customer_bank": _blank(cust.bank), "customer_mfo": _blank(cust.mfo),
         "object_address": _blank(cust.address or cust.legal_address), "cadastre": _blank(cust.cadastre),
+        "cadastre_clause": f", kadastr raqami: {cust.cadastre.strip()} bo‘lgan" if (cust.cadastre or "").strip() else "",
         "ownership": "ijara" if cust.is_rented else "mulk",
         "ownership_text": "ijara huquqi asosida foydalanishga berilgan" if cust.is_rented else "mulk huquqi asosida tegishli",
         "qty": f"{t['qty']:,.{qty_dec}f}".replace(",", " "), "unit": t["unit"],
@@ -789,8 +794,8 @@ async def document(db: AsyncSession, actor: User, contract_id: int, fmt: str) ->
     from app.services.contract_doc import render_docx, render_pdf
     ct = await _own(db, actor, contract_id)
     prov = await _provider(db, ct.customer.district_id)
-    key, build = contract_templates.pick(prov.code if prov else None)
-    blocks = build(context(ct, ct.customer, prov))
+    v = await contract_tpl.version_for(db, ct, prov.id if prov else None)
+    blocks = contract_tpl.fill(contract_tpl.blocks_of(v), context(ct, ct.customer, prov))
     title = f"Shartnoma {ct.display_number}"
     paper = ct.sign_method == "paper"
     fname = re.sub(r"[^\w\-]+", "_", f"shartnoma_{ct.display_number}")
