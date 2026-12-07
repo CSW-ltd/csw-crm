@@ -4,7 +4,8 @@ import io
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-TOPIC = {"req": "Murojaatlar", "pay": "Tushum", "ctr": "Shartnomalar", "tex": "Texnika", "cov": "Qamrov", "wrk": "Ishchilar", "ident": "Abonentlar identifikatsiyasi"}
+TOPIC = {"r_all": "Xodimlar: Umumiy", "r_gps": "Xodimlar: Dispatch (GPS)", "r_legal": "Xodimlar: Legal", "r_operator": "Xodimlar: Call-center",
+         "r_accountant": "Xodimlar: Buxgalter", "req": "Murojaatlar", "pay": "Tushum", "ctr": "Shartnomalar", "tex": "Texnika", "cov": "Qamrov", "wrk": "Ishchilar", "ident": "Abonentlar identifikatsiyasi"}
 KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilmoqda", "overdue": "72 soatdan oshgan", "done": "Bajarildi",
        "close_days": "O'rtacha yopilish, kun", "paid": "Tushum, so'm", "count": "To'lovlar soni", "avg": "O'rtacha to'lov, so'm",
        "collection": "Yig'ilish, %", "cancelled": "Bekor qilingan to'lovlar", "debt": "Debitorlik, so'm",
@@ -33,7 +34,16 @@ KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilm
        # Abonentlar identifikatsiyasi
        "abon": "Abonentlar (amaldagi shartnoma)", "contracts": "Amaldagi shartnomalar", "loc_pct": "Joylashuv tasdiqlangan, %",
        "loc_pending": "Joylashuv kutilmoqda", "loc_none": "Joylashuvsiz", "loc_confirmed": "Davrda tasdiqlangan",
-       "loc_changed": "Joylashuv o'zgartirilgan", "pid_pct": "Platforma ID kiritilgan, %", "pid_missing": "Platforma ID'siz shartnomalar"}
+       "loc_changed": "Joylashuv o'zgartirilgan", "pid_pct": "Platforma ID kiritilgan, %", "pid_missing": "Platforma ID'siz shartnomalar",
+       # Xodimlar bo'yicha (S5)
+       "g_assigned": "GPS: murojaat biriktirdi", "g_printed": "GPS: varaqa chop etdi", "g_closed72": "GPS: 72 soatda yopildi, %",
+       "g_acked": "GPS: ogohlantirish «Ko'rdim»", "g_sched_days": "GPS: ish jadvali to'ldirilgan kunlar", "g_loc": "GPS: joylashuv tasdiqladi",
+       "l_created": "Legal: shartnoma tuzdi", "l_approved": "Legal: tasdiqlandi", "l_returned": "Legal: qaytarildi",
+       "l_days": "Legal: tasdiqqacha o'rtacha kun", "l_deleted": "Legal: o'chirildi (izoh bilan)",
+       "o_received": "Call-center: qabul qildi", "o_repeat": "Call-center: takroriy", "o_overdue": "Call-center: 72 soatdan oshgan",
+       "o_done": "Call-center: bajarildi", "o_new_company": "Call-center: yangi korxona murojaati",
+       "a_payments": "Buxgalter: to'lov kiritdi", "a_imported": "Buxgalter: ko'chirma importi", "a_sum": "Buxgalter: summa, so'm",
+       "a_approved": "Buxgalter: shartnoma tasdiqladi", "a_pid": "Buxgalter: Platforma ID bilan", "a_returned": "Buxgalter: qaytardi"}
 DUR = {"t_total", "t_stop", "t_motor", "t_move", "t_idle", "trip_time", "stop_t", "c_out", "c_in"}
 
 

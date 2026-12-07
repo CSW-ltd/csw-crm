@@ -27,6 +27,8 @@ TASHKENT = timezone(timedelta(hours=5))
 TOPICS = ("cov", "pay", "ctr", "tex", "wrk", "ident", "req")
 READY = frozenset({"cov", "req", "pay", "ctr", "tex", "wrk", "ident"})
 ROLE_TOPICS: dict[Role, tuple[str, ...]] = {Role.legal: ("ctr", "req"), Role.accountant: ("pay", "ident")}
+# S5 «Xodimlar bo'yicha ko'rish» (services/stats_roles): admin/manager — hammasi, legal va buxgalter — o'z roli
+ROLE_VIEW_OWN: dict[Role, tuple[str, ...]] = {Role.legal: ("r_legal",), Role.accountant: ("r_accountant",)}
 PERIODS = ("today", "week", "month", "year", "range")
 MAX_RANGE_DAYS = 400
 RECORDS_LIMIT = 500
@@ -41,7 +43,23 @@ def topics_for(user: User) -> list[str]:
     return list(ROLE_TOPICS.get(user.role, ()))
 
 
+def views_for(user: User) -> list[str]:
+    from app.services.stats_roles import VIEWS
+    if user.role == Role.admin or (user.role == Role.manager and user.can("stats.view")):
+        return list(VIEWS)
+    return list(ROLE_VIEW_OWN.get(user.role, ()))
+
+
 def _check(user: User, topic: str) -> None:
+    if topic.startswith("r_"):
+        from app.services.stats_roles import READY as RV, VIEWS
+        if topic not in VIEWS:
+            raise invalid("bad_topic", "Ko'rinish: " + ", ".join(VIEWS))
+        if topic not in views_for(user):
+            raise forbidden("Bu statistika ko'rinishi sizga ochiq emas")
+        if topic not in RV:
+            raise invalid("topic_not_ready", "Bu ko'rinish tez orada")
+        return
     if topic not in TOPICS:
         raise invalid("bad_topic", "Mavzu: " + ", ".join(TOPICS))
     if topic not in topics_for(user):
@@ -691,7 +709,9 @@ async def _ctr_records(db: AsyncSession, district_id: int, staff_id: int, w: Win
 # Umumiy kirish nuqtalari
 # =====================================================================
 async def overview(user: User) -> dict:
-    return {"topics": [{"key": t, "ready": t in READY} for t in topics_for(user)], "periods": list(PERIODS)}
+    from app.services.stats_roles import READY as RV
+    return {"topics": [{"key": t, "ready": t in READY} for t in topics_for(user)], "periods": list(PERIODS),
+            "roles": [{"key": v, "ready": v in RV} for v in views_for(user)]}
 
 
 async def topic(db: AsyncSession, user: User, key: str, period: str, d_from: date | None = None, d_to: date | None = None,
@@ -703,6 +723,9 @@ async def topic(db: AsyncSession, user: User, key: str, period: str, d_from: dat
     if key == "tex":
         from app.services import stats_tex
         body = await stats_tex.topic(db, scope, w, now, sys.modules[__name__])
+    elif key.startswith("r_"):
+        from app.services import stats_roles
+        body = await stats_roles.topic(db, key, scope, w, now, sys.modules[__name__])
     elif key in ("cov", "wrk", "ident"):
         mod = _mod(key)
         body = await mod.topic(db, scope, w, now, sys.modules[__name__])
@@ -758,6 +781,13 @@ async def drill(db: AsyncSession, user: User, key: str, period: str, district_id
         if staff_id is None:
             return {"level": "staff", "sub": sub, "rows": await stats_cov.staff(db, district_id, w, sub, now)}
         return {"level": "records", "sub": sub, "rows": await stats_cov.records(db, district_id, staff_id, w, sub, now, RECORDS_LIMIT),
+                "limit": RECORDS_LIMIT}
+    if key.startswith("r_"):  # S5: Tuman → xodimlar (shu rol) → yozuvlar
+        from app.services import stats_roles
+        h = sys.modules[__name__]
+        if staff_id is None:
+            return {"level": "staff", "rows": await stats_roles.staff(db, key, district_id, w, now, h)}
+        return {"level": "records", "rows": await stats_roles.records(db, key, district_id, staff_id, w, now, h, RECORDS_LIMIT),
                 "limit": RECORDS_LIMIT}
     if key in ("wrk", "ident"):  # Tuman → xodimlar → amallar / korxonalar
         mod, h = _mod(key), sys.modules[__name__]

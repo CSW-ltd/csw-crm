@@ -504,7 +504,9 @@ export interface CoveragePanel { day: string; district_id: number; workday: stri
   sticks: { mahalla_id: number; name: string; total: number; ok: string[]; tez: string[]; yoq: string[] }[] }
 
 // --- Statistika — mavzular (wireframe v3, S1) ---
-export type StatTopic = "cov" | "pay" | "ctr" | "tex" | "wrk" | "ident" | "req";
+export type StatTopic = "cov" | "pay" | "ctr" | "tex" | "wrk" | "ident" | "req" | StatRoleView;
+/** S5 «Xodimlar bo'yicha ko'rish» — rol ko'rinishlari (bir xil API: /stats/topics/{key}). */
+export type StatRoleView = "r_all" | "r_gps" | "r_legal" | "r_operator" | "r_accountant" | "r_billing" | "r_hr";
 export type StatPeriod3 = "today" | "week" | "month" | "year" | "range";
 export type StatUnit = "cnt" | "pct" | "som" | "day" | "n1" | "km" | "l" | "dur" | "kmh";
 export interface StatKpi { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }
@@ -512,13 +514,13 @@ export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[];
 export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>; trend: number[] }
 export interface StatRegionRow { region_id: number; name: string; districts: number; values: Record<string, number | null>; trend: number[] }
 export interface StatTopicData { topic: StatTopic; period: StatPeriod3; from: string; to: string; prev_from: string; prev_to: string;
-  checkpoints?: string[]; roles?: string[]; kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[]; regions: StatRegionRow[];
+  checkpoints?: string[]; roles?: string[]; cols?: string[]; kpis: StatKpi[]; series: StatSeries; districts: StatDistrictRow[]; regions: StatRegionRow[];
   charts: { status?: { name: string; parts: number[] }[]; source?: { key: string; value: number; count?: number }[];
     close?: { key: string; value: number }[]; fail?: { key: string; value: number }[]; aging?: { name: string; parts: number[] }[];
     top_debtors?: { customer_id: number; name: string; value: number }[];
     type?: { key: string; value: number }[]; fleet?: { name: string; parts: number[] }[]; top?: { key: string; value: number; km: number }[]; balance?: { name: string; parts: number[] }[]; plan?: { name: string; parts: number[] }[];
     mfy?: { name: string; parts: number[] }[]; obj?: { name: string; parts: number[] }[];
-    roles?: { name: string; parts: number[] }[]; loc?: { name: string; parts: number[] }[]; pid?: { name: string; parts: number[] }[];
+    roles?: { name: string; parts: number[] }[]; parts?: { name: string; parts: number[] }[]; loc?: { name: string; parts: number[] }[]; pid?: { name: string; parts: number[] }[];
     oked?: StatOked | null } }
 export interface StatOkedRow { key: number | string; total: number; contracted: number }
 export interface StatOked { total: number; contracted: number; idle: number; pct: number | null; sectors: StatOkedRow[]; sections: StatOkedRow[] }
