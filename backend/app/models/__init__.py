@@ -345,12 +345,13 @@ class ContractTemplateVersion(Base):
 
 
 class Tariff(Base):
-    """Davlat ta'rifi: 1 m³ qattiq maishiy chiqindi narxi (QQS bilan). Viloyat bo'yicha (district_id bo'sh) yoki tuman/shahar uchun alohida.
+    """Davlat ta'rifi (QQS bilan), shartnoma turi bo'yicha: 1 m³ / 1 reys / 1 oy / bir martalik xizmat (D2a). Viloyat bo'yicha (district_id bo'sh) yoki tuman/shahar uchun alohida.
     Sanadan kuchga kiradi; hisob-kitob varaqa yopilgan kundagi ta'rif bo'yicha (tuman ta'rifi bo'lsa — u, aks holda viloyatniki)."""
     __tablename__ = "tariffs"
     id: Mapped[int] = mapped_column(primary_key=True)
     region_id: Mapped[int] = mapped_column(ForeignKey("regions.id"), index=True)
     district_id: Mapped[int | None] = mapped_column(ForeignKey("districts.id"), index=True)
+    type: Mapped[ContractType] = mapped_column(enum_col(ContractType), default=ContractType.by_volume, server_default="by_volume", index=True)
     price: Mapped[float] = mapped_column(Numeric(14, 2))
     valid_from: Mapped[date] = mapped_column(Date, index=True)
     note: Mapped[str | None] = mapped_column(String(255))

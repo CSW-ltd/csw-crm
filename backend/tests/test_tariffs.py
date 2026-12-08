@@ -91,9 +91,9 @@ async def test_draft_lifecycle_and_rented(world, client_factory, sessionmaker):
     drafts = (await legal.get("/api/v1/contracts", params={"status": "draft"})).json()["items"]
     assert any(x["id"] == ct["id"] for x in drafts)
     assert (await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper"})).json()["error"]["code"] == "contract_incomplete"
-    # Narx — ta'rifdan (formadagi narx e'tiborga olinmaydi); faqat kub turi
+    # Narx — shu turdagi ta'rifdan (formadagi narx e'tiborga olinmaydi); oylik ta'rif yo'q — xato
     chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check", json=body(cid, price=1, type="monthly"))).json()
-    assert {"field": "type", "code": "type_volume_only"} in chk["errors"]
+    assert {"field": "price", "code": "no_tariff"} in chk["errors"]
     full = body(cid, price=1, requisites={**REQ, "cadastre": None, "is_rented": True})
     chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check", json=full)).json()
     assert chk["ok"] and chk["totals"]["price"] == 84000
@@ -346,3 +346,69 @@ async def test_flow_contract_still_uses_tariff(world, client_factory, sessionmak
     row, forms = await _billing_case(world, client_factory, sessionmaker, price=50_000, source="flow")
     assert row["debit"] == 5 * 60_000 + 3 * 70_000
     assert {x["price_source"] for x in forms} == {"tariff"}
+
+
+# --- D2a: ta'rif shartnoma turi bo'yicha ---
+
+async def test_tariff_per_contract_type(world, client_factory, sessionmaker):
+    admin, legal = await client_factory("admin"), await client_factory("legal")
+    ra, _ = await _region_ids(sessionmaker, world)
+    a = world["districts"]["a"]
+    y0 = str(date(T.year - 1, 1, 1))
+    assert (await admin.post("/api/v1/tariffs", json={"region_id": ra, "price": 84000, "valid_from": y0})).json()["type"] == "by_volume"
+    for tp, p in (("per_trip", 150000), ("monthly", 300000), ("one_off", 500000)):
+        r = await admin.post("/api/v1/tariffs", json={"region_id": ra, "type": tp, "price": p, "valid_from": y0})
+        assert r.status_code == 201 and r.json()["type"] == tp
+    await admin.post("/api/v1/tariffs", json={"district_id": a, "type": "per_trip", "price": 160000, "valid_from": y0})
+    price = lambda tp=None: legal.get("/api/v1/tariffs/price", params={"district_id": a} | ({"type": tp} if tp else {}))
+    assert (await price()).json()["price"] == 84000
+    assert (await price("per_trip")).json()["price"] == 160000  # tuman ta'rifi viloyatnikidan ustun — faqat o'z turida
+    assert (await price("monthly")).json()["price"] == 300000
+    assert (await price("bad")).status_code == 422
+    ov = (await admin.get("/api/v1/tariffs", params={"type": "per_trip"})).json()
+    reg = next(x for x in ov["regions"] if x["region_id"] == ra)
+    da = next(d for d in reg["districts"] if d["district_id"] == a)
+    assert ov["type"] == "per_trip" and ov["unit"] == "reys" and reg["price"] == 150000 and da["own_price"] == 160000
+    assert [h["price"] for h in reg["history"]] == [150000]
+    vol = next(x for x in (await admin.get("/api/v1/tariffs")).json()["regions"] if x["region_id"] == ra)
+    assert vol["price"] == 84000 and next(d for d in vol["districts"] if d["district_id"] == a)["own_price"] is None
+
+    # Yangi shartnoma — istalgan tur, narx o'sha turdagi ta'rif
+    cid = (await legal.post("/api/v1/customers", json={"name": "Reys MChJ", "district_id": a})).json()["id"]
+    ct = (await legal.post("/api/v1/contracts/start", json={"customer_id": cid})).json()
+    chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check", json=body(cid, price=1, type="per_trip", annual_volume=None))).json()
+    assert {"field": "annual_trips", "code": "required"} in chk["errors"]
+    chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check",
+                            json=body(cid, price=1, type="per_trip", annual_volume=None, annual_trips=12))).json()
+    assert chk["ok"], chk
+    assert chk["totals"]["price"] == 160000 and chk["totals"]["unit"] == "reys" and chk["totals"]["total"] == 12 * 160000
+    chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check", json=body(cid, price=1, type="one_off", annual_volume=None))).json()
+    assert chk["ok"] and chk["totals"]["price"] == 500000
+
+
+async def test_billing_per_trip_and_monthly_use_type_tariff(world, client_factory, sessionmaker):
+    from sqlalchemy import update
+    from app.models import Contract
+    from app.models.enums import ContractType
+    cid = await _setup(world, sessionmaker, ctype=ContractType.per_trip, price=100_000)  # 2 reys: 40 va 10 kun oldin
+    admin, acc = await client_factory("admin"), await client_factory("buxgalter")
+    ra, _ = await _region_ids(sessionmaker, world)
+    await admin.post("/api/v1/tariffs", json={"region_id": ra, "price": 60000, "valid_from": str(T - timedelta(days=100))})  # kub — ta'sir qilmaydi
+    await admin.post("/api/v1/tariffs", json={"region_id": ra, "type": "per_trip", "price": 120000, "valid_from": str(T - timedelta(days=100))})
+    await admin.post("/api/v1/tariffs", json={"district_id": world["districts"]["a"], "type": "per_trip", "price": 130000,
+                                              "valid_from": str(T - timedelta(days=20))})
+    row = lambda r: next(x for x in r.json()["items"] if x["customer_id"] == cid)
+    assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 120000 + 130000  # har reys — o'sha kundagi reys ta'rifi
+    # Mavjud (qo'lda) shartnoma muddati ichida — shartnomadagi eski narx
+    async with sessionmaker() as s:
+        await s.execute(update(Contract).where(Contract.customer_id == cid).values(source="manual"))
+        await s.commit()
+    assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 2 * 100_000
+    # Oylik (yangi jarayon) — har oy boshidagi oylik ta'rif; oylik ta'rif yo'q joyda — shartnoma narxi
+    async with sessionmaker() as s:
+        await s.execute(update(Contract).where(Contract.customer_id == cid).values(source="flow", type=ContractType.monthly,
+                                                                                    valid_from=T.replace(day=1)))
+        await s.commit()
+    assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 100_000
+    await admin.post("/api/v1/tariffs", json={"region_id": ra, "type": "monthly", "price": 250000, "valid_from": str(T - timedelta(days=100))})
+    assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 250000

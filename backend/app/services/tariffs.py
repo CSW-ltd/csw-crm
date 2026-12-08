@@ -1,4 +1,5 @@
-"""Davlat ta'riflari (1 m³ narxi, QQS bilan): viloyat bo'yicha va tuman/shahar uchun alohida, sanadan kuchga kiradi.
+"""Davlat ta'riflari (QQS bilan): har shartnoma turi uchun alohida (D2a) — 1 m³, 1 reys, 1 oy, bir martalik xizmat.
+Viloyat bo'yicha va tuman/shahar uchun alohida, sanadan kuchga kiradi.
 
 Kim o'zgartiradi: admin — istalgan viloyat yoki tuman; manager — faqat o'z tumanlari (tuman darajasida), agar admin
 viloyat yoki tumanni yopib qo'ymagan bo'lsa. Har o'zgarish yangi yozuv (tarix saqlanadi), eskisi o'chirilmaydi.
@@ -13,19 +14,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid, not_found
 from app.models import District, Region, Tariff, User
-from app.models.enums import Role
+from app.models.enums import ContractType, Role
 from app.services import access, situation
 
 
+UNIT = {ContractType.by_volume: "m³", ContractType.per_trip: "reys", ContractType.monthly: "oy", ContractType.one_off: "xizmat"}
+VOL = ContractType.by_volume
+
+
 class TariffBook:
-    """Barcha ta'riflar xotirada: price(district_id, day) — tuman ta'rifi, bo'lmasa viloyatniki."""
+    """Barcha ta'riflar xotirada: price(district_id, day, tur) — tuman ta'rifi, bo'lmasa viloyatniki (o'sha tur bo'yicha)."""
 
     def __init__(self, tariffs: list[Tariff], district_region: dict[int, int]):
         self.district_region = district_region
-        self.by_district: dict[int, list[tuple[date, Decimal]]] = defaultdict(list)
-        self.by_region: dict[int, list[tuple[date, Decimal]]] = defaultdict(list)
+        self.by_district: dict[tuple[int, ContractType], list[tuple[date, Decimal]]] = defaultdict(list)
+        self.by_region: dict[tuple[int, ContractType], list[tuple[date, Decimal]]] = defaultdict(list)
         for t in sorted(tariffs, key=lambda t: (t.valid_from, t.id)):
-            target = self.by_district[t.district_id] if t.district_id else self.by_region[t.region_id]
+            ct = ContractType(t.type or VOL)
+            target = self.by_district[(t.district_id, ct)] if t.district_id else self.by_region[(t.region_id, ct)]
             target.append((t.valid_from, Decimal(str(t.price))))
 
     @staticmethod
@@ -33,10 +39,10 @@ class TariffBook:
         i = bisect_right([d for d, _ in rows], day)
         return rows[i - 1][1] if i else None
 
-    def price(self, district_id: int, day: date) -> Decimal | None:
-        p = self._at(self.by_district.get(district_id, []), day)
+    def price(self, district_id: int, day: date, ctype: ContractType = VOL) -> Decimal | None:
+        p = self._at(self.by_district.get((district_id, ctype), []), day)
         if p is None and district_id in self.district_region:
-            p = self._at(self.by_region.get(self.district_region[district_id], []), day)
+            p = self._at(self.by_region.get((self.district_region[district_id], ctype), []), day)
         return p
 
 
@@ -46,8 +52,8 @@ async def book(db: AsyncSession) -> TariffBook:
     return TariffBook(tariffs, dr)
 
 
-async def price_for(db: AsyncSession, district_id: int, day: date) -> Decimal | None:
-    return (await book(db)).price(district_id, day)
+async def price_for(db: AsyncSession, district_id: int, day: date, ctype: ContractType = VOL) -> Decimal | None:
+    return (await book(db)).price(district_id, day, ctype)
 
 
 def _can_edit(user: User, region: Region, district: District | None) -> None:
@@ -62,13 +68,15 @@ def _can_edit(user: User, region: Region, district: District | None) -> None:
         raise forbidden("Admin bu hudud ta'rifini o'zgartirishni yopib qo'ygan")
 
 
-async def overview(db: AsyncSession, user: User, today: date) -> dict:
-    """Viloyatlar → tumanlar: amaldagi ta'rif (o'zi yoki viloyatdan), keyingi rejalashtirilgan, qulf, tahrir huquqi, tarix."""
+async def overview(db: AsyncSession, user: User, today: date, ctype: ContractType = VOL) -> dict:
+    """Viloyatlar → tumanlar (tanlangan shartnoma turi bo'yicha): amaldagi ta'rif (o'zi yoki viloyatdan), keyingi rejalashtirilgan,
+    qulf, tahrir huquqi, tarix. Qulf barcha turlarga birdek."""
     tb = await book(db)
     scope = access.scope(user)
     regions = list((await db.execute(select(Region).order_by(Region.id))).scalars())
     districts = list((await db.execute(select(District).where(District.is_active.is_(True)).order_by(District.region_id, District.name))).scalars())
-    tariffs = list((await db.execute(select(Tariff).order_by(Tariff.valid_from.desc(), Tariff.id.desc()))).scalars())
+    tariffs = list((await db.execute(select(Tariff).where(Tariff.type == ctype)
+                                     .order_by(Tariff.valid_from.desc(), Tariff.id.desc()))).scalars())
 
     def hist(region_id, district_id):
         return [{"id": t.id, "price": float(t.price), "valid_from": t.valid_from, "note": t.note, "created_at": t.created_at,
@@ -84,26 +92,26 @@ async def overview(db: AsyncSession, user: User, today: date) -> dict:
         ds = [d for d in districts if d.region_id == r.id and (scope is None or d.id in scope)]
         if scope is not None and not ds:
             continue
-        rp = tb._at(tb.by_region.get(r.id, []), today)
+        rp = tb._at(tb.by_region.get((r.id, ctype), []), today)
         out.append({
             "region_id": r.id, "name": r.name, "locked": r.tariff_locked, "price": float(rp) if rp is not None else None,
-            "upcoming": upcoming(tb.by_region.get(r.id, [])), "can_edit": user.role == Role.admin,
+            "upcoming": upcoming(tb.by_region.get((r.id, ctype), [])), "can_edit": user.role == Role.admin,
             "history": hist(r.id, None) if user.role == Role.admin or scope is None else hist(r.id, None)[:5],
             "districts": [{
                 "district_id": d.id, "name": d.name, "locked": d.tariff_locked,
-                "own_price": float(op) if (op := tb._at(tb.by_district.get(d.id, []), today)) is not None else None,
-                "price": float(p) if (p := tb.price(d.id, today)) is not None else None,
-                "upcoming": upcoming(tb.by_district.get(d.id, [])),
+                "own_price": float(op) if (op := tb._at(tb.by_district.get((d.id, ctype), []), today)) is not None else None,
+                "price": float(p) if (p := tb.price(d.id, today, ctype)) is not None else None,
+                "upcoming": upcoming(tb.by_district.get((d.id, ctype), [])),
                 "can_edit": user.role == Role.admin or (user.role == Role.manager and user.can("settings.tariff")
                                                         and not r.tariff_locked and not d.tariff_locked),
                 "history": hist(r.id, d.id),
             } for d in ds],
         })
-    return {"today": today, "regions": out}
+    return {"today": today, "type": ctype.value, "unit": UNIT[ctype], "regions": out}
 
 
 async def set_price(db: AsyncSession, user: User, region_id: int | None, district_id: int | None, price: Decimal, valid_from: date,
-                    note: str | None) -> Tariff:
+                    note: str | None, ctype: ContractType = VOL) -> Tariff:
     if price <= 0:
         raise invalid("bad_price", "Narx musbat bo'lsin")
     district = await db.get(District, district_id) if district_id else None
@@ -113,12 +121,13 @@ async def set_price(db: AsyncSession, user: User, region_id: int | None, distric
     if not region:
         raise not_found("region")
     _can_edit(user, region, district)
-    t = Tariff(region_id=region.id, district_id=district.id if district else None, price=price, valid_from=valid_from,
+    t = Tariff(region_id=region.id, district_id=district.id if district else None, type=ctype, price=price, valid_from=valid_from,
                note=(note or "").strip() or None, created_by_id=user.id)
     db.add(t)
-    situation.activity(db, "act_tariff_set", f"Ta'rif: {(district or region).name} — {price} so'm/m³, {valid_from} dan"
+    situation.activity(db, "act_tariff_set", f"Ta'rif: {(district or region).name} — {price} so'm/{UNIT[ctype]}, {valid_from} dan"
                        + (f" ({t.note})" if t.note else ""), params={"place": (district or region).name, "price": float(price),
-                       "from": str(valid_from), "note": t.note}, district_id=district.id if district else None, actor_id=user.id)
+                       "from": str(valid_from), "note": t.note, "type": ctype.value, "unit": UNIT[ctype]},
+                       district_id=district.id if district else None, actor_id=user.id)
     await db.commit()
     return t
 

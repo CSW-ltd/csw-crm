@@ -59,8 +59,9 @@ class Green:
 EXISTING_SOURCES = ("manual", "import")
 
 
-def by_volume_price(ct: Contract, day: date, tariff: Decimal | None) -> tuple[Decimal | None, str | None]:
-    """Kub shartnomasining 1 m³ narxi va manbasi. Mavjud shartnoma muddati ichida — shartnoma narxi (eski narx saqlanadi)."""
+def unit_price(ct: Contract, day: date, tariff: Decimal | None) -> tuple[Decimal | None, str | None]:
+    """Shartnoma birligining (1 m³ / reys / oy / xizmat) narxi va manbasi: o'sha kundagi shu turdagi ta'rif; mavjud shartnoma muddati
+    ichida — shartnoma narxi (eski narx saqlanadi); ta'rif yo'q bo'lsa — shartnoma narxi."""
     if ct.price is not None and ct.source in EXISTING_SOURCES and day <= ct.valid_to:
         return Decimal(str(ct.price)), "contract"
     if tariff is not None:
@@ -110,16 +111,11 @@ class Ledger:
             if pend and not (pend.valid_from <= day <= pend.valid_to) and r.contract_id != pend.id:
                 pend = None
             amount, unit, src = ZERO, None, None
-            if ct and ct.type == ContractType.by_volume:
-                # Davlat ta'rifi — varaqa yopilgan kundagi (tuman → viloyat); mavjud shartnoma muddati ichida — shartnoma narxi
-                cust = self.customers.get(r.customer_id)
-                tariff = tariffs.price(cust.district_id, day) if tariffs is not None and cust else None
-                unit, src = by_volume_price(ct, day, tariff)
+            if ct and ct.type in (ContractType.by_volume, ContractType.per_trip):
+                # Davlat ta'rifi — varaqa yopilgan kundagi, shu turdagi (tuman → viloyat); mavjud shartnoma muddati ichida — shartnoma narxi
+                unit, src = unit_price(ct, day, self._tariff(tariffs, r.customer_id, day, ct.type))
                 if unit is not None:
-                    amount = money(unit * vol)
-            elif ct and ct.type == ContractType.per_trip and ct.price is not None:
-                unit, src = Decimal(str(ct.price)), "contract"
-                amount = money(unit)
+                    amount = money(unit * vol) if ct.type == ContractType.by_volume else money(unit)
             self.greens[r.customer_id].append(Green(r, day, vol, via, ct, amount, pend, unit, src))
             if ct or pend:
                 self.usage[(ct or pend).id] += vol
@@ -127,15 +123,24 @@ class Ledger:
                 self.entries[r.customer_id].append(Entry(day, amount, "charge"))
         for cid, cts in self.contracts.items():
             for ct in cts:
-                if ct.price is None or not ct.is_active:
+                if not ct.is_active:
                     continue
                 if ct.type == ContractType.monthly:
                     for m in _months(ct.valid_from, min(ct.valid_to, today)):
-                        self.entries[cid].append(Entry(max(m, ct.valid_from), money(ct.price), "charge"))
+                        day = max(m, ct.valid_from)
+                        p, _ = unit_price(ct, day, self._tariff(tariffs, cid, day, ct.type))
+                        if p is not None:
+                            self.entries[cid].append(Entry(day, money(p), "charge"))
                 elif ct.type == ContractType.one_off and ct.valid_from <= today:
-                    self.entries[cid].append(Entry(ct.valid_from, money(ct.price), "charge"))
+                    p, _ = unit_price(ct, ct.valid_from, self._tariff(tariffs, cid, ct.valid_from, ct.type))
+                    if p is not None:
+                        self.entries[cid].append(Entry(ct.valid_from, money(p), "charge"))
         for p in payments:
             self.entries[p.customer_id].append(Entry(p.paid_on, money(p.amount), "payment"))
+
+    def _tariff(self, tariffs, cid: int, day: date, ctype: ContractType) -> Decimal | None:
+        cust = self.customers.get(cid)
+        return tariffs.price(cust.district_id, day, ctype) if tariffs is not None and cust else None
 
     def totals(self, cid: int, start: date | None, end: date) -> tuple[Decimal, Decimal]:
         charged = paid = ZERO

@@ -24,7 +24,7 @@ import { ExistingImport } from "./ExistingContracts";
 
 const PLATFORMS = ["didox", "hujjat", "soliq", "other"] as const;
 const MapEditor = lazy(() => import("@/components/MapEditor"));  // Leaflet — alohida bo'lak (faqat forma ochilganda yuklanadi)
-const EX_TYPES: ContractType[] = ["by_volume", "per_trip", "monthly", "one_off"];
+const TYPES: ContractType[] = ["by_volume", "per_trip", "monthly", "one_off"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const yearEnd = () => `${todayIso().slice(0, 4)}-12-31`;
 const EMPTY_REQ: Requisites = { name: "", brand: "", stir: "", director: "", phone: "", legal_address: "", address: "", bank: "", mfo: "", account: "",
@@ -141,9 +141,8 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
       setCustomer({ id: c.customer.id, name: c.customer.name, district_id: c.customer.district_id });
       setOrigLoc({ lat: c.customer.lat ?? null, lng: c.customer.lng ?? null, status: c.customer.location_status });
       const d = c.draft;
-      const manual = c.source === "manual" || c.source === "import";
-      setForm({ requisites: fromCustomer(d?.requisites ?? c.customer), type: manual ? c.type : "by_volume", price: c.price, price_reason: c.price_reason ?? "",
-        annual_volume: d?.annual_volume ?? c.annual_volume, annual_trips: null, valid_from: d?.valid_from ?? c.valid_from,
+      setForm({ requisites: fromCustomer(d?.requisites ?? c.customer), type: d?.type ?? c.type, price: c.price, price_reason: c.price_reason ?? "",
+        annual_volume: d?.annual_volume ?? c.annual_volume, annual_trips: d?.annual_trips ?? c.annual_trips, valid_from: d?.valid_from ?? c.valid_from,
         valid_to: d?.valid_to ?? c.valid_to, place: d?.place ?? c.place ?? districtName(c.customer.district_id),
         sign_method: d?.sign_method ?? c.sign_method ?? "electronic" });
     }
@@ -152,12 +151,13 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { if (contractId) contractsApi.get(contractId).then(fromContract).catch(fail); }, [contractId, fromContract, fail]);
-  // Narx — davlat ta'rifi (tuman → viloyat), shartnoma boshlanish sanasidagi; qo'lda kiritilmaydi
+  // Narx — davlat ta'rifi, shartnoma turi bo'yicha (tuman → viloyat), boshlanish sanasidagi; qo'lda kiritilmaydi
   const tariffDistrict = customer?.district_id ?? (pendingStir && cpDistrict !== "" ? cpDistrict : null);
   useEffect(() => {
     if (tariffDistrict == null || !form.valid_from) return;
-    tariffsApi.price(tariffDistrict, form.valid_from).then((r) => setTariff(r.price)).catch(() => setTariff(null));
-  }, [tariffDistrict, form.valid_from]);
+    setTariff(undefined);
+    tariffsApi.price(tariffDistrict, form.valid_from, form.type).then((r) => setTariff(r.price)).catch(() => setTariff(null));
+  }, [tariffDistrict, form.valid_from, form.type]);
 
   const pickCustomer = async (id: number) => {
     if (mode === "existing") {
@@ -184,7 +184,8 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     } catch (e) { fail(e); }
   };
 
-  const payload = (customerId = customer!.id): ContractDraft => ({ ...form, type: manualSrc ? form.type : "by_volume", customer_id: customerId,
+  const payload = (customerId = customer!.id): ContractDraft => ({ ...form, customer_id: customerId,
+    annual_volume: form.type === "by_volume" ? form.annual_volume : null, annual_trips: form.type === "per_trip" ? form.annual_trips : null,
     price_reason: (form.price_reason ?? "").trim() || null,
     existing: isEx ? { number: ex.number.trim(), signed_on: ex.signed_on || null, platform: form.sign_method === "electronic" ? ex.platform : null,
       platform_id: form.sign_method === "electronic" ? ex.platform_id.trim() || null : null } : null, requisites: Object.fromEntries(Object.entries(form.requisites)
@@ -260,7 +261,11 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     const el = document.querySelector<HTMLInputElement>(`#contract-wizard [name="${ERR_INPUT[f] ?? f}"]`);
     if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.focus({ preventScroll: true }); }
   };
-  const priceOff = form.type === "by_volume" && form.price != null && form.price > 0 && (tariff == null || Number(form.price) !== Number(tariff));
+  // Mavjud shartnoma: ruxsat bilan narx qo'lda (ta'rifdan farqi — sabab bilan); kubdan boshqa turda ta'rif hali yo'q bo'lsa — avvalgidek qo'lda
+  const vol = form.type === "by_volume";
+  const priceEditable = manualSrc && (canPrice || (!vol && tariff === null));
+  const priceOff = (vol || tariff != null) && form.price != null && form.price > 0 && (tariff == null || Number(form.price) !== Number(tariff));
+  const unitLabel = t(`tf_unit_${form.type}` as MessageKey);
   const setReq = (k: ReqText, v: string) => { setForm({ ...form, requisites: { ...form.requisites, [k]: v } }); setChecked(null); };
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => { setForm({ ...form, [k]: v }); setChecked(null); };
   const helper = (f: string, hint?: string) => {
@@ -347,26 +352,27 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
           <Divider />
           <Typography variant="subtitle2" color="text.secondary">{t("ctr_terms")}</Typography>
           <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(4, 1fr)" } }}>
-            {manualSrc
-              ? <TextField select size="small" name="type" label={t("contract_type")} value={form.type} onChange={(e) => set("type", e.target.value as ContractType)}>
-                {EX_TYPES.map((x) => <MenuItem key={x} value={x}>{t(`ct_${x}` as MessageKey)}</MenuItem>)}
-              </TextField>
-              : <TextField size="small" label={t("contract_type")} value={t("ct_by_volume")} InputProps={{ readOnly: true }} />}
-            {manualSrc && (form.type !== "by_volume" || canPrice)
+            <TextField select size="small" name="type" label={t("contract_type")} value={form.type} onChange={(e) => set("type", e.target.value as ContractType)}>
+              {TYPES.map((x) => <MenuItem key={x} value={x}>{t(`ct_${x}` as MessageKey)}</MenuItem>)}
+            </TextField>
+            {priceEditable
               ? <TextField size="small" name="price" type="number" label={`${t("ctr_price")} (${t("ctr_vat_incl")})`} value={form.price ?? ""} required
                   onChange={(e) => set("price", e.target.value === "" ? null : Number(e.target.value))} error={!!errOf("price")}
-                  helperText={errOf("price") ? helper("price") : form.type === "by_volume"
-                    ? (tariff ? t("ctr_tariff_ref", { p: fmtMoney(tariff) }) : tariff === null ? t("ctr_no_tariff") : "…") : undefined} />
-              : <TextField size="small" name="price" label={t("ctr_price_tariff")} InputProps={{ readOnly: true }} id="ctr-tariff"
+                  helperText={errOf("price") ? helper("price") : tariff ? t("ctr_tariff_ref", { p: fmtMoney(tariff) })
+                    : tariff === null ? t("ctr_no_tariff") : "…"} />
+              : <TextField size="small" name="price" label={t("ctr_price_tariff_u", { u: unitLabel })} InputProps={{ readOnly: true }} id="ctr-tariff"
                   value={tariff ? fmtMoney(tariff) : tariff === null ? t("ctr_no_tariff") : "…"}
                   error={tariff === null || !!errOf("price")} helperText={errOf("price") ? helper("price") : t("ctr_tariff_hint")} />}
-            {manualSrc && canPrice && priceOff && <TextField size="small" name="price_reason" required label={t("ctr_price_reason")}
+            {priceEditable && priceOff && <TextField size="small" name="price_reason" required label={t("ctr_price_reason")}
               value={form.price_reason ?? ""} onChange={(e) => set("price_reason", e.target.value)} placeholder={t("ctr_price_reason_ph")}
               error={!!errOf("price_reason")} helperText={errOf("price_reason") ? helper("price_reason") : t("ctr_price_reason_hint")}
               sx={{ gridColumn: { md: "span 2" } }} inputProps={{ maxLength: 255 }} />}
-            <TextField size="small" name="annual_volume" type="number" label={t("ctr_annual_volume")} value={form.annual_volume ?? ""}
+            {vol && <TextField size="small" name="annual_volume" type="number" label={t("ctr_annual_volume")} value={form.annual_volume ?? ""}
               onChange={(e) => set("annual_volume", e.target.value === "" ? null : Number(e.target.value))}
-              error={!!errOf("annual_volume")} helperText={helper("annual_volume")} />
+              error={!!errOf("annual_volume")} helperText={helper("annual_volume")} />}
+            {form.type === "per_trip" && <TextField size="small" name="annual_trips" type="number" label={t("ctr_annual_trips")}
+              value={form.annual_trips ?? ""} onChange={(e) => set("annual_trips", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value))))}
+              error={!!errOf("annual_trips")} helperText={helper("annual_trips")} inputProps={{ min: 1, step: 1 }} />}
             <TextField size="small" name="place" label={t("ctr_place")} value={form.place} onChange={(e) => set("place", e.target.value)}
               error={!!errOf("place")} helperText={helper("place")} />
             {manualSrc || ct?.number

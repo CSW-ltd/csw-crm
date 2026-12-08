@@ -173,25 +173,22 @@ async def validate(db: AsyncSession, actor: User, body: ContractDraftIn, own_id:
     if r.oked and not re.fullmatch(r"\d{4,5}", r.oked):
         errs.append(_err("oked", "oked"))
     ex = body.existing
-    if body.type != ContractType.by_volume and not ex:
-        errs.append(_err("type", "type_volume_only"))  # yangi shartnoma — faqat kub (ta'rif); reys/oylik — mavjud shartnomani kiritishda
     existing_src = existing_src or ex is not None
-    if body.type == ContractType.by_volume:
-        # Narx — davlat ta'rifi (shartnoma boshlanish sanasidagi, tuman → viloyat). Mavjud shartnomada (ruxsat bilan) legal eski narxni
-        # o'zi kiritadi; ta'rifdan farq qilsa (yoki o'sha sanaga ta'rif yo'q bo'lsa) — sababi majburiy.
-        tariff = await tariffs.price_for(db, cust.district_id, body.valid_from or local_day(utcnow()))
-        body._tariff = tariff
-        if manual_price_allowed(actor, existing_src):
-            if not body.price or body.price <= 0:
-                errs.append(_err("price", "required"))
-            elif price_differs(body.price, tariff) and len((body.price_reason or "").strip()) < 3:
-                errs.append(_err("price_reason", "required"))
-        else:
-            body.price = tariff
-            if not body.price:
-                errs.append(_err("price", "no_tariff"))
-    elif not body.price or body.price <= 0:
-        errs.append(_err("price", "required"))
+    # Narx — davlat ta'rifi, shartnoma turi bo'yicha (D2a; boshlanish sanasidagi, tuman → viloyat). Yangi shartnomada legal narxni
+    # o'zgartirmaydi. Mavjud shartnomada (ruxsat bilan) legal eski narxni o'zi kiritadi; ta'rifdan farq qilsa — sababi majburiy
+    # (kubda ta'rif yo'q bo'lsa ham). Kubdan boshqa turdagi mavjud shartnoma, turiga ta'rif hali yo'q bo'lsa — narx avvalgidek qo'lda.
+    tariff = await tariffs.price_for(db, cust.district_id, body.valid_from or local_day(utcnow()), body.type)
+    body._tariff = tariff
+    vol = body.type == ContractType.by_volume
+    if manual_price_allowed(actor, existing_src) or (existing_src and not vol and tariff is None):
+        if not body.price or body.price <= 0:
+            errs.append(_err("price", "required"))
+        elif (vol or tariff is not None) and price_differs(body.price, tariff) and len((body.price_reason or "").strip()) < 3:
+            errs.append(_err("price_reason", "required"))
+    else:
+        body.price = tariff
+        if not body.price:
+            errs.append(_err("price", "no_tariff"))
     if ex:
         num, pid = (ex.number or "").strip(), (ex.platform_id or "").strip() or None
         if not num:
@@ -294,7 +291,7 @@ def _apply(cust: Customer, ct: Contract, body: ContractDraftIn) -> None:
     ct.draft_data = None
     ct.type, ct.price, ct.annual_volume, ct.annual_trips = body.type, body.price, body.annual_volume, body.annual_trips
     ct.valid_from, ct.valid_to, ct.place, ct.sign_method = body.valid_from, body.valid_to, (body.place or "").strip(), body.sign_method
-    if body.type == ContractType.by_volume and ct.source in ("manual", "import"):
+    if ct.source in ("manual", "import") and (body.type == ContractType.by_volume or body._tariff is not None):
         ct.tariff_price = body._tariff
         ct.price_reason = ((body.price_reason or "").strip() or None) if price_differs(body.price, body._tariff) else None
     else:

@@ -469,9 +469,10 @@ export const dispatchApi = {
 };
 
 export const tariffsApi = {
-  overview: () => api.get<TariffOverview>("/tariffs").then((r) => r.data),
-  price: (district_id: number, day?: string) => api.get<{ price: number | null }>("/tariffs/price", { params: { district_id, day } }).then((r) => r.data),
-  set: (body: { region_id?: number; district_id?: number; price: number; valid_from: string; note?: string | null }) =>
+  overview: (type: ContractType = "by_volume") => api.get<TariffOverview>("/tariffs", { params: { type } }).then((r) => r.data),
+  price: (district_id: number, day?: string, type: ContractType = "by_volume") =>
+    api.get<{ price: number | null }>("/tariffs/price", { params: { district_id, day, type } }).then((r) => r.data),
+  set: (body: { region_id?: number; district_id?: number; type: ContractType; price: number; valid_from: string; note?: string | null }) =>
     api.post("/tariffs", body).then((r) => r.data),
   remove: (id: number) => api.delete(`/tariffs/${id}`),
   lock: (body: { region_id?: number; district_id?: number; locked: boolean }) => api.put("/tariffs/lock", body),

@@ -448,7 +448,7 @@ export interface TariffDistrict { district_id: number; name: string; locked: boo
   upcoming: { price: number; valid_from: string } | null; can_edit: boolean; history: TariffHist[] }
 export interface TariffRegion { region_id: number; name: string; locked: boolean; price: number | null; upcoming: { price: number; valid_from: string } | null;
   can_edit: boolean; history: TariffHist[]; districts: TariffDistrict[] }
-export interface TariffOverview { today: string; regions: TariffRegion[] }
+export interface TariffOverview { today: string; type: ContractType; unit: string; regions: TariffRegion[] }
 
 // --- Jonli xarita (GPS PR-C) ---
 export interface LivePosition { lat: number; lng: number; at: string; speed: number | null; course: number | null; source: string }

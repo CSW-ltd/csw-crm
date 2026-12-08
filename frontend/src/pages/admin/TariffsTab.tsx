@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, Paper, Stack, Switch,
-  Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
+  Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
 import HistoryIcon from "@mui/icons-material/History";
 import LockIcon from "@mui/icons-material/Lock";
@@ -9,24 +9,28 @@ import { tariffsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { STAGE } from "@/components/Stage";
 import { useI18n } from "@/i18n/I18nContext";
+import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import { useAppSelector } from "@/store";
-import type { TariffHist, TariffOverview } from "@/types";
+import type { ContractType, TariffHist, TariffOverview } from "@/types";
 import type { RefData } from "./AdminHome";
 import { fmtMoney } from "./CompaniesTab";
 
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 type Target = { region_id?: number; district_id?: number; name: string; current: number | null };
+export const TARIFF_TYPES: ContractType[] = ["by_volume", "per_trip", "monthly", "one_off"];
 
-/** Ta'riflar (1 m³, QQS bilan): viloyat → tuman/shahar. Admin — hammasi va qulf; manager — o'z tumanlari (qulflanmagan bo'lsa). */
+/** Ta'riflar (QQS bilan), shartnoma turi bo'yicha (D2a): viloyat → tuman/shahar. Admin — hammasi va qulf (barcha turlarga);
+ * manager — o'z tumanlari (qulflanmagan bo'lsa). */
 export function TariffsTab(_: RefData) {
   const { t, tErr } = useI18n();
   const isAdmin = useAppSelector((s) => s.auth.user?.role) === "admin";
+  const [type, setType] = useState<ContractType>("by_volume");
   const [data, setData] = useState<TariffOverview | null>(null);
   const [edit, setEdit] = useState<Target | null>(null);
   const [hist, setHist] = useState<string | null>(null);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
-  const load = useCallback(() => tariffsApi.overview().then(setData).catch(fail), [fail]);
+  const load = useCallback(() => tariffsApi.overview(type).then(setData).catch(fail), [fail, type]);
   useEffect(() => { load(); }, [load]);
   const lock = async (body: { region_id?: number; district_id?: number; locked: boolean }) => {
     try { await tariffsApi.lock(body); toast(t(body.locked ? "tf_locked_ok" : "tf_unlocked_ok")); load(); } catch (e) { fail(e); }
@@ -53,6 +57,11 @@ export function TariffsTab(_: RefData) {
   return (
     <Stack spacing={2} id="tariffs">
       <Alert severity="info" variant="outlined">{t(isAdmin ? "tf_hint_admin" : "tf_hint_manager")}</Alert>
+      <ToggleButtonGroup exclusive size="small" value={type} onChange={(_, v) => v && setType(v)} id="tariff-type"
+        sx={{ flexWrap: { xs: "wrap", sm: "nowrap" }, alignSelf: "flex-start" }}>
+        {TARIFF_TYPES.map((x) => <ToggleButton key={x} value={x} data-type={x} sx={{ px: 2 }}>
+          {t(`ct_${x}` as MessageKey)} · {t(`tf_unit_${x}` as MessageKey)}</ToggleButton>)}
+      </ToggleButtonGroup>
       {data?.regions.map((r) => (
         <Paper key={r.region_id} variant="outlined" sx={{ p: 2 }} data-region={r.name}>
           <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems={{ md: "center" }}>
@@ -95,12 +104,13 @@ export function TariffsTab(_: RefData) {
           </Table>
         </Paper>
       ))}
-      {edit && <TariffDialog target={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} fail={fail} />}
+      {edit && <TariffDialog target={edit} type={type} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} fail={fail} />}
     </Stack>
   );
 }
 
-function TariffDialog({ target, onClose, onSaved, fail }: { target: Target; onClose: () => void; onSaved: () => void; fail: (e: unknown) => void }) {
+function TariffDialog({ target, type, onClose, onSaved, fail }: { target: Target; type: ContractType; onClose: () => void; onSaved: () => void;
+  fail: (e: unknown) => void }) {
   const { t } = useI18n();
   const [price, setPrice] = useState(target.current ? String(target.current) : "");
   const [from, setFrom] = useState(todayIso());
@@ -109,18 +119,19 @@ function TariffDialog({ target, onClose, onSaved, fail }: { target: Target; onCl
   const save = async () => {
     setBusy(true);
     try {
-      await tariffsApi.set({ region_id: target.region_id, district_id: target.district_id, price: Number(price), valid_from: from, note: note.trim() || null });
+      await tariffsApi.set({ region_id: target.region_id, district_id: target.district_id, type, price: Number(price), valid_from: from, note: note.trim() || null });
       toast(t("tf_saved"), "success");
       onSaved();
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="xs" id="tariff-dialog">
-      <DialogTitle>{t("tf_change")}: {target.name}</DialogTitle>
+      <DialogTitle>{t("tf_change")}: {target.name}
+        <Typography variant="body2" color="text.secondary">{t(`ct_${type}` as MessageKey)} · {t(`tf_unit_${type}` as MessageKey)}</Typography></DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <Typography variant="body2" color="text.secondary">{t("tf_current")}: {target.current != null ? fmtMoney(target.current) : "—"}</Typography>
-          <TextField name="tariff_price" type="number" label={t("tf_new_price")} value={price} onChange={(e) => setPrice(e.target.value)} autoFocus
+          <TextField name="tariff_price" type="number" label={t("tf_new_price_u", { u: t(`tf_unit_${type}` as MessageKey) })} value={price} onChange={(e) => setPrice(e.target.value)} autoFocus
             helperText={t("tf_vat_incl")} />
           <TextField name="tariff_from" type="date" label={t("tf_from")} value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }}
             helperText={t("tf_from_hint")} />
