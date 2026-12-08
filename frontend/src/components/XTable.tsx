@@ -12,18 +12,18 @@ import { alpha } from "@mui/material/styles";
 
 export const PCT_COLOR = (v: number) => (v < 0.5 ? "error.main" : v < 0.9 ? "warning.main" : "success.main");
 
-/** Jadval qobig'i: gorizontal aylantirish, ixtiyoriy balandlik (sarlavha qotadi). */
-export function XTable({ children, maxHeight, id, minWidth }: { children: ReactNode; maxHeight?: number | string; id?: string; minWidth?: number }) {
+/** Jadval qobig'i: gorizontal aylantirish, ixtiyoriy balandlik (sarlavha qotadi); big — kattaroq yozuv (agent varaqlari). */
+export function XTable({ children, maxHeight, id, minWidth, big }: { children: ReactNode; maxHeight?: number | string; id?: string; minWidth?: number; big?: boolean }) {
   return (
     <Box id={id} sx={{ overflow: "auto", maxHeight, border: 1, borderColor: "divider", borderRadius: 1.5 }}>
       <Box component="table" sx={(t: Theme) => ({
         borderCollapse: "separate", borderSpacing: 0, width: "100%", minWidth,
-        fontVariantNumeric: "tabular-nums", fontSize: 13,
-        "& th, & td": { borderBottom: `1px solid ${t.palette.divider}`, px: 1.25, py: 0.75, verticalAlign: "middle" },
+        fontVariantNumeric: "tabular-nums", fontSize: big ? 15 : 13,
+        "& th, & td": { borderBottom: `1px solid ${t.palette.divider}`, px: big ? 1 : 1.25, py: big ? 0.9 : 0.75, verticalAlign: "middle" },
         "& thead": { position: "sticky", top: 0, zIndex: 2 },
         "& thead th": {
           bgcolor: "background.paper", color: "text.secondary",
-          fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em", lineHeight: 1.25, whiteSpace: "pre-line",
+          fontSize: big ? 12 : 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em", lineHeight: 1.25, whiteSpace: "pre-line",
         },
         "& tbody tr:hover td": { bgcolor: alpha(t.palette.primary.main, 0.06) },
         "& tbody tr.xt-total td": { fontWeight: 700, borderTop: `3px double ${t.palette.divider}`, bgcolor: alpha(t.palette.text.primary, 0.03) },
@@ -34,8 +34,8 @@ export function XTable({ children, maxHeight, id, minWidth }: { children: ReactN
 
 type CellProps = { children?: ReactNode; rs?: number; cs?: number; num?: boolean; center?: boolean; w?: number; sx?: SxProps<Theme>; title?: string };
 
-export function XTh({ children, rs, cs, num, center, w, sx }: CellProps) {
-  return <Box component="th" rowSpan={rs} colSpan={cs}
+export function XTh({ children, rs, cs, num, center, w, sx, onClick }: CellProps & { onClick?: () => void }) {
+  return <Box component="th" rowSpan={rs} colSpan={cs} onClick={onClick}
     sx={{ textAlign: num ? "right" : center || (cs ?? 1) > 1 ? "center" : "left", minWidth: w, ...(sx as object) }}>{children}</Box>;
 }
 

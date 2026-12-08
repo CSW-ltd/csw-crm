@@ -129,9 +129,9 @@ function Hourly({ data, blocks, district, sel: pick, onPick }: { data: AgMfy; bl
       <Typography variant="caption" color="text.secondary">· МФЙ га шу ҳафтада олдин чиқилган бўлса — олдинги кун якунидан давом этади; GPS вақти бўйича
         · <Box component="span" sx={{ color: "error.main", fontWeight: 700 }}>—</Box> олдинги соатга нисбатан қамров ўзгармаган</Typography>
     </Stack>
-    <XTable id="ag-hourly" minWidth={1000}>
+    <XTable id="ag-hourly" big>
       <thead>
-        <tr><XTh rs={2} w={36}>Т/р</XTh><XTh rs={2} w={160}>Бириктирилган техника</XTh><XTh rs={2} w={170}>МФЙ</XTh>
+        <tr><XTh rs={2} w={36}>Т/р</XTh><XTh rs={2} w={105}>{"Бириктирилган\nтехника"}</XTh><XTh rs={2} w={170}>МФЙ</XTh>
           <XTh rs={2} num w={80}>{"МФЙ га биринчи\nкирган вақт"}</XTh><XTh rs={2} num w={70}>{"Кечаги\nякун %"}</XTh>
           <XTh cs={cps.length}>Назорат соатлари</XTh><XTh rs={2} num w={80}>{"Кунлик\nқамров %"}</XTh>
           <XTh rs={2} num w={100}>{`МФЙ ҳудудидан\nташқари вақт\n(${b.workday})`}</XTh><XTh rs={2} num w={90}>{"МФЙ ҳудудида\nбўлган вақт"}</XTh></tr>
@@ -159,7 +159,23 @@ function Hourly({ data, blocks, district, sel: pick, onPick }: { data: AgMfy; bl
   </Stack>;
 }
 
+/** Yig'iladigan ro'yxat ustuni sarlavhasi: yig'iq — tor, matn vertikal (pastdan yuqoriga) va ▸; ochiq — hozirgi kenglik va ◂. */
+function ListTh({ open, onClick, w, id, children }: { open: boolean; onClick: () => void; w: number; id: string; children: string }) {
+  return <XTh rs={2} w={open ? w : 34} onClick={onClick}
+    sx={{ cursor: "pointer", userSelect: "none", "&:hover": { color: "primary.main" }, ...(open ? {} : { width: 34, maxWidth: 34, px: 0.5, verticalAlign: "bottom" }) }}>
+    <Box id={id} data-open={open ? 1 : 0} title={open ? "Йиғиш" : "Ёйиш"}
+      sx={open ? { display: "flex", alignItems: "center", gap: 0.5 } : { writingMode: "vertical-rl", transform: "rotate(180deg)", whiteSpace: "nowrap",
+        mx: "auto", py: 0.5, display: "flex", alignItems: "center", gap: 0.5 }}>
+      <Box component="span" sx={{ fontSize: 13, color: "primary.main" }}>{open ? "◂" : "▸"}</Box>
+      <span>{open ? children : children.replace(/\n/g, " ")}</span>
+    </Box>
+  </XTh>;
+}
+
 function Week({ w, vmax, sel, onPick }: { w: AgWeek; vmax: number } & Pick) {
+  // Ro'yxat ustunlari (tayoqcha raqamlari) — doim yig'iq ochiladi: tor, vertikal sarlavha; sarlavha bosilsa ochiladi / yig'iladi
+  const [open, setOpen] = useState({ fast: false, unc: false });
+  const flip = (k: "fast" | "unc") => () => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const sticky = (left: number) => ({ position: "sticky", left, zIndex: 1, bgcolor: "background.paper" }) as const;
   return <Stack spacing={1.5}>
     <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
@@ -167,14 +183,15 @@ function Week({ w, vmax, sel, onPick }: { w: AgWeek; vmax: number } & Pick) {
       <Typography variant="caption" color="text.secondary"><Box component="span" sx={{ color: "error.main", fontWeight: 700 }}>—</Box> шу куни техника
         чиққан, лекин қамров ўзгармаган; бўш — техника чиқмаган</Typography>
     </Stack>
-    <XTable id="ag-week" maxHeight="75vh" minWidth={1300}>
+    <XTable id="ag-week" maxHeight="75vh" big>
       <thead>
         <tr><XTh rs={2} w={36} sx={sticky(0)}>Т/р</XTh><XTh rs={2} w={190} sx={sticky(36)}>Қамраб олинган МФЙ лар</XTh>
           <XTh rs={2} num w={70}>{"Жами\nтайоқча"}</XTh><XTh rs={2} num w={70}>Ўтилган</XTh><XTh rs={2} num w={75}>Ўтилмаган</XTh>
           <XTh rs={2} num w={105}>{`${vmax} км/с дан\nбаланд ўтилган`}</XTh>
           <XTh rs={2} num w={80}>{`Қамров\n${dmy(w.from).slice(0, 5)}–${dmy(w.to).slice(0, 5)}`}</XTh>
           <XTh cs={7}>Шу кунга кўра эришилган қамров даражаси, %</XTh>
-          <XTh rs={2} w={200}>{`${vmax} км/с дан баланд\nўтилган тайоқчалар №`}</XTh><XTh rs={2} w={320}>Қамраб олинмаган тайоқчалар №</XTh></tr>
+          <ListTh open={open.fast} onClick={flip("fast")} w={200} id="ag-col-fast">{`${vmax} км/с дан баланд\nўтилган тайоқчалар №`}</ListTh>
+          <ListTh open={open.unc} onClick={flip("unc")} w={320} id="ag-col-unc">Қамраб олинмаган тайоқчалар №</ListTh></tr>
         <tr>{w.days.map((d) => <XTh key={d.date} num w={56}>{`${d.wd}\n${dmy(d.date).slice(0, 5)}`}</XTh>)}</tr>
       </thead>
       <tbody>
@@ -183,8 +200,8 @@ function Week({ w, vmax, sel, onPick }: { w: AgWeek; vmax: number } & Pick) {
           <XTd num>{r.jami}</XTd><XTd num>{r.cov}</XTd><XTd num>{r.unc}</XTd><XTd num>{r.fast}</XTd>
           <XTd num><Pct v={r.pct} /></XTd>
           {r.days.map((c, j) => <XTd key={j} num>{cellPct(c, SAME_W)}</XTd>)}
-          <XTd sx={{ fontSize: 12, color: "text.secondary", verticalAlign: "top" }}>{r.fast_ids ?? ""}</XTd>
-          <XTd sx={{ fontSize: 12, color: "text.secondary", verticalAlign: "top", maxWidth: 420 }}>{r.unc_ids ?? ""}</XTd>
+          {open.fast ? <XTd sx={{ fontSize: 13, color: "text.secondary", verticalAlign: "top" }}>{r.fast_ids ?? ""}</XTd> : <XTd />}
+          {open.unc ? <XTd sx={{ fontSize: 13, color: "text.secondary", verticalAlign: "top", maxWidth: 420 }}>{r.unc_ids ?? ""}</XTd> : <XTd />}
         </tr>)}
         <tr className="xt-total"><XTd sx={sticky(0)} /><XTd sx={sticky(36)}>Жами</XTd>
           <XTd num>{w.total.jami}</XTd><XTd num>{w.total.cov}</XTd><XTd num>{w.total.unc}</XTd><XTd num>{w.total.fast}</XTd>
