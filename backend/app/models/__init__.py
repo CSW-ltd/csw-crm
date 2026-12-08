@@ -231,6 +231,19 @@ class Customer(TimestampMixin, Base):
         return [] if self.active_contract() is not None else ["contract"]
 
 
+class CustomerPhoto(Base):
+    """D2c: bino (obyekt) rasmi — korxonaga 3 tagacha; JPEG (serverda o'tkazilgan, kichraytirilgan, metama'lumotsiz), S3'da."""
+    __tablename__ = "customer_photos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(255))
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(Integer)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class CustomerContact(TimestampMixin, Base):
     __tablename__ = "customer_contacts"
     __table_args__ = (UniqueConstraint("customer_id", "phone", name="uq_customer_contacts_phone"),)

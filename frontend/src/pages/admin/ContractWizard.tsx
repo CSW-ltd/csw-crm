@@ -15,6 +15,7 @@ import { STAGE } from "@/components/Stage";
 import { useCan } from "@/hooks/useCan";
 import { MESSAGES } from "@/i18n/messages";
 import { DropZone } from "@/components/DropZone";
+import { CustomerPhotos } from "@/components/CustomerPhotos";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -369,6 +370,10 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
                 error={errOf("geofence") ? helper("geofence") : undefined}
                 onChange={(v) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat: v.lat, lng: v.lng, geofence: v.geofence } })); setChecked(null); }} />
             </Suspense>
+            <Box sx={{ gridColumn: "1 / -1" }}>
+              {customer ? <CustomerPhotos customerId={customer.id} editable={can("customers.contract")} />
+                : <Typography variant="caption" color="text.secondary" id="ph-after-check">{t("ph_after_check")}</Typography>}
+            </Box>
           </Box>
           <Divider />
           <Typography variant="subtitle2" color="text.secondary">{t("ctr_terms")}</Typography>

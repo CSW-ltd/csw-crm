@@ -2432,6 +2432,16 @@ export const MESSAGES = {
   ce_pinfl: ["JSHSHIR 14 ta raqam", "ПИНФЛ — 14 цифр", "PINFL must be 14 digits"],
   err_stir_required: ["STIR yoki JSHSHIR kiriting", "Укажите ИНН или ПИНФЛ", "Enter a TIN or PINFL"],
   ce_pinfl_taken: ["Bu JSHSHIR boshqa korxonada bor", "Этот ПИНФЛ уже у другого контрагента", "PINFL belongs to another counterparty"],
+  // D2c: bino rasmlari
+  ph_title: ["Bino rasmlari ({n}/{max})", "Фото здания ({n}/{max})", "Building photos ({n}/{max})"],
+  ph_add: ["Rasm qo'shish", "Добавить фото", "Add photo"],
+  ph_hint: ["JPG, PNG yoki HEIC (iPhone) — 3 tagacha", "JPG, PNG или HEIC (iPhone) — до 3 шт.", "JPG, PNG or HEIC (iPhone) — up to 3"],
+  ph_uploading: ["Yuklanmoqda…", "Загрузка…", "Uploading…"],
+  ph_added: ["Rasm qo'shildi", "Фото добавлено", "Photo added"],
+  ph_alt: ["Bino rasmi", "Фото здания", "Building photo"],
+  ph_after_check: ["Bino rasmlari — «Tekshirish»dan keyin qo'shiladi", "Фото здания — после «Проверить»", "Building photos — after «Check»"],
+  err_bad_photo: ["Faqat JPG, PNG yoki HEIC rasm", "Только JPG, PNG или HEIC", "Only JPG, PNG or HEIC images"],
+  err_photo_limit: ["Ko'pi bilan 3 ta rasm — avval birini o'chiring", "Не более 3 фото — сначала удалите одно", "Up to 3 photos — delete one first"],
   // backend xato kodlari
   err_single_template: ["Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi", "Шаблон единый по республике — шаблон области не создаётся", "Template is nationwide — regional templates are not created"],
   err_template_archived: ["Arxivdagi shablon tahrirlanmaydi", "Шаблон в архиве не редактируется", "Archived template cannot be edited"],

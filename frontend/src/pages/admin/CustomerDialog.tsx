@@ -7,6 +7,7 @@ import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { useCan } from "@/hooks/useCan";
+import { CustomerPhotos } from "@/components/CustomerPhotos";
 import type { ContractType, CustomerDetail, District } from "@/types";
 import { LocationChip, MissingChips } from "./CustomersTab";
 import { StatusChip } from "./ContractWizard";
@@ -99,6 +100,9 @@ export function CustomerDialog({ id, districts, onClose, onChanged }: Props) {
                 }}>{t("add_contact")}</Button>
               </Stack>}
             </Box>
+
+            <Divider />
+            <CustomerPhotos customerId={cust.id} editable={canContract} />
 
             <Divider />
             <Box>

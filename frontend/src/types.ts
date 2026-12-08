@@ -81,6 +81,8 @@ export interface GpsDriver {
 export type LocationStatus = "none" | "pending" | "confirmed";
 
 export type CustomerKind = "legal" | "self_employed";
+/** D2c: bino rasmi (JPEG, serverda o'tkazilgan) */
+export interface CustomerPhoto { id: number; width: number; height: number; size: number; created_at: string }
 export interface Customer {
   id: number;
   fixed_no: string;

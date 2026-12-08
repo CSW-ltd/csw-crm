@@ -26,6 +26,8 @@ httpx = "==0.28.1"  # SMS (Eskiz.uz) va testlar
 pyyaml = "==6.0.3"  # app.bootstrap: boshlang'ich foydalanuvchilar YAML fayli
 pyotp = "==2.9.0"
 segno = "==1.6.1"
+pillow = "==13.0.0"  # D2c: bino rasmlari — JPEG'ga o'tkazish, kichraytirish
+pillow-heif = "==1.1.1"  # D2c: iPhone HEIC/HEIF rasmlari
 
 [dev-packages]
 pytest = "==8.3.4"

@@ -1,8 +1,8 @@
 """Korxonalar bazasi. Har amal ruxsat kodi bilan (customers.*), admin bo'lmaganlar faqat o'z tumanlari doirasida."""
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import DB, require_perm
+from app.api.deps import DB, get_storage, require_perm
 from app.core.errors import not_found
 from app.models import User
 from app.models.enums import LocationStatus
@@ -18,7 +18,9 @@ from app.schemas import (
     LocationConfirmIn,
 )
 from app.services import access
+from app.services import customer_photos as photos
 from app.services import customer_service as svc
+from app.services.storage import Storage
 
 router = APIRouter(prefix="/customers", tags=["customers"])
 Reader = Depends(require_perm("customers.view"))
@@ -80,3 +82,30 @@ async def add_contract(customer_id: int, body: ContractIn, user: User = Contract
 @router.post("/{customer_id}/location/confirm", response_model=CustomerDetailOut)
 async def confirm_location(customer_id: int, body: LocationConfirmIn, user: User = Confirmer, db: AsyncSession = DB):
     return _detail(await svc.confirm_location(db, customer_id, body, user))
+
+
+# --- D2c: bino rasmlari (3 tagacha): yuklash — legal (customers.contract), ko'rish — customers.view (GPS ham) ---
+@router.get("/{customer_id}/photos")
+async def photo_list(customer_id: int, user: User = Reader, db: AsyncSession = DB) -> list[dict]:
+    return await photos.list_(db, user, customer_id)
+
+
+@router.post("/{customer_id}/photos", status_code=201)
+async def photo_add(customer_id: int, file: UploadFile = File(...), user: User = Contracts, db: AsyncSession = DB,
+                    storage: Storage = Depends(get_storage)) -> dict:
+    """JPG, PNG, HEIC/HEIF → JPEG (1600 px, metama'lumotsiz)."""
+    return await photos.add(db, storage, user, customer_id, await file.read())
+
+
+@router.get("/{customer_id}/photos/{photo_id}")
+async def photo_get(customer_id: int, photo_id: int, user: User = Reader, db: AsyncSession = DB,
+                    storage: Storage = Depends(get_storage)) -> Response:
+    data = await photos.content(db, storage, user, customer_id, photo_id)
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.delete("/{customer_id}/photos/{photo_id}", status_code=204)
+async def photo_remove(customer_id: int, photo_id: int, user: User = Contracts, db: AsyncSession = DB,
+                       storage: Storage = Depends(get_storage)) -> Response:
+    await photos.remove(db, storage, user, customer_id, photo_id)
+    return Response(status_code=204)

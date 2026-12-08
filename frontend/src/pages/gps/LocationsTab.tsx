@@ -9,6 +9,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { Geofence, LocationQueueItem } from "@/types";
 import type { MapValue } from "@/components/MapEditor";
+import { CustomerPhotos } from "@/components/CustomerPhotos";
 
 const MapEditor = lazy(() => import("@/components/MapEditor"));
 
@@ -76,6 +77,7 @@ function ConfirmDialog({ item, onClose, onDone }: { item: LocationQueueItem; onC
             {[c.legal_address, item.entered_by && t("loc_entered_by", { name: item.entered_by })].filter(Boolean).join(" · ")}
           </Typography>
           {item.state === "missing" && <Alert severity="warning">{t("loc_state_missing")}</Alert>}
+          <CustomerPhotos customerId={c.id} />
           <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
             <MapEditor value={val} onChange={editing ? setVal : undefined} height={420} />
           </Suspense>
