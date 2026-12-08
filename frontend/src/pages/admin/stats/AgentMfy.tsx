@@ -1,9 +1,9 @@
 /** S6a: MFY qamrovi — Windows agenti Excel'idagi varaqlar brauzerda: «Соатлик» va haftalik varaqlar tab ko'rinishida.
  * Ustunlar va ularning tartibi Excel'dagidek (sarlavhalar kirill — Excel'dagidek); ko'rinish — yagona jadval dizayni (components/XTable):
  * Excel fon ranglari yo'q, % — rangli raqam + chiziq, «o'zgarmagan» — qizil «—». «Соатлик»da bir vaqtda bitta kun — kunlar lentasi + ‹ ›.
- * Ma'lumot serverda Excel bilan bitta manbadan (coverage_view.hourly_table / weeks_data). KPI — faqat shu varaq / kunning «Жами» qatoridan. */
+ * Ma'lumot serverda Excel bilan bitta manbadan (coverage_view.hourly_table / weeks_data). Qamrov'da KPI kartalari yo'q (qaror 2026-12-09). */
 import { useEffect, useState } from "react";
-import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Stack, Tab, Tabs, TextField, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import PrevIcon from "@mui/icons-material/ChevronLeft";
@@ -25,17 +25,6 @@ const hm = (s: number | null | undefined) => {
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const thisMonth = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7);
 const cellPct = (c: AgCell, title: string) => c == null ? null : "same" in c ? <Pct v={null} same sameTitle={title} /> : <Pct v={c.v} />;
-const n0 = (v: number) => v.toLocaleString("ru-RU");
-
-/** KPI kartalari — faqat jadvaldagi «Жами» qatori qiymatlari; % — rangli raqam (fon bo'yalmaydi). */
-function Kpis({ items }: { items: [string, string, number?][] }) {
-  return <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: `repeat(${Math.min(items.length, 6)}, minmax(0,1fr))` } }}>
-    {items.map(([label, value, p]) => <Paper key={label} variant="outlined" sx={{ p: 1.25 }} data-agkpi={label}>
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3, whiteSpace: "pre-line" }}>{label}</Typography>
-      <Typography sx={{ fontFamily: "ui-monospace, monospace", fontSize: 22, fontWeight: 700, color: p != null ? PCT_COLOR(p) : undefined }}>{value || "—"}</Typography>
-    </Paper>)}
-  </Box>;
-}
 
 export function AgentMfy({ districts, initialDistrict }: { districts: { id: number; name: string }[]; initialDistrict?: number }) {
   const { t, tErr } = useI18n();
@@ -121,13 +110,6 @@ function Hourly({ data, blocks, district }: { data: AgMfy; blocks: AgHourlyBlock
     { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "") : "—";
   return <Stack spacing={1.5}>
     <DayStrip blocks={blocks} sel={sel} onSel={setSel} />
-    <Kpis items={[
-      ["МФЙ", String(b.mahallas)],
-      ["Кечаги якун %", b.total.yesterday == null ? "" : `${Math.round(b.total.yesterday * 100)}%`, b.total.yesterday ?? undefined],
-      ["Кунлик қамров %", b.total.day == null ? "" : `${Math.round(b.total.day * 100)}%`, b.total.day ?? undefined],
-      [`МФЙ ҳудудидан ташқари вақт\n(${b.workday})`, hm(b.total.outside_s)],
-      ["МФЙ ҳудудида бўлган вақт", hm(b.total.inside_s)],
-    ]} />
     <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
       <Typography sx={{ fontWeight: 700 }}>{`${district}: ${dmy(b.day)} (${b.wd})`}</Typography>
       <Typography variant="caption" color="text.secondary">{`ҳисоб: ${calc}${b.final ? "" : " · ЯКУНЛАНМАГАН"}`}</Typography>
@@ -167,13 +149,6 @@ function Hourly({ data, blocks, district }: { data: AgMfy; blocks: AgHourlyBlock
 function Week({ w, vmax }: { w: AgWeek; vmax: number }) {
   const sticky = (left: number) => ({ position: "sticky", left, zIndex: 1, bgcolor: "background.paper" }) as const;
   return <Stack spacing={1.5}>
-    <Kpis items={[
-      ["Жами тайоқча", n0(w.total.jami)],
-      ["Ўтилган", n0(w.total.cov)],
-      ["Ўтилмаган", n0(w.total.unc)],
-      [`${vmax} км/с дан баланд ўтилган таёқчалар сони`, n0(w.total.fast)],
-      ["Қамров даражаси %", w.total.pct == null ? "" : `${Math.round(w.total.pct * 100)}%`, w.total.pct ?? undefined],
-    ]} />
     <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
       <Typography sx={{ fontWeight: 700 }}>Иш якунларига бир хафталик эришилган қамров даражаси</Typography>
       <Typography variant="caption" color="text.secondary"><Box component="span" sx={{ color: "error.main", fontWeight: 700 }}>—</Box> шу куни техника

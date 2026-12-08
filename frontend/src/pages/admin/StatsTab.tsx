@@ -242,7 +242,7 @@ export function StatsTab(ref: RefData) {
                 fontWeight: on ? 700 : 500, transition: "all .2s" }}>
               <Box component="i" sx={{ width: 9, height: 9, borderRadius: "50%", bgcolor: TOPIC_COLOR[x.key], opacity: x.ready ? 1 : 0.5 }} />
               {t(`st3_t_${x.key}` as MessageKey)}
-              {on && lead && <Box component="span" sx={{ fontFamily: "monospace", fontSize: 12, bgcolor: "#e8eff8", color: "primary.main", px: 1, borderRadius: 999 }}>
+              {on && lead && x.key !== "cov" && <Box component="span" sx={{ fontFamily: "monospace", fontSize: 12, bgcolor: "#e8eff8", color: "primary.main", px: 1, borderRadius: 999 }}>
                 {fmt(lead.value, lead.unit)}</Box>}
               {!x.ready && <Box component="span" sx={{ fontSize: 10.5, border: 1, borderColor: "#6b7782", px: 0.75, borderRadius: 999 }}>{t("st3_soon")}</Box>}
             </Box>;
@@ -260,10 +260,10 @@ export function StatsTab(ref: RefData) {
             sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }}
             onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />
         </Paper>}
-        <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(3, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" }, mb: 2 }}>
+        {topic !== "cov" && <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(3, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" }, mb: 2 }}>
           {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
             onClick={() => setSortKey(dcolsOf(topic, data).some((c) => c[0] === k.key) ? k.key : null)} />)}
-        </Box>
+        </Box>}
         {topic === "cov" && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }} id="stats-cov-books">
           {/* S6a: agent Excel varaqlari — MFY; МСП va konteyner S6b'da shu ko'rinishga o'tadi (hozircha tuman → obyekt jadvali) */}
           <Tabs value={sub} onChange={(_, v: StatCovSub) => { setSub(v); setDrill({ ...drill, s: null }); }} id="stats-cov-tabs"
