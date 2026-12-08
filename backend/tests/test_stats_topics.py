@@ -354,3 +354,20 @@ async def test_oked_district_table(world, client_factory, sessionmaker):
     rows = {(x[0].value, x[1].value or ""): x for x in ws.iter_rows(min_row=3)}
     g = 2 + 6 * 4  # G — 7-bo'lim: reestrda / imzolangan / % / jarayonda
     assert [c.value for c in rows[("Jami", "")][g:g + 4]] == [2, 1, 50.0, 0]
+
+
+async def test_island_order_per_user(world, client_factory):
+    """S7: orolcha tartibi — har foydalanuvchiga o'zi uchun, noma'lum / begona mavzu rad etiladi, yangi mavzular oxirida."""
+    admin, legal = await client_factory("admin"), await client_factory("legal")
+    r = await admin.put("/api/v1/stats/topics/order", json={"kind": "topics", "keys": ["tex", "cov", "ctr"]})
+    assert r.status_code == 200, r.text
+    keys = [t["key"] for t in r.json()["topics"]]
+    assert keys[:3] == ["tex", "cov", "ctr"] and sorted(keys) == sorted(st.TOPICS)
+    assert [t["key"] for t in (await admin.get("/api/v1/stats/topics")).json()["topics"]] == keys
+    # boshqa foydalanuvchiga ta'sir qilmaydi; begona mavzu — 422
+    assert [t["key"] for t in (await legal.get("/api/v1/stats/topics")).json()["topics"]] == ["ctr", "req"]
+    assert (await legal.put("/api/v1/stats/topics/order", json={"kind": "topics", "keys": ["pay"]})).status_code == 422
+    assert (await legal.put("/api/v1/stats/topics/order", json={"kind": "topics", "keys": ["req", "req"]})).status_code == 422
+    r = await legal.put("/api/v1/stats/topics/order", json={"kind": "topics", "keys": ["req", "ctr"]})
+    assert [t["key"] for t in r.json()["topics"]] == ["req", "ctr"]
+    assert st._ordered(["a", "b", "c"], ["c", "x", "a"]) == ["c", "a", "b"]

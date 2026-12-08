@@ -8,6 +8,7 @@ Viloyat qatori — o'z tumanlari ma'lumotidan qayta hisoblanadi (foiz va o'rtach
 Doira: admin — hammasi; manager — o'z tumanlari (stats.view); legal — ctr, req (identifikatsiya — billing'niki); buxgalter — pay, ident (o'z tumanlari).
 Davr: today | week (dushanbadan) | month | year | range (from..to, ikkalasi ham kiradi) — Toshkent vaqti bo'yicha.
 """
+import json
 import re
 import sys
 from collections import defaultdict
@@ -843,10 +844,42 @@ async def _ctr_records(db: AsyncSession, district_id: int, staff_id: int, w: Win
 # =====================================================================
 # Umumiy kirish nuqtalari
 # =====================================================================
+ORDER_PREFS = {"topics": "stats_topics", "roles": "stats_roles"}
+
+
+def _prefs(user: User) -> dict:
+    try:
+        v = json.loads(user.prefs or "{}")
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _ordered(keys: list[str], order: object) -> list[str]:
+    """Foydalanuvchi tartibi: saqlangan kalitlar o'z joyida, noma'lumlari tashlanadi, yangi mavzular oxirida."""
+    saved = [k for k in order if k in keys] if isinstance(order, list) else []
+    return saved + [k for k in keys if k not in saved]
+
+
 async def overview(user: User) -> dict:
     from app.services.stats_roles import READY as RV
-    return {"topics": [{"key": t, "ready": t in READY} for t in topics_for(user)], "periods": list(PERIODS),
-            "roles": [{"key": v, "ready": v in RV} for v in views_for(user)]}
+    p = _prefs(user)
+    return {"topics": [{"key": t, "ready": t in READY} for t in _ordered(topics_for(user), p.get("stats_topics"))], "periods": list(PERIODS),
+            "roles": [{"key": v, "ready": v in RV} for v in _ordered(views_for(user), p.get("stats_roles"))]}
+
+
+async def set_order(db: AsyncSession, user: User, kind: str, keys: list[str]) -> dict:
+    """Orolchadagi tugmalar tartibi — faqat o'zi uchun (S7). kind: topics | roles; kalitlar — foydalanuvchiga ochiq mavzular."""
+    if kind not in ORDER_PREFS:
+        raise invalid("bad_kind", "kind: topics | roles")
+    allowed = topics_for(user) if kind == "topics" else views_for(user)
+    if len(set(keys)) != len(keys) or any(k not in allowed for k in keys):
+        raise invalid("bad_topic", "Noma'lum yoki takroriy mavzu")
+    p = _prefs(user)
+    p[ORDER_PREFS[kind]] = keys
+    user.prefs = json.dumps(p)
+    await db.commit()
+    return await overview(user)
 
 
 async def topic(db: AsyncSession, user: User, key: str, period: str, d_from: date | None = None, d_to: date | None = None,

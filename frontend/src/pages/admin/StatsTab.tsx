@@ -14,6 +14,7 @@ import { getSocket } from "@/lib/socket";
 import { Paged, usePaged } from "@/components/Pager";
 import { VehiclesTab } from "./VehiclesTab";
 import { AgentMfy } from "./stats/AgentMfy";
+import { DragRow } from "@/components/DragRow";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit, StatOkedTable, StatOkedTRow } from "@/types";
@@ -200,6 +201,14 @@ export function StatsTab(ref: RefData) {
     try { await (agent ? topicsApi.agentExport(q, topic === "cov" ? "cov" : "tex") : topicsApi.export(topic, q)); } catch (e) { fail(e); } finally { setExporting(false); }
   };
 
+  // S7: orolcha tartibi — darhol ko'rinadi, serverga saqlanadi (xato bo'lsa — avvalgi tartib)
+  const reorder = (keys: StatTopic[]) => {
+    const prev = byStaff ? roleList : topicList;
+    const by = new Map((prev ?? []).map((x) => [x.key, x]));
+    const next = keys.map((k) => by.get(k)!).filter(Boolean);
+    (byStaff ? setRoleList : setTopicList)(next);
+    topicsApi.order(byStaff ? "roles" : "topics", keys).catch((e) => { (byStaff ? setRoleList : setTopicList)(prev ?? []); fail(e); });
+  };
   const toggleStaff = () => {
     const next = !byStaff;
     const first = (next ? roleList : topicList ?? []).find((x) => x.ready);
@@ -248,11 +257,12 @@ export function StatsTab(ref: RefData) {
 
       {/* mavzular orolchasi */}
       <Box sx={{ position: "sticky", top: 72, zIndex: 3, display: "flex", justifyContent: "center", py: 0.5 }}>
-        <Stack direction="row" spacing={0.5} id="stats-island" sx={{ bgcolor: "#111a22", borderRadius: 999, p: 0.75, overflowX: "auto", maxWidth: "100%",
-          boxShadow: "0 6px 18px rgba(0,0,0,.18)" }}>
-          {topics.map((x) => {
+        <DragRow id="stats-island" title={t("st3_drag_hint")} keys={topics.map((x) => x.key)} onReorder={reorder}
+          sx={{ gap: 0.5, bgcolor: "#111a22", borderRadius: 999, p: 0.75, overflowX: "auto", maxWidth: "100%", boxShadow: "0 6px 18px rgba(0,0,0,.18)" }}
+          render={(k) => {
+            const x = topics.find((y) => y.key === k)!;
             const on = x.key === topic;
-            return <Box key={x.key} component="button" type="button" data-topic={x.key} onClick={() => { setTopic(x.key); setSortKey(null); }}
+            return <Box component="button" type="button" data-topic={x.key} onClick={() => { setTopic(x.key); setSortKey(null); }}
               sx={{ border: 0, cursor: "pointer", borderRadius: 999, px: on ? 2.25 : 1.75, py: 0.9, display: "flex", alignItems: "center", gap: 1,
                 whiteSpace: "nowrap", font: "inherit", fontSize: 14, bgcolor: on ? "#fff" : "transparent", color: on ? "#111" : x.ready ? "#c8d1d9" : "#6b7782",
                 fontWeight: on ? 700 : 500, transition: "all .2s" }}>
@@ -262,8 +272,7 @@ export function StatsTab(ref: RefData) {
                 {fmt(lead.value, lead.unit)}</Box>}
               {!x.ready && <Box component="span" sx={{ fontSize: 10.5, border: 1, borderColor: "#6b7782", px: 0.75, borderRadius: 999 }}>{t("st3_soon")}</Box>}
             </Box>;
-          })}
-        </Stack>
+          }} />
       </Box>
 
       {!ready ? <Alert severity="info">{t("st3_soon_body")}</Alert> : !data ? <CircularProgress size={24} /> : <Box sx={{ opacity: loading ? 0.55 : 1, transition: "opacity .2s" }}>

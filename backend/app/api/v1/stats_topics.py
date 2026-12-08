@@ -2,6 +2,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query, Response
+from pydantic import BaseModel, Field
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +22,17 @@ PERIOD = Query("month", pattern="^(today|week|month|year|range)$")
 async def topics(user: User = Viewer) -> dict:
     """Foydalanuvchiga ochiq mavzular (tayyor / tez orada)."""
     return await svc.overview(user)
+
+
+class OrderIn(BaseModel):
+    kind: str = Field(pattern="^(topics|roles)$")
+    keys: list[str] = Field(max_length=30)
+
+
+@router.put("/stats/topics/order")
+async def set_order(body: OrderIn, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """S7: orolchadagi mavzular tartibi — har foydalanuvchiga o'zi uchun (users.prefs)."""
+    return await svc.set_order(db, user, body.kind, body.keys)
 
 
 @router.get("/stats/topics/ctr/uncovered")

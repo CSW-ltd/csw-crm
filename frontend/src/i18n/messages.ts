@@ -2500,6 +2500,8 @@ export const MESSAGES = {
   // S6: agent Excel jadvallari statistikada
   ag_download: ["Excel (agent)", "Excel (агент)", "Excel (agent)"],
   ag_pick_district: ["Jadval uchun yuqoridan tumanni tanlang", "Выберите район в фильтре сверху", "Pick a district in the filter above"],
+  st3_drag_hint: ["Tartibni o'zgartirish uchun tugmani bosib turib chapga yoki o'ngga suring", "Чтобы изменить порядок, перетащите кнопку влево или вправо",
+    "Drag a button left or right to reorder"],
   st3_prev: ["Oldingi", "Предыдущий", "Previous"],
   st3_next: ["Keyingi", "Следующий", "Next"],
   st3_months: ["Yanvar,Fevral,Mart,Aprel,May,Iyun,Iyul,Avgust,Sentabr,Oktabr,Noyabr,Dekabr",
