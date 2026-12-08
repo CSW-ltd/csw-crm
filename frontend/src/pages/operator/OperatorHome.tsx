@@ -13,6 +13,10 @@ import type { Appeal, CustomerListItem, District, RequestItem, WasteType } from 
 import { WASTE_TYPES } from "./OrderFields";
 import AddBusinessIcon from "@mui/icons-material/AddBusiness";
 import { useAppSelector } from "@/store";
+import PhoneIcon from "@mui/icons-material/PhoneInTalk";
+import ListIcon from "@mui/icons-material/ListAlt";
+import { SideNav, type SideNavItem } from "@/components/SideNav";
+import { usePersisted } from "@/hooks/usePersisted";
 
 /** Telefonning oxirgi 9 raqami (998 kodisiz) */
 const phoneDigits = (v: string) => { const d = v.replace(/\D/g, ""); return d.length >= 12 && d.startsWith("998") ? d.slice(3) : d; };
@@ -35,6 +39,8 @@ export function RequestChips({ r }: { r: Pick<RequestItem, "is_repeat" | "overdu
  * Call-center operatori: qo'ng'iroq → korxonani maxsus raqam bo'yicha topish → murojaat (telefon, chiqindi turi, kutib oluvchi)
  * yoki «Yangi korxona» (telefon, STIR, kutib oluvchi) — maxsus raqam SMS bilan korxonaga, murojaat yuridik bo'limga.
  */
+type OpSection = "call" | "requests" | "appeals";
+
 export function OperatorHome() {
   const { t, tErr } = useI18n();
   const me = useAppSelector((s) => s.auth.user);
@@ -51,6 +57,7 @@ export function OperatorHome() {
   const pgM = usePaged(mine);
   const pgA = usePaged(appeals);
   const [busy, setBusy] = useState(false);
+  const [sec, setSec] = usePersisted<OpSection>("op.section", "call");
   const myDistricts = districts.filter((d) => d.is_active && (me?.district_ids ?? []).includes(d.id));
 
   const loadMine = useCallback(async () => {
@@ -123,9 +130,20 @@ export function OperatorHome() {
   const ncValid = phoneDigits(nc.phone).length === 9 && /^\d{9}$/.test(nc.stir) && nc.contact_name.trim().length >= 2
     && (myDistricts.length <= 1 || nc.district_id !== "");
 
+  // Yagona sidebar (2026-12-09): admin'dagi kabi chap menyu — qo'ng'iroq, bugungi murojaatlar, yangi korxona arizalari
+  const items: SideNavItem<OpSection>[] = [
+    { id: "call", label: t("op_nav_call"), icon: <PhoneIcon fontSize="small" />, group: t("nav_g_calls"), testId: "op-tab-call" },
+    { id: "requests", label: t("my_requests_today"), icon: <ListIcon fontSize="small" />, group: t("nav_g_appeals"), testId: "op-tab-requests",
+      badge: mine.length ? [mine.length, "warning"] : undefined },
+    { id: "appeals", label: t("my_appeals"), icon: <AddBusinessIcon fontSize="small" />, group: t("nav_g_appeals"), testId: "op-tab-appeals",
+      badge: appeals.filter((a) => a.status === "new").length ? [appeals.filter((a) => a.status === "new").length, "warning"] : undefined },
+  ];
+  const go = (v: OpSection) => { setSec(v); if (v !== "call") reset(); };
+
   return (
-    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "minmax(0, 3fr) minmax(0, 2fr)" }, alignItems: "start" }}>
-      <Stack spacing={2}>
+    <SideNav items={items} value={sec} onPick={go} navId="op-nav">
+    <Box sx={{ maxWidth: 900 }}>
+      {sec === "call" && <Stack spacing={2}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
           <Typography variant="h5">{t("operator_title")}</Typography>
           <Button id="op-new-company" variant="contained" disableElevation startIcon={<AddBusinessIcon />} onClick={() => { reset(); setNewMode(true); }}
@@ -191,11 +209,11 @@ export function OperatorHome() {
             </Stack>
           </Stack>}
         </Paper>
-      </Stack>
+      </Stack>}
 
-      <Stack spacing={2}>
+      {sec === "requests" && <Stack spacing={2}>
+        <Typography variant="h5">{t("my_requests_today")}</Typography>
         <Paper variant="outlined" sx={{ p: 2 }}>
-          <Typography variant="subtitle1" fontWeight={600} gutterBottom>{t("my_requests_today")}</Typography>
           {!mine.length && <Typography color="text.secondary">—</Typography>}
           <Stack spacing={1} id="op-my-requests">
             {pgM.rows.map((r) => (
@@ -216,8 +234,11 @@ export function OperatorHome() {
             ))}
           </Stack>{pgM.pager}
         </Paper>
+      </Stack>}
+
+      {sec === "appeals" && <Stack spacing={2}>
+        <Typography variant="h5">{t("my_appeals")}</Typography>
         <Paper variant="outlined" sx={{ p: 2 }}>
-          <Typography variant="subtitle1" fontWeight={600} gutterBottom>{t("my_appeals")}</Typography>
           {!appeals.length && <Typography color="text.secondary">—</Typography>}
           <Stack spacing={1} id="op-my-appeals">
             {pgA.rows.map((a) => (
@@ -235,7 +256,8 @@ export function OperatorHome() {
             ))}
           </Stack>{pgA.pager}
         </Paper>
-      </Stack>
+      </Stack>}
     </Box>
+    </SideNav>
   );
 }

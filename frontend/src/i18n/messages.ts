@@ -1757,6 +1757,11 @@ export const MESSAGES = {
   nav_g_finance: ["Moliya", "Финансы", "Finance"],
   nav_g_ref: ["Ma'lumotnoma", "Справочники", "Reference"],
   nav_g_system: ["Tizim", "Система", "System"],
+  nav_g_appeals: ["Murojaatlar", "Обращения", "Requests"],
+  nav_g_plans: ["Jadval va hisoblar", "Графики и отчёты", "Schedules & reports"],
+  nav_g_map: ["Xarita", "Карта", "Map"],
+  nav_g_calls: ["Qo'ng'iroqlar", "Звонки", "Calls"],
+  op_nav_call: ["Qo'ng'iroq qabul qilish", "Приём звонка", "Take a call"],
   // GPS nazorat — tumanlar solishtiruvi (PR-G3)
   tab_gpswatch: ["GPS nazorat", "GPS-контроль", "GPS control"],
   gw_title: ["Tumanlar bo'yicha MFY qamrovi", "Покрытие МФЙ по районам", "Mahalla coverage by district"],

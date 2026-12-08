@@ -48,17 +48,17 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
 };
 type GpsSection = "cov" | "alerts" | "red" | "yellow" | "schedule" | "obj" | "tex" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
-const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; divider?: boolean }[] = [
-  { id: "cov", label: "cov_title", icon: <CoverageIcon fontSize="small" /> },
-  { id: "alerts", label: "gps_tab_alerts", icon: <AlertsIcon fontSize="small" /> },
-  { id: "red", label: "gps_tab_red", icon: <RedIcon fontSize="small" />, divider: true },
-  { id: "yellow", label: "gps_tab_yellow", icon: <YellowIcon fontSize="small" /> },
-  { id: "schedule", label: "gps_tab_schedule", icon: <ScheduleIcon fontSize="small" />, divider: true },
-  { id: "obj", label: "obj_title", icon: <ObjectsIcon fontSize="small" /> },
-  { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" /> },
-  { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, divider: true },
-  { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" /> },
-  { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" /> },
+const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
+  { id: "cov", label: "cov_title", icon: <CoverageIcon fontSize="small" />, group: "nav_g_control" },
+  { id: "alerts", label: "gps_tab_alerts", icon: <AlertsIcon fontSize="small" />, group: "nav_g_control" },
+  { id: "red", label: "gps_tab_red", icon: <RedIcon fontSize="small" />, group: "nav_g_appeals" },
+  { id: "yellow", label: "gps_tab_yellow", icon: <YellowIcon fontSize="small" />, group: "nav_g_appeals" },
+  { id: "schedule", label: "gps_tab_schedule", icon: <ScheduleIcon fontSize="small" />, group: "nav_g_plans" },
+  { id: "obj", label: "obj_title", icon: <ObjectsIcon fontSize="small" />, group: "nav_g_plans" },
+  { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" />, group: "nav_g_plans" },
+  { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, group: "nav_g_map" },
+  { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
+  { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" />, group: "nav_g_map" },
 ];
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
@@ -161,7 +161,7 @@ export function GpsHome() {
 
   const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { alerts: [alertOpen, "error"], red: [red.length, "error"],
     yellow: [yellow.length, "warning"], locations: [locCount, "warning"] };
-  const items: SideNavItem<GpsSection>[] = NAV.map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, divider: n.divider, badge: badge[n.id],
+  const items: SideNavItem<GpsSection>[] = NAV.map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
     testId: `gps-tab-${n.id}` }));
 
   return (

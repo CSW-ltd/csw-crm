@@ -103,7 +103,7 @@ export function AdminHome() {
 
   if (!tabs.length) return <Alert severity="info">{t("no_panels")}</Alert>;
   return (
-    <SideNav items={items} value={tab} onPick={pick} showGroups={tabs.length > 6} navId="admin-nav">
+    <SideNav items={items} value={tab} onPick={pick} navId="admin-nav">
     <Stack spacing={2}>
       <Stack direction="row" alignItems="center" spacing={2} useFlexGap flexWrap="wrap">
         <Typography variant="h5" sx={{ flex: 1 }}>{tab ? t(`tab_${tab}`) : ""}

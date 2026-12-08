@@ -65,8 +65,8 @@ export function SideNavButton() {
 export interface SideNavItem<T extends string> { id: T; label: string; icon: ReactNode; group?: string; divider?: boolean;
   badge?: [number, "error" | "warning"]; testId?: string }
 
-/** Menyu + kontent tartibi. groups — guruh sarlavhalari (bo'limlar 6 tadan ko'p bo'lsa chaqiruvchi beradi). */
-export function SideNav<T extends string>({ items, value, onPick, showGroups = false, navId, children }: {
+/** Menyu + kontent tartibi — barcha portallar uchun yagona dizayn (2026-12-09): guruh sarlavhalari (item.group), yig'iladi, belgi-raqamlar. */
+export function SideNav<T extends string>({ items, value, onPick, showGroups = true, navId, children }: {
   items: SideNavItem<T>[]; value: T | undefined; onPick: (v: T) => void; showGroups?: boolean; navId?: string; children: ReactNode }) {
   const c = useContext(SideNavCtx);
   const theme = useTheme();
