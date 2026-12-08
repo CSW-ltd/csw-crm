@@ -26,7 +26,8 @@ async def search(db: AsyncSession, *, district_id: int | None, q: str | None, in
     if q and q.strip():
         text = q.strip()
         digits = phone_digits(text)
-        like = [Customer.name_key.contains(key(text)), Customer.fixed_no == text.upper(), Customer.code == text.upper()]
+        like = [Customer.name_key.contains(key(text)), func.lower(Customer.brand).contains(text.lower()), Customer.fixed_no == text.upper(),
+                Customer.code == text.upper()]
         if re.fullmatch(r"[A-Za-z]{3}\d{2}", text):  # maxsus raqam (KTR47) — faqat aniq moslik
             like, digits = [Customer.code == text.upper()], ""
         if digits:

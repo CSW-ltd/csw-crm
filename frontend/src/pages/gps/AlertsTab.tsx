@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Box, Button, CircularProgress, Link, Paper, Stack, TextField, Typography } from "@mui/material";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
@@ -38,6 +39,7 @@ export function AlertsTab({ district, title, canAck, onGo, compact, day: fixedDa
 
   const acked = (x: GpsAlertItem) => setData((d) => d && { ...d, items: [...d.items.filter((i) => i.id !== x.id), x],
     open: d.items.filter((i) => i.id !== x.id && i.active && !i.ack).length });
+  const pg = usePaged(data?.items);
 
   return (
     <Paper variant="outlined" sx={{ p: compact ? 1.5 : 2, ...(compact ? { maxHeight: 560, overflow: "auto" } : {}) }} data-alerts={district}>
@@ -49,7 +51,7 @@ export function AlertsTab({ district, title, canAck, onGo, compact, day: fixedDa
       </Stack>
       {!data ? <CircularProgress size={24} /> : data.items.length === 0
         ? <Typography color="text.secondary">{t("al_none")}</Typography>
-        : <Stack spacing={1}>{data.items.map((x) => <AlertRow key={x.id} x={x} canAck={canAck} onAcked={acked} onGo={onGo} fail={fail} />)}</Stack>}
+        : <><Stack spacing={1}>{pg.rows.map((x) => <AlertRow key={x.id} x={x} canAck={canAck} onAcked={acked} onGo={onGo} fail={fail} />)}</Stack>{pg.pager}</>}
       {!compact && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>{t("al_hint")}</Typography>}
     </Paper>
   );

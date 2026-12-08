@@ -73,7 +73,7 @@ async def test_full_flow(world, client_factory, sessionmaker):
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
     dx = await legal.get(f"/api/v1/contracts/{ct['id']}/document", params={"format": "docx"})
     text = "\n".join(p.text for p in Document(io.BytesIO(dx.content)).paragraphs)
-    assert "OMMAVIY SHARTNOMA" in text and "Sakkiz million" in text and REQ["cadastre"] in text
+    assert "Шартнома №" in text and "OMMAVIY" not in text and "Sakkiz million" in text and REQ["cadastre"] in text  # D1: yagona shablon
     # B2: elektron — to'g'ridan «imzolandi» yo'q; avval buxgalter tekshiruvi
     r = await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"sign_method": "electronic"})
     assert r.json()["error"]["code"] == "use_review"
@@ -187,3 +187,40 @@ async def test_draft_delete_and_scope(world, client_factory):
     dx = await legal.get(f"/api/v1/contracts/{ct['id']}/document", params={"format": "docx"})
     text = "\n".join(p.text for p in Document(io.BytesIO(dx.content)).paragraphs)
     assert "Шартнома №" in text and "Sakkiz million" in text and "11.5." in text and "mulk huquqi asosida tegishli" in text
+
+
+async def test_brand_name(world, client_factory):
+    """D1: brend nomi ixtiyoriy — korxonada saqlanadi, qidiruvda topiladi, shartnoma matnida yuridik nomdan keyin qavsda."""
+    legal = await client_factory("legal")
+    cid = await _new_customer(legal, world)
+    ct = (await legal.post("/api/v1/contracts", json=body(cid, requisites={**REQ, "brand": "  Lazzat  "}))).json()
+    assert ct["customer"]["brand"] == "Lazzat"
+    assert [x["id"] for x in (await legal.get("/api/v1/contracts", params={"q": "lazz"})).json()["items"]] == [ct["id"]]
+    assert (await legal.get("/api/v1/customers", params={"q": "Lazzat"})).json()["items"][0]["brand"] == "Lazzat"
+    dx = await legal.get(f"/api/v1/contracts/{ct['id']}/document", params={"format": "docx"})
+    text = "\n".join(p.text for p in Document(io.BytesIO(dx.content)).paragraphs)
+    assert "\"Yangi Test\" MChJ («Lazzat»)" in text
+    r = await legal.post("/api/v1/customers", json={"name": "Boshqa Test MChJ", "district_id": world["districts"]["a"]})
+    ct2 = (await legal.post("/api/v1/contracts", json=body(r.json()["id"], requisites={**REQ, "stir": "309111444"}))).json()
+    assert ct2["customer"]["brand"] is None
+
+
+async def test_list_counts_and_filters(world, client_factory):
+    """D1: sahifalash (limit/offset), holatlar soni (cheklovsiz), manba va imzo usuli filtrlari."""
+    legal = await client_factory("legal")
+    ids = []
+    for i in range(3):
+        r = await legal.post("/api/v1/customers", json={"name": f"Sahifa {i} MChJ", "district_id": world["districts"]["a"]})
+        ids.append((await legal.post("/api/v1/contracts", json=body(r.json()["id"], requisites={**REQ, "stir": f"30922200{i}"},
+                                                                     sign_method="paper" if i else "electronic"))).json()["id"])
+    c = (await legal.get("/api/v1/contracts/counts")).json()
+    assert c["draft"] == 3 and c["all"] == sum(v for k, v in c.items() if k != "all")
+    p1 = (await legal.get("/api/v1/contracts", params={"status": "draft", "limit": 2, "offset": 0})).json()
+    p2 = (await legal.get("/api/v1/contracts", params={"status": "draft", "limit": 2, "offset": 2})).json()
+    assert p1["total"] == p2["total"] == 3 and len(p1["items"]) == 2 and len(p2["items"]) == 1
+    assert {x["id"] for x in p1["items"] + p2["items"]} == set(ids)
+    assert (await legal.get("/api/v1/contracts/counts", params={"sign": "paper", "source": "flow"})).json()["draft"] == 2
+    el = (await legal.get("/api/v1/contracts", params={"sign": "electronic", "status": "draft"})).json()
+    assert [x["id"] for x in el["items"]] == [ids[0]]
+    assert (await legal.get("/api/v1/contracts/counts", params={"source": "existing"})).json().get("draft", 0) == 0
+    assert (await legal.get("/api/v1/contracts", params={"sign": "x"})).status_code == 422

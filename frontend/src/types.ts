@@ -87,6 +87,7 @@ export interface Customer {
   code: string | null;
   stir: string | null;
   name: string;
+  brand?: string | null;
   director: string | null;
   phone: string | null;
   address: string | null;
@@ -396,7 +397,7 @@ export interface ProviderReq { id: number; name: string; code: string; region_id
 
 /** «Yangi shartnoma» jarayoni */
 export type ContractStatus = "draft" | "review" | "ready" | "sent" | "signed" | "returned" | "approved";
-export interface Requisites { name: string; stir: string | null; director: string | null; phone: string | null; legal_address: string | null;
+export interface Requisites { name: string; brand?: string | null; stir: string | null; director: string | null; phone: string | null; legal_address: string | null;
   address: string | null; bank: string | null; mfo: string | null; account: string | null; oked: string | null; cadastre: string | null;
   is_rented?: boolean; lat?: number | null; lng?: number | null; geofence?: Geofence | null }
 
@@ -422,6 +423,8 @@ export interface ContractDraft { customer_id: number; requisites: Requisites; ty
 export interface ContractCheck { ok: boolean; errors: { field: string; code: string }[];
   totals: { qty: number; unit: string; net: number; vat: number; total: number; words: string; price?: number | null; tariff?: number | null } }
 export interface ContractEventItem { action: string; comment: string | null; at: string; actor: string | null }
+/** D1: shartnomalar ro'yxati filtrlari. */
+export interface ContractListQuery { q?: string; district_id?: number; sign?: "electronic" | "paper"; source?: "flow" | "existing" }
 export interface ContractItem { id: number; number: string | null; platform: string | null; platform_id: string | null; display_number: string;
   status: ContractStatus; type: ContractType; price: number | null; annual_volume: number | null; annual_trips: number | null;
   valid_from: string; valid_to: string; signed_on: string | null; place: string | null; sign_method: "electronic" | "paper" | null;
@@ -586,6 +589,6 @@ export interface TexReport { day: string; district_id: number; rows: TexRow[]; f
 // --- Shartnoma shablonlari (B1) ---
 export type TplBlock = [string, ...unknown[]];
 export interface TplVersionMeta { id: number; version: number; active: boolean; note: string | null; by: string | null; at: string; contracts: number }
-export interface TplItem { id: number; name: string; kind: "main" | "amendment"; provider_id: number | null; provider: string | null; versions: TplVersionMeta[] }
+export interface TplItem { id: number; name: string; kind: "main" | "amendment"; provider_id: number | null; provider: string | null; archived?: boolean; versions: TplVersionMeta[] }
 export interface TplList { templates: TplItem[]; placeholders: string[]; sample: Record<string, string> }
 export interface TplVersion { id: number; template_id: number; version: number; active: boolean; note: string | null; blocks: TplBlock[] }

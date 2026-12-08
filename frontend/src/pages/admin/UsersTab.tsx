@@ -5,6 +5,7 @@ import { adminApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { PasswordField } from "@/components/PasswordField";
 import { useCan } from "@/hooks/useCan";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { confirmDialog, toast } from "@/lib/alerts";
@@ -48,6 +49,7 @@ export function UsersTab({ districts }: RefData) {
     (!role || u.role === role) && (!district || u.district_ids.includes(district)) &&
     (!q || `${u.username} ${u.full_name} ${u.phone ?? ""}`.toLowerCase().includes(q.toLowerCase()))), [users, role, district, q]);
 
+  const pg = usePaged(shown);
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
     try { await fn(); if (ok) toast(ok); await load(); return true; }
@@ -107,7 +109,7 @@ export function UsersTab({ districts }: RefData) {
             <TableCell>{t("district")}</TableCell><TableCell>{t("status")}</TableCell><TableCell />
           </TableRow></TableHead>
           <TableBody>
-            {shown.map((u) => (
+            {pg.rows.map((u) => (
               <TableRow key={u.id} data-username={u.username} sx={{ opacity: u.is_active || u.approval_status === "pending" ? 1 : 0.55 }}>
                 <TableCell sx={{ fontFamily: "monospace" }}>{u.username}</TableCell>
                 <TableCell>{u.full_name}{u.phone && <><br /><small>{u.phone}</small></>}</TableCell>
@@ -146,7 +148,7 @@ export function UsersTab({ districts }: RefData) {
             ))}
           </TableBody>
         </Table>
-      </TableContainer>
+      </TableContainer>{pg.pager}
 
       <Dialog open={!!form} onClose={() => setForm(null)} fullWidth maxWidth="sm">
         <DialogTitle>{form?.id ? t("edit") : t("new_user")}</DialogTitle>

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Chip, FormControlLabel, MenuItem, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead,
-  TablePagination, TableRow, TextField, Typography } from "@mui/material";
+  TableRow, TextField, Typography } from "@mui/material";
 import { customersApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { PAGE, Pager } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { useCan } from "@/hooks/useCan";
@@ -41,7 +42,7 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
   const [incomplete, setIncomplete] = useState(false);
   const [loc, setLoc] = useState<LocationStatus | "">("");
   const [page, setPage] = useState(0);
-  const [rows, setRows] = useState(25);
+  const rows = PAGE;
   const [openId, setOpenId] = useState<number | "new" | null>(null);
   const [importOpen, setImportOpen] = useState(false);
 
@@ -94,7 +95,7 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
               <TableRow key={c.id} hover sx={{ cursor: "pointer" }} onClick={() => setOpenId(c.id)}>
                 <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>{c.fixed_no}</TableCell>
                 <TableCell>
-                  <Typography variant="body2" fontWeight={600}>{c.name}</Typography>
+                  <Typography variant="body2" fontWeight={600}>{c.name}{c.brand ? ` («${c.brand}»)` : ""}</Typography>
                   <Typography variant="caption" color="text.secondary">{[c.activity_type, c.address].filter(Boolean).join(" · ") || "—"}</Typography>
                 </TableCell>
                 <TableCell>{districtLabel(districts, c.district_id)}</TableCell>
@@ -108,9 +109,7 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
           </TableBody>
         </Table>
       </TableContainer>
-      <TablePagination component="div" count={total} page={page} rowsPerPage={rows} rowsPerPageOptions={[25, 50, 100]}
-        onPageChange={(_, p) => setPage(p)} onRowsPerPageChange={(e) => { setRows(Number(e.target.value)); setPage(0); }}
-        labelRowsPerPage="" labelDisplayedRows={({ from, to, count }) => `${from}–${to} / ${count}`} />
+      <Pager total={total} page={page} onPage={setPage} />
 
       {openId !== null && <CustomerDialog id={openId} districts={districts} onClose={() => setOpenId(null)}
         onChanged={(id) => { load(); if (openId === "new") setOpenId(id); }} />}

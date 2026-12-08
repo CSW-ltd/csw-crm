@@ -6,6 +6,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { accountingApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -74,6 +75,7 @@ export function CompanyPage() {
   const [b, setB] = useState<Range>(preset("this_month"));
   const [cmp, setCmp] = useState<CompanyCompare | null>(null);
   const [green, setGreen] = useState<{ items: GreenItem[]; total_m3: number; count: number; customer: CompanyCompare["customer"] } | null>(null);
+  const pgG = usePaged(green?.items);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
 
   useEffect(() => {
@@ -175,7 +177,7 @@ export function CompanyPage() {
               <TableCell>{t("waste_type")}</TableCell><TableCell>{t("vehicle")}</TableCell><TableCell>{t("rq_driver")}</TableCell>
               <TableCell>{t("cp_closed")}</TableCell><TableCell align="right">{t("cp_amount")}</TableCell>
             </TableRow></TableHead>
-            <TableBody>{green.items.map((g) => (
+            <TableBody>{pgG.rows.map((g) => (
               <TableRow key={g.id} data-green={g.number}>
                 <TableCell sx={{ whiteSpace: "nowrap" }}>{g.day}</TableCell><TableCell>{g.number}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{fmtM3(g.volume_m3)}</TableCell>
@@ -187,7 +189,7 @@ export function CompanyPage() {
                 <TableCell align="right">{fmtM3(green.total_m3)}</TableCell><TableCell colSpan={5} /></TableRow>
             </TableBody>
           </Table>
-        </TableContainer>}
+        </TableContainer>}{pgG.pager}
       </Paper>)}
     </Stack>
   );

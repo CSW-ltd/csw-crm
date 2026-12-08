@@ -115,12 +115,24 @@ async def save_draft(contract_id: int, body: svc.ContractDraftIn, user: User = L
     return svc.out(await svc.save_draft(db, user, contract_id, body), with_events=True)
 
 
+SIGN = Query(None, pattern="^(electronic|paper)$")
+SOURCE = Query(None, pattern="^(flow|manual|import|existing)$")
+
+
 @router.get("")
-async def search(status: str | None = Query(None, max_length=40), q: str | None = Query(None, max_length=100), district_id: int | None = None,
+async def search(status: str | None = Query(None, max_length=60), q: str | None = Query(None, max_length=100), district_id: int | None = None,
+                 sign: str | None = SIGN, source: str | None = SOURCE,
                  limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
-    rows, total = await svc.search(db, user, status, q, district_id, limit, offset)
+    rows, total = await svc.search(db, user, status, q, district_id, limit, offset, sign, source)
     used = await svc.used_m3(db, rows)
     return {"items": [svc.out(c, used.get(c.id)) for c in rows], "total": total}
+
+
+@router.get("/counts")
+async def counts(q: str | None = Query(None, max_length=100), district_id: int | None = None, sign: str | None = SIGN, source: str | None = SOURCE,
+                 user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """D1: holatlar bo'yicha sonlar (joriy filtrlar bilan)."""
+    return await svc.counts(db, user, q, district_id, sign, source)
 
 
 @router.get("/{contract_id}")

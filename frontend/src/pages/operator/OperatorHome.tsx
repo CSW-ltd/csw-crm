@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, Chip, List, ListItemButton, ListItemText, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { adminApi, appealsApi, customersApi, requestsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { StageChip } from "@/components/Stage";
 import type { MessageKey } from "@/i18n/messages";
@@ -47,6 +48,8 @@ export function OperatorHome() {
   const [districts, setDistricts] = useState<District[]>([]);
   const [mine, setMine] = useState<RequestItem[]>([]);
   const [appeals, setAppeals] = useState<Appeal[]>([]);
+  const pgM = usePaged(mine);
+  const pgA = usePaged(appeals);
   const [busy, setBusy] = useState(false);
   const myDistricts = districts.filter((d) => d.is_active && (me?.district_ids ?? []).includes(d.id));
 
@@ -195,7 +198,7 @@ export function OperatorHome() {
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>{t("my_requests_today")}</Typography>
           {!mine.length && <Typography color="text.secondary">—</Typography>}
           <Stack spacing={1} id="op-my-requests">
-            {mine.map((r) => (
+            {pgM.rows.map((r) => (
               <Box key={r.id} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.25 }}>
                 <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                   <Typography fontWeight={600} sx={{ fontVariantNumeric: "tabular-nums" }}>{r.number}</Typography>
@@ -211,13 +214,13 @@ export function OperatorHome() {
                 </Stack>
               </Box>
             ))}
-          </Stack>
+          </Stack>{pgM.pager}
         </Paper>
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>{t("my_appeals")}</Typography>
           {!appeals.length && <Typography color="text.secondary">—</Typography>}
           <Stack spacing={1} id="op-my-appeals">
-            {appeals.map((a) => (
+            {pgA.rows.map((a) => (
               <Box key={a.id} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.25 }}>
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Typography fontWeight={600}>{a.number}</Typography>
@@ -230,7 +233,7 @@ export function OperatorHome() {
                 {a.reject_reason && <Typography variant="caption" color="error">{a.reject_reason}</Typography>}
               </Box>
             ))}
-          </Stack>
+          </Stack>{pgA.pager}
         </Paper>
       </Stack>
     </Box>

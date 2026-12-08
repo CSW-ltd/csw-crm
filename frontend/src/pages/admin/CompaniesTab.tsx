@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { accountingApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { STAGE } from "@/components/Stage";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
@@ -43,6 +44,7 @@ export function CompaniesTab({ districts, districtId, showDistrict, hidePanel, b
     return [...list].sort((a, b) => m * (k === "name" || k === "code"
       ? String(a[k] ?? "").localeCompare(String(b[k] ?? ""), "uz") : (a[k] as number) - (b[k] as number)));
   }, [data, q, sort]);
+  const pg = usePaged(rows);
   const head = (k: Key, label: string, right = false) => (
     <TableCell align={right ? "right" : "left"} sortDirection={sort.key === k ? sort.dir : false}>
       <TableSortLabel data-sort={k} active={sort.key === k} direction={sort.key === k ? sort.dir : "asc"}
@@ -79,7 +81,7 @@ export function CompaniesTab({ districts, districtId, showDistrict, hidePanel, b
               {head("credit", t("cmp_credit"), true)}{head("volume_m3", t("cmp_volume"), true)}
             </TableRow></TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {pg.rows.map((r) => (
                 <TableRow key={r.customer_id} hover data-row={r.code}>
                   <TableCell><Link component="button" onClick={() => go(r, "debit")} underline="hover" sx={{ color: "inherit", textAlign: "left" }}>{r.name}</Link></TableCell>
                   <TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>
@@ -98,7 +100,7 @@ export function CompaniesTab({ districts, districtId, showDistrict, hidePanel, b
               </TableRow>}
             </TableBody>
           </Table>
-        </TableContainer>
+        </TableContainer>{pg.pager}
         <Box sx={{ mt: 1 }}><Typography variant="caption" color="text.secondary">{t("cmp_note")}</Typography></Box>
       </Paper>
     </Stack>

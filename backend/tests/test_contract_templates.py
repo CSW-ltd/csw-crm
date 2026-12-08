@@ -33,29 +33,37 @@ async def test_v1_equals_legacy(world, sessionmaker):
 
 
 async def test_versions_lock_and_editor(world, client_factory, sessionmaker):
+    """D1: respublika bo'yicha yagona «Standart» shablon; viloyat («Ommaviy») shabloni arxivda — unda qulflangan shartnoma o'zgarmaydi."""
     admin, legal = await client_factory("admin"), await client_factory("legal")
     assert (await legal.get("/api/v1/admin/contract-templates")).status_code == 403
     async with sessionmaker() as db:
         bte, btk = [(await db.execute(select(Provider.id).where(Provider.code == c))).scalar() for c in ("BTE", "BTK")]
     d = (await admin.get("/api/v1/admin/contract-templates")).json()
-    assert [(t["name"], t["provider_id"]) for t in d["templates"]] == [("Standart shartnoma", None), ("Ommaviy shartnoma", bte)]
-    std = next(t for t in d["templates"] if t["provider_id"] == bte)  # Asaka (Andijon) — ommaviy shablon
-    v1 = std["versions"][0]
+    assert [(t["name"], t["provider_id"], t["archived"]) for t in d["templates"]] == [("Standart shartnoma", None, False),
+                                                                                     ("Ommaviy shartnoma", bte, True)]
+    std = next(t for t in d["templates"] if t["provider_id"] is None)
+    omm = next(t for t in d["templates"] if t["provider_id"] == bte)  # Asaka (Andijon) — arxivdagi ommaviy shablon
+    v1, o1 = std["versions"][0], omm["versions"][0]
     assert (std["kind"], v1["version"], v1["active"]) == ("main", 1, True)
     assert "customer_name" in d["placeholders"] and "cadastre_clause" in d["placeholders"]
-    # imzolangan shartnoma — 1-versiyada qulflangan; yangi loyiha
+    # eski imzolangan shartnoma — ommaviy 1-versiyada qulflangan; yangi loyiha (Andijonda ham) — Standart
     today = date.today()
     async with sessionmaker() as db:
-        await db.execute(update(Contract).where(Contract.customer_id == world["customer"].id).values(template_version_id=v1["id"]))
+        await db.execute(update(Contract).where(Contract.customer_id == world["customer"].id).values(template_version_id=o1["id"]))
         draft = Contract(customer_id=world["customer"].id, number="SH-T/9", type=ContractType.monthly, status="draft",
                          valid_from=today + timedelta(days=400), valid_to=today + timedelta(days=700), created_by_id=world["users"]["legal"])
         db.add(draft)
         await db.commit()
         old_id = (await db.execute(select(Contract.id).where(Contract.number == "SH-2026/0001"))).scalar()
         draft_id = draft.id
+        assert (await contract_tpl.active_version(db, bte)).id == v1["id"]
 
     blocks = (await admin.get(f"/api/v1/admin/contract-templates/versions/{v1['id']}")).json()["blocks"]
-    assert blocks[0] == ["title", "OMMAVIY SHARTNOMA № {number}"]
+    assert blocks[0] == ["title", "Шартнома"]
+    # arxivdagi shablon tahrirlanmaydi, faollashtirilmaydi
+    r = await admin.post(f"/api/v1/admin/contract-templates/{omm['id']}/versions", json={"blocks": blocks})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "template_archived"
+    assert (await admin.post(f"/api/v1/admin/contract-templates/{omm['id']}/versions/{o1['id']}/activate")).status_code == 409
     # tekshiruv
     bad = [["title", "Yangi {nomalum_kalit}"]] + blocks[1:]
     r = await admin.post(f"/api/v1/admin/contract-templates/{std['id']}/versions", json={"blocks": bad})
@@ -69,10 +77,10 @@ async def test_versions_lock_and_editor(world, client_factory, sessionmaker):
     doc = lambda cid: legal.get(f"/api/v1/contracts/{cid}/document", params={"format": "docx"})  # noqa: E731
     assert "YANGI SHARTNOMA SH-T/9" in _text((await doc(draft_id)).content)            # loyiha — faol (2-) versiya
     old = _text((await doc(old_id)).content)
-    assert "YANGI SHARTNOMA" not in old and "OMMAVIY SHARTNOMA № SH-2026/0001" in old  # qulflangan — 1-versiya
+    assert "YANGI SHARTNOMA" not in old and "OMMAVIY SHARTNOMA № SH-2026/0001" in old  # qulflangan — arxivdagi ommaviy
     d = (await admin.get("/api/v1/admin/contract-templates")).json()
-    std = next(t for t in d["templates"] if t["provider_id"] == bte)
-    assert [(v["version"], v["active"], v["contracts"]) for v in std["versions"]] == [(2, True, 0), (1, False, 1)]
+    std = next(t for t in d["templates"] if t["provider_id"] is None)
+    assert [(v["version"], v["active"], v["contracts"]) for v in std["versions"]] == [(2, True, 0), (1, False, 0)]
     # 1-versiyani qayta faollashtirish
     assert (await admin.post(f"/api/v1/admin/contract-templates/{std['id']}/versions/{v1['id']}/activate")).status_code == 204
     assert "YANGI SHARTNOMA" not in _text((await doc(draft_id)).content)
@@ -82,16 +90,17 @@ async def test_versions_lock_and_editor(world, client_factory, sessionmaker):
         await contract_tpl.lock(db, c, bte)
         await db.commit()
         assert c.template_version_id == v1["id"]
-    # ko'rib chiqish (PDF, namuna ma'lumot) va yangi shablon (viloyat uchun nusxa)
+    # ko'rib chiqish (PDF, namuna ma'lumot); viloyat shabloni yaratilmaydi, respublika qo'shimcha shartnoma shabloni — mumkin
     p = await admin.post("/api/v1/admin/contract-templates/preview", json={"blocks": new})
     assert p.status_code == 200 and p.content[:4] == b"%PDF"
-    pid = btk  # Surxondaryo — standart shablondan foydalanadi, alohidasi yo'q
+    r = await admin.post("/api/v1/admin/contract-templates", json={"provider_id": btk, "kind": "main", "name": "Viloyat shabloni"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "single_template"
     async with sessionmaker() as db:
         n = (await db.execute(select(ContractTemplateVersion))).scalars().all()
-    r = await admin.post("/api/v1/admin/contract-templates", json={"provider_id": pid, "kind": "main", "name": "Viloyat shabloni"})
+    r = await admin.post("/api/v1/admin/contract-templates", json={"provider_id": None, "kind": "amendment", "name": "Qo'shimcha"})
     assert r.status_code == 200
-    assert (await admin.post("/api/v1/admin/contract-templates", json={"provider_id": pid, "kind": "main", "name": "Takror"})).status_code == 409
+    assert (await admin.post("/api/v1/admin/contract-templates", json={"provider_id": None, "kind": "amendment", "name": "Takror"})).status_code == 409
     async with sessionmaker() as db:
         assert len((await db.execute(select(ContractTemplateVersion))).scalars().all()) == len(n) + 1
-        v = await contract_tpl.active_version(db, pid)
+        v = await contract_tpl.active_version(db, btk, "amendment")
         assert v.version == 1 and contract_tpl.blocks_of(v)[0] == ["title", "Шартнома"]  # faol standart versiyadan nusxa

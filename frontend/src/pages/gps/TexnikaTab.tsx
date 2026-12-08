@@ -5,6 +5,7 @@ import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { TexReport, TexRow } from "@/types";
@@ -45,6 +46,7 @@ export function TexnikaTab({ district, title }: { district: number; title?: stri
   }, [day, load]);
 
   const rows = data?.rows ?? [];
+  const pg = usePaged(rows);
   const lines = useMemo(() => {
     const seg = new Map((data?.timeline ?? []).map((x) => [x.vehicle_id, x.segs]));
     let ls = rows.filter((r) => r.went).map((r) => ({ r, segs: seg.get(r.vehicle_id) ?? [] }));
@@ -148,7 +150,7 @@ export function TexnikaTab({ district, title }: { district: number; title?: stri
                 "65–75", "76–90", "91+", t("tex_c_since"), t("tex_c_days"), t("tex_c_note")].map((h, i) =>
                 <TableCell key={i} sx={i < 2 ? { position: "sticky", left: i ? 40 : 0, zIndex: 3 } : undefined}>{h}</TableCell>)}
             </TableRow></TableHead>
-            <TableBody>{rows.map((r, n) => {
+            <TableBody>{pg.rows.map((r, k) => { const n = pg.page * 10 + k;
               const v = r.v, w = r.went && r.has_gps;
               return <TableRow key={r.vehicle_id} hover data-tex-row={r.plate} data-went={r.went || undefined}
                 sx={{ "& td": { bgcolor: "background.paper", backgroundImage: r.idle ? `linear-gradient(${alpha(IDLE, 0.08)}, ${alpha(IDLE, 0.08)})` : "none" } }}>
@@ -178,7 +180,7 @@ export function TexnikaTab({ district, title }: { district: number; title?: stri
               </TableRow>;
             })}</TableBody>
           </Table>
-        </TableContainer>
+        </TableContainer>{pg.pager}
       </>}
       {idleEdit && <IdleDialog row={idleEdit} onClose={() => setIdleEdit(null)} onSave={async (d) => {
         try { await gpsApi.setIdle(idleEdit.vehicle_id, d, district); setIdleEdit(null); toast(t("saved")); await load(); } catch (e) { fail(e); }

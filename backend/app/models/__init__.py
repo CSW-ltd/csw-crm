@@ -182,6 +182,7 @@ class Customer(TimestampMixin, Base):
     stir: Mapped[str | None] = mapped_column(String(9), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     name_key: Mapped[str] = mapped_column(String(200))  # birlashtirish uchun normallashtirilgan nom
+    brand: Mapped[str | None] = mapped_column(String(150))  # D1: ko'chadagi (brend) nomi, ixtiyoriy
     activity_type: Mapped[str | None] = mapped_column(String(100))
     director: Mapped[str | None] = mapped_column(String(150))
     phone: Mapped[str | None] = mapped_column(String(30))

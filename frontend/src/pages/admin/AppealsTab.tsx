@@ -3,6 +3,7 @@ import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, M
 import { appealsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -20,6 +21,7 @@ export function AppealsTab({ districts }: RefData) {
   const can = useCan();
   const [status, setStatus] = usePersisted<"new" | "accepted" | "rejected" | "">("appeals.status", "new");
   const [items, setItems] = useState<Appeal[]>([]);
+  const pg = usePaged(items);
   const [rejecting, setRejecting] = useState<Appeal | null>(null);
   const [contractFor, setContractFor] = useState<Appeal | null>(null);
 
@@ -43,7 +45,7 @@ export function AppealsTab({ districts }: RefData) {
       </Stack>
       {!items.length && <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>{t("appeals_empty")}</Typography>}
       <Stack spacing={1.5} id="appeals-list">
-        {items.map((a) => (
+        {pg.rows.map((a) => (
           <Box key={a.id} data-appeal={a.number} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5,
             display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr auto" }, gap: 1, alignItems: "center" }}>
             <Box>
@@ -68,7 +70,7 @@ export function AppealsTab({ districts }: RefData) {
             </Stack>
           </Box>
         ))}
-      </Stack>
+      </Stack>{pg.pager}
       {rejecting && <RejectDialog appeal={rejecting} onClose={() => setRejecting(null)}
         onDone={() => { toast(t("saved")); setRejecting(null); load(); }} onError={(e) => toast(tErr(errorCode(e), errorMessage(e)), "error")} />}
       {contractFor && <ContractWizard districts={districts} appeal={contractFor} onClose={() => { setContractFor(null); load().catch(() => undefined); }}

@@ -10,6 +10,7 @@ import { OrderPaperDialog } from "@/components/OrderPaper";
 import { STAGE, useNow } from "@/components/Stage";
 import { GreenCard, RedCard, YellowCard } from "@/components/StageCards";
 import { useCan } from "@/hooks/useCan";
+import { PAGE, Pager } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
@@ -40,20 +41,21 @@ export function MurojaatBoard({ districts }: RefData) {
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<RequestItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [limit, setLimit] = useState(60);
+  const [page, setPage] = useState(0);
   const [open, setOpen] = useState<number | null>(null);
   const [paper, setPaper] = useState<number | null>(null);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
 
   useEffect(() => { const h = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(h); }, [q]);
+  useEffect(() => setPage(0), [hours, district, color, query]);
   const load = useCallback(async () => {
     try {
       // Soat va tuman filtrlari panellarga ham, ro'yxatga ham birga amal qiladi
       const [s, l] = await Promise.all([requestsApi.summary(hours, district || undefined),
-        requestsApi.list({ hours, district_id: district || undefined, stage: color || undefined, q: query || undefined, limit })]);
+        requestsApi.list({ hours, district_id: district || undefined, stage: color || undefined, q: query || undefined, limit: PAGE, offset: page * PAGE })]);
       setSum(s); setItems(l.items.filter((r) => r.stage !== "cancelled")); setTotal(l.total);
     } catch (e) { fail(e); }
-  }, [hours, district, color, query, limit, fail]);
+  }, [hours, district, color, query, page, fail]);
   useEffect(() => {
     load();
     const s = getSocket();
@@ -124,7 +126,7 @@ export function MurojaatBoard({ districts }: RefData) {
           return <GreenCard key={r.id} r={r}>{dname}<Stack direction="row" spacing={1}>{more}</Stack></GreenCard>;
         })}
       </Box>
-      {items.length < total && <Button onClick={() => setLimit((l) => l + 60)}>{t("board_more", { n: total - items.length })}</Button>}
+      <Pager total={total} page={page} onPage={setPage} id="board-pager" />
       {open && <RequestDialog id={open} districts={districts} onClose={() => setOpen(null)} onChanged={load} />}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={load} />}
     </Stack>

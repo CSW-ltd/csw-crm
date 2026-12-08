@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, Switch, Table,
-  TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+  TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { requestsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
+import { PAGE, Pager } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { StageChip } from "@/components/Stage";
 import type { MessageKey } from "@/i18n/messages";
@@ -32,7 +33,7 @@ export function RequestsTab({ districts }: RefData) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const [rows, setRows] = useState(25);
+  const rows = PAGE;
   const [items, setItems] = useState<RequestItem[]>([]);
   const [total, setTotal] = useState(0);
   const [openId, setOpenId] = useState<number | null>(null);
@@ -120,9 +121,7 @@ export function RequestsTab({ districts }: RefData) {
           </TableBody>
         </Table>
       </TableContainer>
-      <TablePagination component="div" count={total} page={page} rowsPerPage={rows} rowsPerPageOptions={[25, 50, 100]}
-        onPageChange={(_, p) => setPage(p)} onRowsPerPageChange={(e) => { setRows(Number(e.target.value)); setPage(0); }}
-        labelRowsPerPage="" labelDisplayedRows={({ from: a, to: b, count }) => `${a}–${b} / ${count}`} />
+      <Pager total={total} page={page} onPage={setPage} />
       {openId && <RequestDialog id={openId} districts={districts} onClose={() => setOpenId(null)} onChanged={load} />}
     </Paper>
   );

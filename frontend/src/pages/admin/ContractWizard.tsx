@@ -14,6 +14,7 @@ import { CoordFields } from "@/components/CoordFields";
 import { STAGE } from "@/components/Stage";
 import { useCan } from "@/hooks/useCan";
 import { MESSAGES } from "@/i18n/messages";
+import { DropZone } from "@/components/DropZone";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -26,11 +27,11 @@ const MapEditor = lazy(() => import("@/components/MapEditor"));  // Leaflet — 
 const EX_TYPES: ContractType[] = ["by_volume", "per_trip", "monthly", "one_off"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const yearEnd = () => `${todayIso().slice(0, 4)}-12-31`;
-const EMPTY_REQ: Requisites = { name: "", stir: "", director: "", phone: "", legal_address: "", address: "", bank: "", mfo: "", account: "",
+const EMPTY_REQ: Requisites = { name: "", brand: "", stir: "", director: "", phone: "", legal_address: "", address: "", bank: "", mfo: "", account: "",
   oked: "", cadastre: "", is_rented: false, lat: null, lng: null, geofence: null };
 type ReqText = Exclude<keyof Requisites, "is_rented" | "lat" | "lng" | "geofence">;
 const REQ_FIELDS: { k: ReqText; span: number; digits?: number }[] = [
-  { k: "name", span: 2 }, { k: "stir", span: 1, digits: 9 }, { k: "director", span: 2 }, { k: "phone", span: 1 },
+  { k: "name", span: 2 }, { k: "stir", span: 1, digits: 9 }, { k: "brand", span: 1 }, { k: "director", span: 1 }, { k: "phone", span: 1 },
   { k: "legal_address", span: 3 }, { k: "address", span: 2 }, { k: "cadastre", span: 1 },
   { k: "bank", span: 2 }, { k: "mfo", span: 1, digits: 5 }, { k: "account", span: 2, digits: 20 }, { k: "oked", span: 1, digits: 5 },
 ];
@@ -92,7 +93,6 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
   const [stirInput, setStirInput] = useState("");
   const [conflict, setConflict] = useState<StirLookup | null>(null);  // STIR shartnomada bor — so'rov dialogi
   const [cpDistrict, setCpDistrict] = useState<number | "">(appeal?.district_id ?? (districts.length === 1 ? districts[0].id : ""));
-  const exFileRef = useRef<HTMLInputElement>(null);
   // Korxonaning bazadagi nuqtasi: o'zgarmasa maqom saqlanadi, o'zgarsa — «kutilmoqda»
   const [origLoc, setOrigLoc] = useState<{ lat: number | null; lng: number | null; status?: string } | null>(null);
   const isEx = mode === "existing";
@@ -401,11 +401,8 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
                   onChange={(e) => { setEx({ ...ex, platform_id: e.target.value }); setChecked(null); }} error={!!errOf("platform_id")} helperText={helper("platform_id")} />
               </>}
               <Box sx={{ gridColumn: { md: "1 / -1" } }}>
-                <input ref={exFileRef} type="file" hidden accept="application/pdf" id="ex-file" onChange={(e) => setExFile(e.target.files?.[0] ?? null)} />
-                <Button size="small" variant={exFile ? "text" : "outlined"} color={exFile ? "primary" : "warning"} onClick={() => exFileRef.current?.click()}>
-                  {t("ex_pdf_required")}</Button>
-                {exFile ? <Chip size="small" color="success" label={exFile.name} onDelete={() => setExFile(null)} sx={{ ml: 1 }} />
-                  : <Typography variant="caption" color="warning.main" sx={{ ml: 1 }}>{t("ex_pdf_hint")}</Typography>}
+                <DropZone id="ex-file" exts={[".pdf"]} mimes={["application/pdf"]} label={t("ex_pdf_required")} hint={t("ex_pdf_hint")}
+                  file={exFile} onFile={setExFile} onClear={() => setExFile(null)} />
               </Box>
             </Box>
           </>}
@@ -519,7 +516,6 @@ function DocStep({ ct, busy, setBusy, fail, onSigned, onDeleted }: { ct: Contrac
   const [sign, setSign] = useState({ signed_on: todayIso(), sign_method: ct.sign_method ?? "electronic", reason: "" as PaperReason | "", note: "" });
   const flow = !ct.source || ct.source === "flow";  // B2: yangi shartnoma — elektron faqat buxgalter tekshiruvi orqali; qog'oz — sabab bilan
   const [file, setFile] = useState<File | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let u: string | null = null;
     contractsApi.document(ct.id, "pdf").then((b) => { u = URL.createObjectURL(b); setUrl(u); }).catch(fail);
@@ -574,12 +570,8 @@ function DocStep({ ct, busy, setBusy, fail, onSigned, onDeleted }: { ct: Contrac
             {!electronic && <TextField size="small" type="date" name="signed_on" label={t("signed_on")} value={sign.signed_on} InputLabelProps={{ shrink: true }}
               inputProps={{ max: todayIso() }} onChange={(e) => setSign({ ...sign, signed_on: e.target.value })} />}
             {!electronic && <Box>
-              <input ref={fileRef} type="file" hidden accept="application/pdf" id="ctr-file"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-              <Button size="small" variant={!file ? "outlined" : "text"} color={!file ? "warning" : "primary"}
-                onClick={() => fileRef.current?.click()}>{t("ctr_attach_scan_required")}</Button>
-              {file && <Chip size="small" color="success" label={file.name} onDelete={() => setFile(null)} sx={{ ml: 1 }} />}
-              {!file && <Typography variant="caption" color="warning.main" display="block" sx={{ mt: 0.5 }}>{t("ctr_paper_wait_hint")}</Typography>}
+              <DropZone id="ctr-file" exts={[".pdf"]} mimes={["application/pdf"]} label={t("ctr_attach_scan_required")} hint={t("ctr_paper_wait_hint")}
+                file={file} onFile={setFile} onClear={() => setFile(null)} />
             </Box>}
             <Button id="ctr-signed" variant="contained" disableElevation size="large" startIcon={<DrawIcon />}
               disabled={busy || (!electronic && (!sign.signed_on || (!file && !ct.has_scan)

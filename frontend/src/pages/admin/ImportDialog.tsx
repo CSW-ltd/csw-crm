@@ -3,6 +3,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
   TableHead, TableRow, Typography } from "@mui/material";
 import { customersApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { formatDateTime } from "@/lib/format";
 import { toast } from "@/lib/alerts";
@@ -15,6 +16,7 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
   const [report, setReport] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<ImportBatch[]>([]);
+  const pg = usePaged(history);
 
   const loadHistory = () => customersApi.batches().then(setHistory).catch(() => undefined);
   useEffect(() => { loadHistory(); }, []);
@@ -86,12 +88,12 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
             <Table size="small">
               <TableHead><TableRow><TableCell>{t("date")}</TableCell><TableCell>{t("file")}</TableCell><TableCell align="right">{t("imp_rows")}</TableCell>
                 <TableCell align="right">{t("imp_new")}</TableCell><TableCell align="right">{t("imp_existing")}</TableCell><TableCell align="right">{t("imp_skipped")}</TableCell></TableRow></TableHead>
-              <TableBody>{history.map((b) => <TableRow key={b.id}>
+              <TableBody>{pg.rows.map((b) => <TableRow key={b.id}>
                 <TableCell sx={{ whiteSpace: "nowrap" }}>{formatDateTime(new Date(b.created_at + "Z"))}</TableCell>
                 <TableCell sx={{ wordBreak: "break-all" }}>{b.file_name}</TableCell><TableCell align="right">{b.rows_total}</TableCell>
                 <TableCell align="right">{b.customers_created}</TableCell><TableCell align="right">{b.customers_merged}</TableCell><TableCell align="right">{b.rows_skipped}</TableCell>
               </TableRow>)}</TableBody>
-            </Table>
+            </Table>{pg.pager}
           </Box>}
         </Stack>
       </DialogContent>

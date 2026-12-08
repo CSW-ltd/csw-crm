@@ -5,6 +5,7 @@ import UploadIcon from "@mui/icons-material/UploadFile";
 import HistoryIcon from "@mui/icons-material/History";
 import { registryApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { confirmDialog, toast } from "@/lib/alerts";
@@ -29,6 +30,7 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
   const [mapping, setMapping] = useState<Record<string, RegMapping>>({});
   const [busy, setBusy] = useState<"" | "check" | "import">("");
   const [history, setHistory] = useState<{ d: RegDistrict | null; items: RegBatch[] } | null>(null);
+  const pgH = usePaged(history?.items);
   const input = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => { registryApi.overview().then(setRows).catch(fail); }, [fail]);
@@ -121,13 +123,13 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
             <Table size="small" sx={{ "& th": { fontWeight: 700 } }}><TableHead><TableRow>
               {["reg_h_at", "st3_district", "reg_h_file", "reg_h_mode", "reg_h_rows", "reg_h_added", "reg_h_updated", "reg_h_removed", "reg_h_liq", "reg_h_err", "reg_h_by"]
                 .map((k) => <TableCell key={k}>{t(k as MessageKey)}</TableCell>)}</TableRow></TableHead>
-              <TableBody>{history.items.map((b) => <TableRow key={b.id}>
+              <TableBody>{pgH.rows.map((b) => <TableRow key={b.id}>
                 <TableCell>{dt(b.at)}</TableCell><TableCell>{districts.find((d) => d.id === b.district_id)?.name ?? b.district_id}</TableCell>
                 <TableCell>{b.file_name}<Box component="span" sx={{ color: "text.secondary" }}> / {b.sheet}</Box></TableCell>
                 <TableCell>{t(`reg_mode_${b.mode}` as MessageKey)}</TableCell>
                 {[b.rows, b.added, b.updated, b.removed, b.liquidated, b.errors + b.duplicates].map((v, i) => <TableCell key={i} sx={{ fontFamily: "monospace" }}>{n(v)}</TableCell>)}
                 <TableCell>{b.by ?? "—"}</TableCell>
-              </TableRow>)}</TableBody></Table>}
+              </TableRow>)}</TableBody></Table>}{pgH.pager}
         </DialogContent>
         <DialogActions><Button onClick={() => setHistory(null)}>{t("close")}</Button></DialogActions>
       </Dialog>

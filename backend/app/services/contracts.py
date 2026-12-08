@@ -44,6 +44,7 @@ NEW_BADGE_DAYS = 30  # GPS kartasida «Yangi shartnoma» belgisi
 
 class Requisites(BaseModel):
     name: str = Field(min_length=2, max_length=200)
+    brand: str | None = Field(None, max_length=150)  # D1: brend nomi, ixtiyoriy
     stir: str | None = Field(None, max_length=9)
     director: str | None = Field(None, max_length=150)
     phone: str | None = Field(None, max_length=30)
@@ -286,7 +287,7 @@ def _apply(cust: Customer, ct: Contract, body: ContractDraftIn) -> None:
     cust.name = r.name.strip()
     cust.stir = r.stir
     cust.phone = format_phone(r.phone)
-    for f in ("director", "legal_address", "address", "bank", "mfo", "account", "oked", "cadastre"):
+    for f in ("brand", "director", "legal_address", "address", "bank", "mfo", "account", "oked", "cadastre"):
         setattr(cust, f, (getattr(r, f) or "").strip() or None)
     cust.is_rented = r.is_rented
     _apply_location(cust, r.lat, r.lng, r.geofence)
@@ -850,21 +851,48 @@ async def used_m3(db: AsyncSession, contracts: list[Contract]) -> dict[int, floa
     return {c.id: float(led.usage.get(c.id, 0)) for c in contracts}
 
 
-async def search(db: AsyncSession, actor: User, status: str | None = None, q: str | None = None, district_id: int | None = None,
-                 limit: int = 100, offset: int = 0) -> tuple[list[Contract], int]:
-    qry = select(Contract).join(Customer, Customer.id == Contract.customer_id)
+def _filtered(qry, actor: User, q: str | None, district_id: int | None, sign: str | None, source: str | None):
+    """Ro'yxat va holatlar soni uchun umumiy filtrlar (doira, tuman, imzo usuli, manba, qidiruv)."""
+    qry = qry.join(Customer, Customer.id == Contract.customer_id)
     s = access.scope(actor)
     if s is not None:
         qry = qry.where(Customer.district_id.in_(s or {-1}))
     if district_id:
         qry = qry.where(Customer.district_id == district_id)
+    if sign == "paper":
+        qry = qry.where(or_(Contract.sign_method.is_(None), Contract.sign_method != "electronic"))
+    elif sign == "electronic":
+        qry = qry.where(Contract.sign_method == "electronic")
+    if source == "existing":
+        qry = qry.where(Contract.source.in_(("manual", "import")))
+    elif source:
+        qry = qry.where(Contract.source == source)
+    if q and q.strip():
+        t = f"%{q.strip().lower()}%"
+        qry = qry.where(or_(func.lower(Customer.name).like(t), func.lower(Customer.brand).like(t), func.lower(Customer.code).like(t), Customer.stir.like(t),
+                            func.lower(Contract.number).like(t), Contract.platform_id.like(t)))
+    return qry
+
+
+async def counts(db: AsyncSession, actor: User, q: str | None = None, district_id: int | None = None, sign: str | None = None,
+                 source: str | None = None) -> dict[str, int]:
+    """D1: holatlar bo'yicha sonlar (filtr tugmalari uchun) — joriy filtrlar bilan, cheklovsiz."""
+    qry = _filtered(select(Contract.status, func.count(Contract.id)), actor, q, district_id, sign, source).where(Contract.status != "deleted")
+    out = dict((await db.execute(qry.group_by(Contract.status))).all())
+    out["all"] = sum(out.values())
+    return out
+
+
+async def search(db: AsyncSession, actor: User, status: str | None = None, q: str | None = None, district_id: int | None = None,
+                 limit: int = 100, offset: int = 0, sign: str | None = None, source: str | None = None) -> tuple[list[Contract], int]:
+    qry = _filtered(select(Contract), actor, None, district_id, sign, source)
     if status:
         qry = qry.where(Contract.status.in_([x for x in status.split(",") if x != "deleted"] or ["-"]))
     else:
         qry = qry.where(Contract.status != "deleted")
     if q and q.strip():
         t = f"%{q.strip().lower()}%"
-        qry = qry.where(or_(func.lower(Customer.name).like(t), func.lower(Customer.code).like(t), Customer.stir.like(t),
+        qry = qry.where(or_(func.lower(Customer.name).like(t), func.lower(Customer.brand).like(t), func.lower(Customer.code).like(t), Customer.stir.like(t),
                             func.lower(Contract.number).like(t), Contract.platform_id.like(t)))
     total = (await db.execute(select(func.count()).select_from(qry.subquery()))).scalar_one()
     rows = list((await db.execute(qry.options(selectinload(Contract.customer), selectinload(Contract.events))
@@ -885,7 +913,7 @@ def out(ct: Contract, used: float | None = None, with_events: bool = False) -> d
          "valid_from": ct.valid_from, "valid_to": ct.valid_to, "signed_on": ct.signed_on, "place": ct.place, "sign_method": ct.sign_method,
          "has_scan": bool(ct.scan_key), "return_comment": ct.return_comment, "signed_at": ct.signed_at, "approved_at": ct.approved_at,
          "created_at": ct.created_at, "total": float(t["total"]), "vat": float(t["vat"]), "is_active": ct.is_active,
-         "customer": {"id": c.id, "name": c.name, "code": c.code, "stir": c.stir, "district_id": c.district_id, "director": c.director,
+         "customer": {"id": c.id, "name": c.name, "brand": c.brand, "code": c.code, "stir": c.stir, "district_id": c.district_id, "director": c.director,
                       "phone": c.phone, "legal_address": c.legal_address, "address": c.address, "bank": c.bank, "mfo": c.mfo,
                       "account": c.account, "oked": c.oked, "cadastre": c.cadastre, "is_rented": c.is_rented,
                       "lat": c.lat, "lng": c.lng, "location_status": c.location_status.value,
@@ -927,7 +955,8 @@ def context(ct: Contract, cust: Customer, prov: Provider | None) -> dict:
         "provider_inn": _blank(p.inn if p else None), "provider_oked": _blank(p.oked if p else None),
         "provider_account": _blank(p.account if p else None), "provider_bank": _blank(p.bank if p else None),
         "provider_mfo": _blank(p.mfo if p else None),
-        "customer_name": _blank(cust.name), "customer_director": _blank(cust.director),
+        "customer_name": _blank(cust.name + (f" («{cust.brand.strip()}»)" if (cust.brand or "").strip() else "")),
+        "customer_brand": (cust.brand or "").strip(), "customer_director": _blank(cust.director),
         "customer_address": _blank(cust.legal_address or cust.address), "customer_phone": _blank(cust.phone),
         "customer_stir": _blank(cust.stir), "customer_oked": _blank(cust.oked), "customer_account": _blank(cust.account),
         "customer_bank": _blank(cust.bank), "customer_mfo": _blank(cust.mfo),

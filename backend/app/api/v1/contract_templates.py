@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import DB, require_roles
 from app.models import User
 from app.models.enums import Role
-from app.services import contract_templates as legacy
 from app.services import contract_tpl as svc
 
 router = APIRouter(prefix="/admin/contract-templates", tags=["contract-templates"])
@@ -33,7 +32,7 @@ class PreviewIn(BaseModel):
 
 @router.get("")
 async def listing(user: User = AdminOnly, db: AsyncSession = DB) -> dict:
-    return {"templates": await svc.listing(db), "placeholders": legacy.KEYS, "sample": svc.SAMPLE}
+    return {"templates": await svc.listing(db), "placeholders": svc.KEYS, "sample": svc.SAMPLE}
 
 
 @router.post("")

@@ -9,6 +9,7 @@ import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import { getSocket } from "@/lib/socket";
+import { Paged, usePaged } from "@/components/Pager";
 import { VehiclesTab } from "./VehiclesTab";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -518,6 +519,7 @@ function OkedTable({ tb }: { tb: StatOkedTable }) {
 function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; region_id?: number; sector?: number; section?: string }; title: string; onClose: () => void }) {
   const { t, tErr } = useI18n();
   const [data, setData] = useState<StatUncovered | null>(null);
+  const pgU = usePaged(data?.rows);
   useEffect(() => { topicsApi.uncovered(q).then(setData).catch((e) => { toast(tErr(errorCode(e), errorMessage(e)), "error"); onClose(); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
     <DialogTitle>{t("st3_uncovered_title")}: {title}{data ? ` — ${data.total.toLocaleString("ru-RU")}` : ""}</DialogTitle>
@@ -525,12 +527,13 @@ function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; reg
       {!data ? <CircularProgress size={22} /> : !data.rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
         <TableContainer><Table size="small" id="uncovered-table" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" } }}>
           <TableHead><TableRow>{["district", "stir", "name", "oked", "address", "phone", "director"].map((k) => <TableCell key={k}>{t(`st3_u_${k}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
-          <TableBody>{data.rows.map((r) => <TableRow key={r.id}>
+          <TableBody>{pgU.rows.map((r) => <TableRow key={r.id}>
             <TableCell>{r.district}</TableCell><TableCell sx={{ fontFamily: "monospace" }}>{r.stir}</TableCell>
             <TableCell>{r.name}{r.in_process && <Chip size="small" color="secondary" variant="outlined" label={t("st3_in_process")} sx={{ ml: 1 }} />}</TableCell>
             <TableCell sx={{ fontFamily: "monospace" }}>{r.oked ?? "—"}</TableCell><TableCell>{r.address ?? "—"}</TableCell>
             <TableCell>{r.phone ?? "—"}</TableCell><TableCell>{r.director ?? "—"}</TableCell>
           </TableRow>)}</TableBody></Table></TableContainer>}
+      {pgU.pager}
       {data && data.total > data.rows.length && <Typography variant="caption" color="text.secondary">{t("st3_limit", { n: data.limit })}</Typography>}
     </DialogContent>
     <DialogActions><Button onClick={onClose}>{t("close")}</Button></DialogActions>
@@ -758,13 +761,13 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
           {topic === "wrk" && <TableCell sx={{ whiteSpace: "nowrap" }}>{dt(r.last ?? null)}</TableCell>}
         </TableRow>)}</TableBody></Table></TableContainer>}</>;
   }
-  const recs = drillData.rows as StatRecord[];
+  const allRecs = drillData.rows as StatRecord[];
   const company = (r: StatRecord) => <Link component={RouterLink} to={`/admin/korxona/${r.customer_id}`}>{String(r.customer)}</Link>;
   const KIND_COLOR: Record<string, "success" | "warning" | "error" | "default"> = { done: "success", progress: "warning", overdue: "error", failed: "default" };
   const CT_COLOR: Record<string, "success" | "warning" | "error" | "info" | "primary" | "secondary" | "default"> = { approved: "success", signed: "warning",
     returned: "error", review: "info", ready: "primary", sent: "secondary" };
-  return <>{crumbs}{!recs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
-    <TableContainer><Table size="small" sx={sx} id="stats-records">
+  return <>{crumbs}{!allRecs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
+    <Paged items={allRecs} off={cov && sub === "mfy"}>{(recs) => <TableContainer><Table size="small" sx={sx} id="stats-records">
       {topic === "tex" ? <TexDays recs={recs} fmt={fmt} /> : role ? <RoleRecs recs={recs} company={company} /> : cov ? (sub === "mfy" ? <CovDays recs={recs} fmt={fmt} cps={data.checkpoints ?? []} />
         : <ObjDays recs={recs} />) : topic === "wrk" ? <WrkRecs recs={recs} company={company} /> : topic === "ident" ? <IdentRecs recs={recs} company={company} /> : topic === "ctr" ? <>
         <TableHead><TableRow>{["ctr_number", "customer", "day", "type", "status", "stages", "days", "valid_to"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
@@ -791,7 +794,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
           <TableCell>{t(`st3_ps_${r.source}` as MessageKey)}</TableCell>
           <TableCell><Chip size="small" color={r.cancelled ? "error" : "success"} variant="outlined" label={t(r.cancelled ? "st3_r_cancelled" : "st3_r_active")} /></TableCell>
         </TableRow>)}</TableBody></>}
-    </Table></TableContainer>}
-    {recs.length >= (drillData.limit ?? Infinity) && <Typography variant="caption" color="text.secondary">{t("st3_limit", { n: drillData.limit ?? 0 })}</Typography>}
+    </Table></TableContainer>}</Paged>}
+    {allRecs.length >= (drillData.limit ?? Infinity) && <Typography variant="caption" color="text.secondary">{t("st3_limit", { n: drillData.limit ?? 0 })}</Typography>}
   </>;
 }

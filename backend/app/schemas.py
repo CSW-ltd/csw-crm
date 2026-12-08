@@ -243,6 +243,7 @@ class CustomerOut(ORM):
     code: str | None = None  # korxona maxsus raqami (KTR47)
     stir: str | None
     name: str
+    brand: str | None = None
     director: str | None
     phone: str | None
     address: str | None

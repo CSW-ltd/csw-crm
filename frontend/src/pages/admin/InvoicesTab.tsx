@@ -9,6 +9,7 @@ import { accountingApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { STAGE } from "@/components/Stage";
 import { useCan } from "@/hooks/useCan";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -55,6 +56,8 @@ export function OrderFormsTab({ districts }: RefData) {
   }, [month, district, fail]);
   const items = useMemo(() => (data?.items ?? []).filter((x) => !customer || x.customer_id === customer), [data, customer]);
   const custs = useMemo(() => (data?.customers ?? []).filter((x) => !customer || x.customer_id === customer), [data, customer]);
+  const pgI = usePaged(items);
+  const pgC = usePaged(custs);
 
   return (
     <Stack spacing={2} id="order-forms">
@@ -89,7 +92,7 @@ export function OrderFormsTab({ districts }: RefData) {
             <TableCell align="right">{t("inv_forms_count")}</TableCell><TableCell>{t("ctr_usage")}</TableCell>
             <TableCell align="right">{t("inv_amount")}</TableCell></TableRow></TableHead>
           <TableBody>
-            {custs.map((c) => <TableRow key={c.customer_id} hover data-row={c.code}>
+            {pgC.rows.map((c) => <TableRow key={c.customer_id} hover data-row={c.code}>
               <TableCell>{c.name}</TableCell><TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>{c.code}</TableCell>
               <TableCell>{districts.find((d) => d.id === c.district_id)?.name}</TableCell>
               <TableCell align="right">{c.forms}{c.pending ? <Chip size="small" label={t("of_pending_n", { n: c.pending })} sx={{ ml: 0.5, height: 18,
@@ -99,7 +102,7 @@ export function OrderFormsTab({ districts }: RefData) {
               <TableCell align="right" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{fmtMoney(c.total)}</TableCell></TableRow>)}
             {!custs.length && <TableRow><TableCell colSpan={6}><Typography color="text.secondary">{t("inv_none")}</Typography></TableCell></TableRow>}
           </TableBody>
-        </Table></TableContainer>
+        </Table></TableContainer>{pgC.pager}
       </Paper>
 
       <Paper variant="outlined" sx={{ p: 2 }}>
@@ -111,7 +114,7 @@ export function OrderFormsTab({ districts }: RefData) {
             <TableCell align="right">{t("inv_price")}</TableCell><TableCell align="right">{t("inv_amount")}</TableCell>
           </TableRow></TableHead>
           <TableBody>
-            {items.map((x) => <TableRow key={x.request_id} hover data-form={x.number} data-pending={x.pending || undefined}
+            {pgI.rows.map((x) => <TableRow key={x.request_id} hover data-form={x.number} data-pending={x.pending || undefined}
               sx={x.pending ? { bgcolor: "#FFFBCC" } : undefined}>
               <TableCell sx={{ whiteSpace: "nowrap" }}>{dmy(x.day)}</TableCell>
               <TableCell>{x.customer_name} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{x.code}</Typography></TableCell>
@@ -129,7 +132,7 @@ export function OrderFormsTab({ districts }: RefData) {
                 ? <Typography variant="caption" color="text.secondary">{t("inv_subscriber")}</Typography> : fmtMoney(x.amount)}</TableCell>
             </TableRow>)}
           </TableBody>
-        </Table></TableContainer>
+        </Table></TableContainer>{pgI.pager}
         <Typography variant="caption" color="text.secondary">{t("inv_forms_note")}</Typography>
       </Paper>
     </Stack>
@@ -154,6 +157,7 @@ export function InvoicesTab({ districts }: RefData) {
   const noPhone = useMemo(() => (data?.items ?? []).filter((i) => i.status === "draft" && !i.has_phone), [data]);
   const sendable = (data?.items ?? []).filter((i) => i.status === "draft" && i.has_phone).length;
   const rows = filter === "no_phone" && noPhone.length ? noPhone : data?.items ?? [];
+  const pg = usePaged(rows);
 
   const run = async () => {
     setBusy(true);
@@ -216,7 +220,7 @@ export function InvoicesTab({ districts }: RefData) {
             <TableCell align="right">{t("inv_vat")}</TableCell><TableCell>{t("inv_status")}</TableCell><TableCell />
           </TableRow></TableHead>
           <TableBody>
-            {rows.map((i) => <TableRow key={i.id} hover data-invoice={i.number ?? `draft-${i.id}`} data-status={i.status}>
+            {pg.rows.map((i) => <TableRow key={i.id} hover data-invoice={i.number ?? `draft-${i.id}`} data-status={i.status}>
               <TableCell sx={{ fontFamily: "ui-monospace, monospace", whiteSpace: "nowrap" }}>{i.number
                 ?? <Typography component="span" variant="body2" color="text.secondary">{t("inv_no_number")}</Typography>}</TableCell>
               <TableCell>{i.customer_name} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{i.code}</Typography></TableCell>
@@ -238,7 +242,7 @@ export function InvoicesTab({ districts }: RefData) {
             {data && !rows.length && <TableRow><TableCell colSpan={8}>
               <Alert severity="info" variant="outlined">{t(canRun ? "inv_empty_run" : "inv_empty")}</Alert></TableCell></TableRow>}
           </TableBody>
-        </Table></TableContainer>
+        </Table></TableContainer>{pg.pager}
       </Paper>
 
       <Dialog open={!!ask} onClose={() => !busy && setAsk(null)}>

@@ -21,6 +21,7 @@ from app.services import situation
 KINDS = ("main", "amendment")
 BLOCK_TYPES = ("title", "pair", "h", "p", "table", "req", "sign")
 PH = re.compile(r"\{(\w+)\}")
+KEYS = [*legacy.KEYS, "customer_brand"]  # D1: brend nomi (customer_name da ham qavsda bor)
 MAX_BLOCKS = 400
 
 
@@ -82,7 +83,7 @@ def validate(blocks) -> list:
                 if not isinstance(s.get(f"{side}_title"), str) or not isinstance(s.get(side), list) or not all(
                         isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) for x in p) for p in s[side]):
                     bad(f"{i}-blok: rekvizitlar ({side})")
-    unknown = sorted({m for x in _strings(blocks) for m in PH.findall(x)} - set(legacy.KEYS))
+    unknown = sorted({m for x in _strings(blocks) for m in PH.findall(x)} - set(KEYS))
     if unknown:
         raise invalid("unknown_placeholder", "Noma'lum o'rinbosar: " + ", ".join("{" + k + "}" for k in unknown))
     return blocks
@@ -108,8 +109,10 @@ async def ensure_defaults(db: AsyncSession) -> None:
 
 
 async def active_version(db: AsyncSession, provider_id: int | None, kind: str = "main") -> ContractTemplateVersion:
+    """D1 (qaror 2026-12-07): respublika bo'yicha yagona shablon — viloyat shablonlari arxivda (faqat ularda qulflangan shartnomalar uchun).
+    `provider_id` moslik uchun qoldirilgan, tanlovga ta'sir qilmaydi."""
     await ensure_defaults(db)
-    for pid in ([provider_id] if provider_id else []) + [None]:
+    for pid in (None,):
         q = (select(ContractTemplateVersion).join(ContractTemplate, ContractTemplate.id == ContractTemplateVersion.template_id)
              .where(ContractTemplate.kind == kind, ContractTemplateVersion.is_active.is_(True),
                     ContractTemplate.provider_id.is_(None) if pid is None else ContractTemplate.provider_id == pid))
@@ -155,6 +158,7 @@ async def listing(db: AsyncSession) -> list[dict]:
     for t in (await db.execute(select(ContractTemplate).order_by(ContractTemplate.provider_id.is_not(None), ContractTemplate.id))).scalars():
         p = provs.get(t.provider_id)
         out.append({"id": t.id, "name": t.name, "kind": t.kind, "provider_id": t.provider_id, "provider": p.name if p else None,
+                    "archived": t.provider_id is not None,
                     "versions": [{"id": v.id, "version": v.version, "active": v.is_active, "note": v.note, "by": users.get(v.created_by_id),
                                   "at": v.created_at.isoformat(timespec="seconds"), "contracts": used.get(v.id, 0)} for v in vers.get(t.id, [])]})
     return out
@@ -171,8 +175,8 @@ async def create(db: AsyncSession, actor: User, provider_id: int | None, kind: s
     """Yangi shablon — standart shablonning faol versiyasidan nusxa (1-versiya)."""
     if kind not in KINDS:
         raise invalid("bad_kind", "Tur: " + ", ".join(KINDS))
-    if provider_id is not None and await db.get(Provider, provider_id) is None:
-        raise not_found("provider")
+    if provider_id is not None:
+        raise invalid("single_template", "Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi")
     dup = (await db.execute(select(ContractTemplate.id).where(ContractTemplate.kind == kind, ContractTemplate.provider_id.is_(None)
                                                              if provider_id is None else ContractTemplate.provider_id == provider_id))).first()
     if dup:
@@ -192,6 +196,7 @@ async def save_version(db: AsyncSession, actor: User, template_id: int, blocks: 
     t = await db.get(ContractTemplate, template_id)
     if t is None:
         raise not_found("contract_template")
+    _editable(t)
     validate(blocks)
     n = (await db.execute(select(func.max(ContractTemplateVersion.version)).where(ContractTemplateVersion.template_id == t.id))).scalar() or 0
     await _deactivate(db, t.id)
@@ -207,10 +212,16 @@ async def activate(db: AsyncSession, actor: User, template_id: int, version_id: 
     v = await db.get(ContractTemplateVersion, version_id)
     if v is None or v.template_id != template_id:
         raise not_found("contract_template")
+    _editable(await db.get(ContractTemplate, template_id))
     await _deactivate(db, template_id)
     v.is_active = True
     _log(db, actor, await db.get(ContractTemplate, template_id), v.version, "faollashtirildi")
     await db.commit()
+
+
+def _editable(t: ContractTemplate) -> None:
+    if t.provider_id is not None:
+        raise conflict("template_archived", "Viloyat shabloni arxivda — respublika shablonini tahrirlang")
 
 
 async def _deactivate(db: AsyncSession, template_id: int) -> None:
@@ -228,7 +239,7 @@ SAMPLE = {"number": "SH-2026/0001", "place": "Test tumani", "date": "01.01.2026"
           "vf_d": "01", "vf_m": "01", "vf_y": "2026", "vt_d": "31", "vt_m": "12", "vt_y": "2026",
           "provider_name": "\"Test tozalik\" MChJ (namuna)", "provider_director": "A. Namunaviy", "provider_address": "Test sh., 1-uy",
           "provider_phone": "+998 00 000 00 00", "provider_inn": "300000000", "provider_oked": "38110", "provider_account": "20208000000000000001",
-          "provider_bank": "Namuna bank", "provider_mfo": "00000", "customer_name": "\"Namuna savdo\" MChJ", "customer_director": "B. Namunaviy",
+          "provider_bank": "Namuna bank", "provider_mfo": "00000", "customer_name": "\"Namuna savdo\" MChJ («Namuna»)", "customer_brand": "Namuna", "customer_director": "B. Namunaviy",
           "customer_address": "Test sh., 2-uy", "customer_phone": "+998 00 000 00 01", "customer_stir": "300000001", "customer_oked": "47110",
           "customer_account": "20208000000000000002", "customer_bank": "Namuna bank", "customer_mfo": "00000",
           "object_address": "Test sh., 2-uy", "cadastre": "______", "cadastre_clause": "", "ownership": "mulk",

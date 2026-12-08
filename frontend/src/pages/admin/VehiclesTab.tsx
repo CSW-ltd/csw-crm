@@ -4,6 +4,7 @@ import { Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuIt
 import { adminApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { confirmDialog, toast } from "@/lib/alerts";
 import type { AdminVehicle } from "@/types";
@@ -40,6 +41,7 @@ export function VehiclesTab({ districts }: RefData) {
     await run(() => adminApi.updateVehicle(v.id, { is_active: !v.is_active }));
   };
   const shown = vehicles.filter((v) => !district || v.district_id === district);
+  const pg = usePaged(shown);
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
@@ -55,7 +57,7 @@ export function VehiclesTab({ districts }: RefData) {
         <Table size="small">
           <TableHead><TableRow><TableCell>{t("plate")}</TableCell><TableCell>{t("model")}</TableCell><TableCell>{t("district")}</TableCell><TableCell>{t("status")}</TableCell>{canWrite && <TableCell />}</TableRow></TableHead>
           <TableBody>
-            {shown.map((v) => (
+            {pg.rows.map((v) => (
               <TableRow key={v.id} sx={{ opacity: v.is_active ? 1 : 0.55 }}>
                 <TableCell sx={{ fontFamily: "monospace" }}>{v.plate}</TableCell>
                 <TableCell>{v.model ?? "—"}</TableCell>
@@ -69,7 +71,7 @@ export function VehiclesTab({ districts }: RefData) {
             ))}
           </TableBody>
         </Table>
-      </TableContainer>
+      </TableContainer>{pg.pager}
 
       <Dialog open={!!form} onClose={() => setForm(null)} fullWidth maxWidth="xs">
         <DialogTitle>{form?.id ? t("edit") : t("new_vehicle")}</DialogTitle>

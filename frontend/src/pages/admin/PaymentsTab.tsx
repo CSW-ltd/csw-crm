@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Autocomplete, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Paper, Stack, Table, TableBody,
-  TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+  TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import UploadIcon from "@mui/icons-material/UploadFile";
 import { accountingApi, customersApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
+import { PAGE, Pager } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { CustomerListItem, PaymentImportResult, PaymentItem } from "@/types";
@@ -31,7 +32,7 @@ export function PaymentsTab(_: RefData) {
 
   useEffect(() => { const h = window.setTimeout(() => { setQuery(q.trim()); setPage(0); }, 300); return () => window.clearTimeout(h); }, [q]);
   const load = useCallback(() => accountingApi.payments({ q: query || undefined, date_from: from || undefined, date_to: to || undefined,
-    limit: 50, offset: page * 50 }).then(setData).catch(fail), [query, from, to, page, fail]);
+    limit: PAGE, offset: page * PAGE }).then(setData).catch(fail), [query, from, to, page, fail]);
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -71,8 +72,7 @@ export function PaymentsTab(_: RefData) {
           </TableBody>
         </Table>
       </TableContainer>
-      {data && data.total > 50 && <TablePagination component="div" count={data.total} page={page} rowsPerPage={50} rowsPerPageOptions={[50]}
-        onPageChange={(_, p) => setPage(p)} labelDisplayedRows={({ from: a, to: b, count }) => `${a}–${b} / ${count}`} />}
+      {data && <Pager total={data.total} page={page} onPage={setPage} />}
       {adding && <AddDialog onClose={() => setAdding(false)} onDone={() => { setAdding(false); load(); }} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} onDone={() => { setImporting(false); load(); }} />}
       {cancelOf && <CancelDialog p={cancelOf} onClose={() => setCancelOf(null)} onDone={() => { setCancelOf(null); load(); }} />}

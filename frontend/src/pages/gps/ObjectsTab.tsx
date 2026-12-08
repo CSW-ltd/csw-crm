@@ -4,6 +4,7 @@ import { Alert, Box, Button, Chip, CircularProgress, Paper, Stack, Table, TableB
 import DownloadIcon from "@mui/icons-material/Download";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { GpsObjectKind, ObjectStatus, ObjectsStatusData } from "@/types";
@@ -48,6 +49,7 @@ export function ObjectsTab({ district, title }: { district: number; title?: stri
   const st = (s: ObjectStatus) => t(`obj_st_${s}`);
   const kd = data?.kinds[kind];
   const items = (kd?.items ?? []).filter((i) => filter === "all" || i.status === filter);
+  const pg = usePaged(items);
   const k = kd?.kpi;
   const tiles: [string, number | string, string][] = k ? [
     [t("obj_k_plan"), k.plan, "#DDEBF7"], [st("bordi"), k.done, COLOR.bordi[0]], [st("boshqa"), k.other, COLOR.boshqa[0]],
@@ -93,7 +95,7 @@ export function ObjectsTab({ district, title }: { district: number; title?: stri
                 <TableCell>{t("obj_col_plan")}</TableCell><TableCell>{t("obj_col_visits")}</TableCell>
                 <TableCell>{t("obj_col_hours")}</TableCell><TableCell>{t("obj_col_group")}</TableCell><TableCell>MFY</TableCell>
               </TableRow></TableHead>
-              <TableBody>{items.map((i, n) => {
+              <TableBody>{pg.rows.map((i, k) => { const n = pg.page * 10 + k;
                 const [bg, fg] = COLOR[i.status];
                 const hit = new Set(i.visits.flatMap((v) => {
                   const a = hourOf(v.in), b = hourOf(v.out ?? v.in);
@@ -118,7 +120,7 @@ export function ObjectsTab({ district, title }: { district: number; title?: stri
                 </TableRow>;
               })}</TableBody>
             </Table>
-          </TableContainer>
+          </TableContainer>{pg.pager}
           <Paper variant="outlined" sx={{ p: 1.5 }} data-obj-groups>
             <Typography variant="subtitle2" sx={{ mb: 1 }}>{t("obj_groups")}</Typography>
             {kd.groups.map((g) => <Box key={g.group} sx={{ mb: 1.25 }}>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Accordion, AccordionDetails, AccordionSummary, Box, Button, Chip, FormControlLabel, MenuItem, Paper, Stack, Switch, Table,
-  TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+  TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ErrorIcon from "@mui/icons-material/ErrorOutline";
 import InfoIcon from "@mui/icons-material/InfoOutlined";
@@ -9,6 +9,7 @@ import CheckIcon from "@mui/icons-material/CheckCircleOutline";
 import { adminApi, situationApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { SITUATION_EVENT, useSituation, useSituationText } from "@/components/Situation";
+import { PAGE, Pager } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { clearSessionAlerts, onSessionAlert, sessionAlerts, toast } from "@/lib/alerts";
@@ -61,7 +62,7 @@ export function SituationTab({ districts }: RefData) {
   const [to, setTo] = useState("");
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [page, setPage] = useState(0);
-  const [rows, setRows] = useState(25);
+  const rows = PAGE;
 
   const load = useCallback(async () => {
     try {
@@ -167,9 +168,7 @@ export function SituationTab({ districts }: RefData) {
             </TableBody>
           </Table>
         </TableContainer>
-        <TablePagination component="div" count={total} page={page} rowsPerPage={rows} rowsPerPageOptions={[25, 50, 100]}
-          onPageChange={(_, p) => setPage(p)} onRowsPerPageChange={(e) => { setRows(Number(e.target.value)); setPage(0); }}
-          labelRowsPerPage="" labelDisplayedRows={({ from: a, to: b, count }) => `${a}–${b} / ${count}`} />
+        <Pager total={total} page={page} onPage={setPage} />
         <Typography variant="caption" color="text.secondary">{t("sit_retention")}</Typography>
       </Paper>
 

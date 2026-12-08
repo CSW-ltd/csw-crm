@@ -23,6 +23,8 @@ import { fmtMoney } from "./CompaniesTab";
 import { CONTRACTS_CHANGED, ContractWizard, DeleteContractDialog, saveBlob, StatusChip } from "./ContractWizard";
 import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import { usePersisted } from "@/hooks/usePersisted";
+import { PAGE, Pager } from "@/components/Pager";
+import { DropZone } from "@/components/DropZone";
 
 const FILTERS: ("all" | ContractStatus)[] = ["all", "draft", "review", "ready", "sent", "signed", "returned", "approved"];
 const dt = (s?: string | null) => (s ? formatDateTime(new Date(s + "Z")) : "—");
@@ -76,7 +78,13 @@ export function ContractsTab({ districts }: RefData) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [data, setData] = useState<{ items: ContractItem[]; total: number } | null>(null);
-  const [counts, setCounts] = useState<Partial<Record<ContractStatus, number>>>({});
+  const [sec, setSec] = useState<Record<"paper" | "electronic", { items: ContractItem[]; total: number }> | null>(null);
+  const [counts, setCounts] = useState<Partial<Record<ContractStatus | "all", number>>>({});
+  const [district, setDistrict] = usePersisted<number | "">("ctr.district", "");
+  const [source, setSource] = usePersisted<"" | "flow" | "existing">("ctr.source", "");
+  const [sign, setSign] = usePersisted<"" | "electronic" | "paper">("ctr.sign", "");
+  const [page, setPage] = useState(0);
+  const [pages, setPages] = useState({ paper: 0, electronic: 0 });
   const [open, setOpen] = useState<number | null>(null);
   const [startReturn, setStartReturn] = useState(false);
   const [wizard, setWizard] = useState<{ id?: number } | null>(null);
@@ -84,14 +92,18 @@ export function ContractsTab({ districts }: RefData) {
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
 
   useEffect(() => { const h = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(h); }, [q]);
+  useEffect(() => { setPage(0); setPages({ paper: 0, electronic: 0 }); }, [filter, query, district, source, sign]);
   const load = useCallback(() => {
-    contractsApi.list({ status: filter === "all" ? undefined : filter, q: query || undefined, limit: 300 }).then(setData).catch(fail);
-    contractsApi.list({ status: "review,ready,sent,signed,returned,draft", limit: 500 }).then((r) => {
-      const c: Partial<Record<ContractStatus, number>> = {};
-      r.items.forEach((x) => { c[x.status] = (c[x.status] ?? 0) + 1; });
-      setCounts(c);
-    }).catch(() => undefined);
-  }, [filter, query, fail]);
+    const f = { q: query || undefined, district_id: district === "" ? undefined : district, source: source || undefined };
+    const st = filter === "all" ? undefined : filter;
+    if (accView) {
+      Promise.all((["paper", "electronic"] as const).map((m) => contractsApi.list({ ...f, status: st, sign: m, limit: PAGE, offset: pages[m] * PAGE })))
+        .then(([paper, electronic]) => setSec({ paper, electronic })).catch(fail);
+    } else {
+      contractsApi.list({ ...f, sign: sign || undefined, status: st, limit: PAGE, offset: page * PAGE }).then(setData).catch(fail);
+    }
+    contractsApi.counts({ ...f, sign: accView ? undefined : sign || undefined }).then(setCounts).catch(() => undefined);
+  }, [filter, query, district, source, sign, page, pages, accView, fail]);
   useEffect(() => {
     load();
     window.addEventListener(CONTRACTS_CHANGED, load);
@@ -107,8 +119,7 @@ export function ContractsTab({ districts }: RefData) {
     try { await contractsApi.reviewOk(c.id); toast(t("ctr_review_ok_done"), "success"); load(); } catch (e) { fail(e); } finally { setBusyId(null); }
   };
   const view = (id: number, ret = false) => { setStartReturn(ret); setOpen(id); };
-  const sections = accView && data ? (["paper", "electronic"] as const).map((m) => ({
-    m, items: data.items.filter((c) => (c.sign_method === "electronic" ? "electronic" : "paper") === m) })) : [];
+  const sections = accView && sec ? (["paper", "electronic"] as const).map((m) => ({ m, items: sec[m].items, total: sec[m].total })) : [];
 
   return (
     <Stack spacing={2} id="contracts">
@@ -116,21 +127,36 @@ export function ContractsTab({ districts }: RefData) {
         <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems={{ md: "center" }} useFlexGap flexWrap="wrap">
           <ToggleButtonGroup size="small" exclusive value={filter} onChange={(_, v) => v && setFilter(v)} id="ctr-filter" sx={{ flexWrap: "wrap" }}>
             {FILTERS.map((f) => <ToggleButton key={f} value={f} data-filter={f}>{t(f === "all" ? "gf_all" : `cs_${f}` as MessageKey)}
-              {f !== "all" && f !== "approved" && counts[f] ? <Chip size="small" label={counts[f]} sx={{ ml: 0.75, height: 18 }}
+              {counts[f] ? <Chip size="small" label={counts[f]} data-count={counts[f]} sx={{ ml: 0.75, height: 18 }}
                 color={f === "returned" ? "error" : f === "signed" || f === "review" ? "warning" : "default"} /> : null}</ToggleButton>)}
           </ToggleButtonGroup>
+          <TextField select size="small" label={t("district")} value={district} id="ctr-f-district" sx={{ minWidth: 170 }}
+            onChange={(e) => setDistrict(e.target.value === "" ? "" : Number(e.target.value))}>
+            <MenuItem value="">{t("all_districts")}</MenuItem>
+            {districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label={t("ctr_fl_source")} value={source} id="ctr-f-source" sx={{ minWidth: 150 }}
+            onChange={(e) => setSource(e.target.value as typeof source)}>
+            <MenuItem value="">{t("gf_all")}</MenuItem>
+            <MenuItem value="flow">{t("ctr_fl_flow")}</MenuItem><MenuItem value="existing">{t("ctr_fl_existing")}</MenuItem>
+          </TextField>
+          {!accView && <TextField select size="small" label={t("ctr_fl_sign")} value={sign} id="ctr-f-sign" sx={{ minWidth: 150 }}
+            onChange={(e) => setSign(e.target.value as typeof sign)}>
+            <MenuItem value="">{t("gf_all")}</MenuItem>
+            <MenuItem value="electronic">{t("sm_electronic")}</MenuItem><MenuItem value="paper">{t("sm_paper")}</MenuItem>
+          </TextField>}
           <TextField size="small" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ctr_search")} sx={{ minWidth: 260, flex: 1 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} />
           {isLegal && role !== "legal" && <Button id="ctr-new" size="large" variant="contained" disableElevation startIcon={<NoteAddIcon />} onClick={() => setWizard({})}
             sx={{ bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }}>{t("new_contract")}</Button>}
         </Stack>
       </Paper>
-      {accView ? sections.map(({ m, items }) => (
+      {accView ? sections.map(({ m, items, total }) => (
         <Paper key={m} variant="outlined" sx={{ p: 2 }} id={`ctr-sec-${m}`} data-section={m}>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
             {m === "paper" ? <ScanIcon color="action" /> : <DescriptionIcon color="action" />}
             <Typography variant="h6" fontWeight={700}>{t(m === "paper" ? "ctr_sec_paper" : "ctr_sec_electronic")}</Typography>
-            <Chip size="small" label={items.length} data-count={items.length} color={items.length ? "primary" : "default"} sx={{ fontWeight: 700 }} />
+            <Chip size="small" label={total} data-count={total} color={total ? "primary" : "default"} sx={{ fontWeight: 700 }} />
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t(m === "paper" ? "ctr_sec_paper_hint" : "ctr_sec_electronic_hint")}</Typography>
           <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr", xl: "1fr 1fr 1fr" } }}>
@@ -138,6 +164,7 @@ export function ContractsTab({ districts }: RefData) {
               busy={busyId === c.id} onOpen={() => view(c.id)} onApprove={() => approve(c)} onReviewOk={() => reviewOk(c)} onReturn={() => view(c.id, true)} fail={fail} />)}
           </Box>
           {!items.length && <Typography color="text.secondary">{t("ctr_none")}</Typography>}
+          <Pager total={total} page={pages[m]} onPage={(p) => setPages((x) => ({ ...x, [m]: p }))} />
         </Paper>
       )) : <Paper variant="outlined" sx={{ p: 2 }}>
         <TableContainer><Table size="small" id="ctr-table">
@@ -152,7 +179,7 @@ export function ContractsTab({ districts }: RefData) {
                 <TableCell sx={{ fontFamily: "ui-monospace, monospace", whiteSpace: "nowrap", borderLeft: 4, borderLeftColor: STATUS_EDGE[c.status] }}>{c.display_number || "—"}
                   {c.platform_id && <Typography variant="caption" display="block" color="text.secondary">{c.number}</Typography>}
                   {c.source && c.source !== "flow" && <Typography variant="caption" display="block" color="text.secondary">{t("ctr_src_" + c.source as MessageKey)}</Typography>}</TableCell>
-                <TableCell>{c.customer?.name} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Typography></TableCell>
+                <TableCell>{c.customer?.name}{c.customer?.brand ? ` («${c.customer.brand}»)` : ""} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Typography></TableCell>
                 <TableCell>{districts.find((d) => d.id === c.customer?.district_id)?.name}</TableCell>
                 <TableCell>{t(`ct_${c.type}` as MessageKey)}</TableCell>
                 <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>{fmtMoney(c.total)}</TableCell>
@@ -164,6 +191,7 @@ export function ContractsTab({ districts }: RefData) {
             {data && !data.items.length && <TableRow><TableCell colSpan={8}><Typography color="text.secondary">{t("ctr_none")}</Typography></TableCell></TableRow>}
           </TableBody>
         </Table></TableContainer>
+        {data && <Pager total={data.total} page={page} onPage={setPage} id="ctr-pager" />}
       </Paper>}
       {open !== null && <ContractView id={open} isLegal={isLegal} isAcc={isAcc} districts={districts} startReturn={startReturn} onClose={() => setOpen(null)}
         onChanged={load} onEdit={(id) => { setOpen(null); setWizard({ id }); }} />}
@@ -184,7 +212,8 @@ function ContractCard({ c, district, busy, onOpen, onApprove, onReviewOk, onRetu
       sx={{ p: 2, bgcolor: "background.paper", color: "text.primary", borderLeft: 6, borderLeftColor: STATUS_EDGE[c.status], display: "flex", flexDirection: "column", gap: 1.25 }}>
       <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
         <Box sx={{ minWidth: 0 }}>
-          <Typography variant="h6" fontWeight={700} lineHeight={1.25} sx={{ overflowWrap: "anywhere" }}>{c.customer?.name}</Typography>
+          <Typography variant="h6" fontWeight={700} lineHeight={1.25} sx={{ overflowWrap: "anywhere" }}>{c.customer?.name}
+            {c.customer?.brand && <Typography component="span" color="text.secondary" fontWeight={500}> («{c.customer.brand}»)</Typography>}</Typography>
           <Typography variant="body2" color="text.secondary">
             <Box component="span" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Box>{district ? ` · ${district}` : ""}</Typography>
         </Box>
@@ -310,6 +339,8 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
                 inputProps={{ max: new Date().toISOString().slice(0, 10) }} onChange={(e) => setApr({ ...apr, signed_on: e.target.value })} />
             </Stack>
           </Stack>}
+          {isLegal && needPdf && <DropZone id="ctr-pdf-drop" exts={[".pdf"]} mimes={["application/pdf"]} label={t("ctr_upload_pdf")} disabled={busy}
+            onFile={(f) => act(() => contractsApi.uploadScan(c.id, f), "ctr_pdf_uploaded")} />}
           {ret !== null && <TextField id="ctr-return-comment" autoFocus multiline minRows={2} label={t("ctr_return_comment")} value={ret}
             onChange={(e) => setRet(e.target.value)} helperText={t("ctr_return_hint")} />}
         </Stack>

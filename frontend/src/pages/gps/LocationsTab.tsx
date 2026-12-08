@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from "@mui/material";
 import { locationsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { Geofence, LocationQueueItem } from "@/types";
@@ -16,6 +17,7 @@ export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) =>
   const { t } = useI18n();
   const [items, setItems] = useState<LocationQueueItem[] | null>(null);
   const [open, setOpen] = useState<LocationQueueItem | null>(null);
+  const pg = usePaged(items);
   const load = useCallback(async () => {
     const r = await locationsApi.queue(districtId);
     setItems(r); onCount?.(r.length);
@@ -25,7 +27,7 @@ export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) =>
   return (
     <Stack spacing={1.5} id="gps-locations">
       {!items.length && <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>{t("loc_empty")}</Typography>}
-      {items.map((x) => (
+      {pg.rows.map((x) => (
         <Box key={x.customer.id} data-location={x.customer.id} onClick={() => setOpen(x)} sx={{ cursor: "pointer", border: 1, borderColor: "divider",
           borderLeft: 6, borderLeftColor: x.state === "missing" ? "error.main" : "warning.main", borderRadius: 1, p: 1.5, "&:hover": { bgcolor: "action.hover" } }}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -39,6 +41,7 @@ export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) =>
           </Typography>
         </Box>
       ))}
+      {pg.pager}
       {open && <ConfirmDialog item={open} onClose={() => setOpen(null)} onDone={() => { setOpen(null); load().catch(() => undefined); }} />}
     </Stack>
   );

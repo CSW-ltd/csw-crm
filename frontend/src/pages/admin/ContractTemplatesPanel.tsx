@@ -5,12 +5,12 @@ import AddIcon from "@mui/icons-material/Add";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import { providersApi, tplApi } from "@/api/endpoints";
+import { tplApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { ProviderReq, TplBlock, TplItem, TplList } from "@/types";
+import type { TplBlock, TplItem, TplList } from "@/types";
 
 /**
  * Shartnoma shablonlari (B1, qaror 2026-12-07): viloyat + tur, versiyalar bilan. «Saqlash» — yangi versiya (faol);
@@ -33,11 +33,11 @@ export function ContractTemplatesPanel() {
   const { t, tErr } = useI18n();
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const [data, setData] = useState<TplList | null>(null);
-  const [providers, setProviders] = useState<ProviderReq[]>([]);
   const [edit, setEdit] = useState<{ tpl: TplItem; version: number; blocks: TplBlock[] } | null>(null);
   const [create, setCreate] = useState(false);
   const load = useCallback(() => tplApi.list().then(setData).catch(fail), [fail]);
-  useEffect(() => { load(); providersApi.list().then(setProviders).catch(() => undefined); }, [load]);
+  useEffect(() => { load(); }, [load]);
+  const [showArch, setShowArch] = useState(false);
 
   const open = async (tpl: TplItem, vid: number) => {
     try { const v = await tplApi.version(vid); setEdit({ tpl, version: v.version, blocks: v.blocks }); } catch (e) { fail(e); }
@@ -53,9 +53,11 @@ export function ContractTemplatesPanel() {
         <Button startIcon={<AddIcon />} onClick={() => setCreate(true)} id="tpl-new">{t("tpl_new")}</Button>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{t("tpl_hint")}</Typography>
-      {!data ? <CircularProgress size={22} /> : data.templates.map((tpl) => (
+      {!data ? <CircularProgress size={22} /> : data.templates.filter((x) => !x.archived || showArch).map((tpl) => (
         <Box key={tpl.id} sx={{ mb: 2 }} data-tpl={tpl.id}>
-          <Typography fontWeight={600}>{tpl.name} <Chip size="small" sx={{ ml: 1 }} label={tpl.provider ?? t("tpl_default")} />
+          <Typography fontWeight={600} color={tpl.archived ? "text.secondary" : undefined}>{tpl.name}
+            <Chip size="small" sx={{ ml: 1 }} label={tpl.provider ?? t("tpl_default")} />
+            {tpl.archived && <Chip size="small" color="warning" variant="outlined" sx={{ ml: 0.5 }} label={t("tpl_archived")} />}
             <Chip size="small" variant="outlined" sx={{ ml: 0.5 }} label={t(`tpl_kind_${tpl.kind}` as MessageKey)} /></Typography>
           <Table size="small" sx={{ mt: 0.5 }}>
             <TableHead><TableRow>{["ver", "note", "by", "at", "contracts", ""].map((c) => <TableCell key={c}>{c ? t(`tpl_c_${c}` as MessageKey) : ""}</TableCell>)}</TableRow></TableHead>
@@ -65,35 +67,32 @@ export function ContractTemplatesPanel() {
               <TableCell sx={{ whiteSpace: "nowrap" }}>{new Date(v.at + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent" })}</TableCell>
               <TableCell>{v.contracts}</TableCell>
               <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                <Button size="small" onClick={() => open(tpl, v.id)}>{t(v.active ? "tpl_edit" : "tpl_open")}</Button>
-                {!v.active && <Button size="small" onClick={() => activate(tpl, v.id)}>{t("tpl_activate")}</Button>}
+                <Button size="small" onClick={() => open(tpl, v.id)}>{t(v.active && !tpl.archived ? "tpl_edit" : "tpl_open")}</Button>
+                {!v.active && !tpl.archived && <Button size="small" onClick={() => activate(tpl, v.id)}>{t("tpl_activate")}</Button>}
               </TableCell>
             </TableRow>)}</TableBody>
           </Table>
         </Box>))}
+      {data && data.templates.some((x) => x.archived) && <Button size="small" onClick={() => setShowArch(!showArch)} id="tpl-arch">
+        {t(showArch ? "tpl_arch_hide" : "tpl_arch_show", { n: data.templates.filter((x) => x.archived).length })}</Button>}
       {edit && data && <Editor tpl={edit.tpl} base={edit.version} initial={edit.blocks} keys={data.placeholders}
         onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />}
-      {create && <CreateDialog providers={providers} onClose={() => setCreate(false)} onDone={() => { setCreate(false); load(); }} />}
+      {create && <CreateDialog onClose={() => setCreate(false)} onDone={() => { setCreate(false); load(); }} />}
     </Paper>
   );
 }
 
-function CreateDialog({ providers, onClose, onDone }: { providers: ProviderReq[]; onClose: () => void; onDone: () => void }) {
+function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { t, tErr } = useI18n();
-  const [pid, setPid] = useState<string>("");
   const [kind, setKind] = useState("main");
   const [name, setName] = useState("");
   const go = async () => {
-    try { await tplApi.create({ provider_id: pid ? Number(pid) : null, kind, name }); toast(t("saved")); onDone(); }
+    try { await tplApi.create({ provider_id: null, kind, name }); toast(t("saved")); onDone(); }
     catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); }
   };
   return <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
     <DialogTitle>{t("tpl_new")}</DialogTitle>
     <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-      <TextField select label={t("tpl_provider")} value={pid} onChange={(e) => setPid(e.target.value)} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
-        <MenuItem value="">{t("tpl_default")}</MenuItem>
-        {providers.map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.name}</MenuItem>)}
-      </TextField>
       <TextField select label={t("tpl_kind")} value={kind} onChange={(e) => setKind(e.target.value)}>
         {["main", "amendment"].map((k) => <MenuItem key={k} value={k}>{t(`tpl_kind_${k}` as MessageKey)}</MenuItem>)}
       </TextField>
@@ -163,7 +162,7 @@ function Editor({ tpl, base, initial, keys, onClose, onSaved }: { tpl: TplItem; 
       <TextField size="small" label={t("tpl_note")} value={note} onChange={(e) => setNote(e.target.value)} sx={{ flex: 1, maxWidth: 480 }} />
       <Button onClick={() => tplApi.preview(blocks).catch(err)} disabled={unknown.length > 0} id="tpl-preview">{t("tpl_preview")}</Button>
       <Button onClick={onClose}>{t("cancel")}</Button>
-      <Button variant="contained" onClick={save} disabled={busy || unknown.length > 0 || !blocks.length} id="tpl-save">{t("tpl_save")}</Button>
+      <Button variant="contained" onClick={save} disabled={busy || unknown.length > 0 || !blocks.length || !!tpl.archived} id="tpl-save">{t("tpl_save")}</Button>
     </DialogActions>
   </Dialog>;
 }
