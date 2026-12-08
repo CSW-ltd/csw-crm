@@ -242,6 +242,8 @@ class CustomerOut(ORM):
     fixed_no: str
     code: str | None = None  # korxona maxsus raqami (KTR47)
     stir: str | None
+    kind: str = "legal"  # D2b: legal | self_employed
+    pinfl: str | None = None
     name: str
     brand: str | None = None
     director: str | None

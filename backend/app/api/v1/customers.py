@@ -36,10 +36,10 @@ def _detail(c) -> CustomerDetailOut:
 
 @router.get("", response_model=CustomerPage)
 async def search(district_id: int | None = None, q: str | None = Query(None, max_length=100), incomplete: bool = False,
-                 location: LocationStatus | None = None, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-                 user: User = Reader, db: AsyncSession = DB):
+                 location: LocationStatus | None = None, kind: str | None = Query(None, pattern="^(legal|self_employed)$"),
+                 limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), user: User = Reader, db: AsyncSession = DB):
     rows, total, counts = await repo.search(db, district_id=district_id, q=q, incomplete=incomplete, location=location,
-                                            limit=limit, offset=offset, scope=access.scope(user))
+                                            limit=limit, offset=offset, scope=access.scope(user), kind=kind)
     items = []
     for c in rows:
         item = CustomerListOut.model_validate(c)

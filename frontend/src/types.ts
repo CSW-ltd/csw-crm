@@ -80,12 +80,16 @@ export interface GpsDriver {
 
 export type LocationStatus = "none" | "pending" | "confirmed";
 
+export type CustomerKind = "legal" | "self_employed";
 export interface Customer {
   id: number;
   fixed_no: string;
   /** Korxona maxsus raqami (3 harf + 2 raqam, masalan KTR47) — STIR o'rniga */
   code: string | null;
   stir: string | null;
+  /** D2b: yuridik shaxs yoki o'zini o'zi band qilgan (JSHSHIR bilan) */
+  kind?: CustomerKind;
+  pinfl?: string | null;
   name: string;
   brand?: string | null;
   director: string | null;
@@ -267,7 +271,7 @@ export interface RequestDetail extends RequestItem {
 
 /** STIR bo'yicha qidiruv natijasi (shartnoma ustasining birinchi qadami). */
 export interface StirLookup {
-  customer: { id: number; name: string; district_id: number; code: string } | null;
+  customer: { id: number; name: string; district_id: number; code: string; kind?: CustomerKind } | null;
   active_contract: { id: number; number: string; valid_from: string; valid_to: string } | null;
   last_contract: { id: number; number: string; valid_from: string; valid_to: string } | null;
 }
@@ -397,7 +401,7 @@ export interface ProviderReq { id: number; name: string; code: string; region_id
 
 /** «Yangi shartnoma» jarayoni */
 export type ContractStatus = "draft" | "review" | "ready" | "sent" | "signed" | "returned" | "approved";
-export interface Requisites { name: string; brand?: string | null; stir: string | null; director: string | null; phone: string | null; legal_address: string | null;
+export interface Requisites { name: string; brand?: string | null; kind?: CustomerKind; pinfl?: string | null; stir: string | null; director: string | null; phone: string | null; legal_address: string | null;
   address: string | null; bank: string | null; mfo: string | null; account: string | null; oked: string | null; cadastre: string | null;
   is_rented?: boolean; lat?: number | null; lng?: number | null; geofence?: Geofence | null }
 

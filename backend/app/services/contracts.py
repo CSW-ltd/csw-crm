@@ -42,10 +42,18 @@ SCAN_TYPES = {"application/pdf": "pdf"}  # imzolangan nusxa / asl hujjat — faq
 NEW_BADGE_DAYS = 30  # GPS kartasida «Yangi shartnoma» belgisi
 
 
+SELF_EMPLOYED = "self_employed"
+# D2b: o'zini o'zi band qilgan buyurtmachi — shartnomada karta orqali to'lov bandi (akseptsiz undirish qo'llanilmaydi)
+PAYMENT_CLAUSE_SE = ("Buyurtmachi o‘zini o‘zi band qilgan shaxs hisoblanadi: to‘lovlar bank plastik kartasi orqali Ijrochining hisob raqamiga "
+                     "amalga oshiriladi; shartnomaning to‘lov talabnomasi orqali akseptsiz undirish haqidagi qoidalari qo‘llanilmaydi.")
+
+
 class Requisites(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     brand: str | None = Field(None, max_length=150)  # D1: brend nomi, ixtiyoriy
+    kind: str = Field("legal", pattern="^(legal|self_employed)$")  # D2b
     stir: str | None = Field(None, max_length=9)
+    pinfl: str | None = Field(None, max_length=14)  # D2b: JSHSHIR — o'zini o'zi band qilgan uchun majburiy
     director: str | None = Field(None, max_length=150)
     phone: str | None = Field(None, max_length=30)
     legal_address: str | None = Field(None, max_length=255)
@@ -144,6 +152,10 @@ async def _overlap(db: AsyncSession, customer_id: int, vf: date, vt: date, own_i
     return (await db.execute(q.limit(1))).scalar_one_or_none()
 
 
+async def _pinfl_owner(db: AsyncSession, pinfl: str, own_id: int | None) -> Customer | None:
+    return (await db.execute(select(Customer).where(Customer.pinfl == pinfl, Customer.id != (own_id or -1)))).scalars().first()
+
+
 async def validate(db: AsyncSession, actor: User, body: ContractDraftIn, own_id: int | None = None,
                    existing_src: bool = False, fresh: bool = False) -> tuple[Customer, list[dict]]:
     """fresh — yangi shartnoma raqam olmoqda: boshlanish sanasi = bugun (qo'lda o'zgartirilmaydi)."""
@@ -154,21 +166,28 @@ async def validate(db: AsyncSession, actor: User, body: ContractDraftIn, own_id:
         raise not_found("customer")
     access.check_scope(actor, cust.district_id)
     r, errs = body.requisites, []
-    if not r.stir or not re.fullmatch(r"\d{9}", r.stir):
+    se = r.kind == SELF_EMPLOYED
+    # D2b: o'zini o'zi band qilgan — JSHSHIR majburiy, STIR va bank rekvizitlari ixtiyoriy (karta orqali to'laydi)
+    if se:
+        if not r.pinfl or not re.fullmatch(r"\d{14}", r.pinfl):
+            errs.append(_err("pinfl", "pinfl"))
+        elif await _pinfl_owner(db, r.pinfl, cust.id):
+            errs.append(_err("pinfl", "pinfl_taken"))
+    if (r.stir or not se) and (not r.stir or not re.fullmatch(r"\d{9}", r.stir)):
         errs.append(_err("stir", "stir"))
-    else:
+    elif r.stir:
         try:
             await _check_stir(db, r.stir, cust.id)
         except AppError:
             errs.append(_err("stir", "stir_taken"))
-    for f in ("director", "legal_address", "bank"):
+    for f in ("legal_address",) if se else ("director", "legal_address", "bank"):
         if not (getattr(r, f) or "").strip():
             errs.append(_err(f, "required"))
     if len(phone_digits(r.phone or "")) != 9:
         errs.append(_err("phone", "phone"))
-    if not r.account or not re.fullmatch(r"\d{20}", r.account):
+    if (r.account or not se) and (not r.account or not re.fullmatch(r"\d{20}", r.account)):
         errs.append(_err("account", "account"))
-    if not r.mfo or not re.fullmatch(r"\d{5}", r.mfo):
+    if (r.mfo or not se) and (not r.mfo or not re.fullmatch(r"\d{5}", r.mfo)):
         errs.append(_err("mfo", "mfo"))
     if r.oked and not re.fullmatch(r"\d{4,5}", r.oked):
         errs.append(_err("oked", "oked"))
@@ -282,7 +301,9 @@ def _apply_location(cust: Customer, lat: float | None, lng: float | None, geofen
 def _apply(cust: Customer, ct: Contract, body: ContractDraftIn) -> None:
     r = body.requisites
     cust.name = r.name.strip()
-    cust.stir = r.stir
+    cust.stir = r.stir or None
+    cust.kind = r.kind
+    cust.pinfl = (r.pinfl or None) if r.kind == SELF_EMPLOYED else None
     cust.phone = format_phone(r.phone)
     for f in ("brand", "director", "legal_address", "address", "bank", "mfo", "account", "oked", "cadastre"):
         setattr(cust, f, (getattr(r, f) or "").strip() or None)
@@ -460,17 +481,17 @@ async def active_contract(db: AsyncSession, customer_id: int) -> Contract | None
 
 
 async def lookup(db: AsyncSession, actor: User, stir: str) -> dict:
-    """Usta birinchi qadami: STIR bo'yicha korxona va uning amaldagi shartnomasi (bo'lsa — qo'shimcha shartnoma taklifi).
-    Keyinchalik: bazada yo'q bo'lsa — soliq bazasidan rekvizitlar (CLAUDE.md, kechiktirilgan STIR ishi)."""
+    """Usta birinchi qadami: STIR (9) yoki JSHSHIR (14, o'zini o'zi band qilgan — D2b) bo'yicha korxona va uning amaldagi shartnomasi
+    (bo'lsa — qo'shimcha shartnoma taklifi). Keyinchalik: bazada yo'q bo'lsa — soliq bazasidan rekvizitlar (kechiktirilgan STIR ishi)."""
     from app.repositories import customers as cust_repo
-    cust = await cust_repo.by_stir(db, stir)
+    cust = await (cust_repo.by_pinfl(db, stir) if len(stir) == 14 else cust_repo.by_stir(db, stir))
     if not cust:
         return {"customer": None, "active_contract": None, "last_contract": None}
     access.check_scope(actor, cust.district_id)
     act = await active_contract(db, cust.id)
     last = await last_contract(db, cust.id)
     brief = lambda c: {"id": c.id, "number": c.display_number, "valid_from": c.valid_from, "valid_to": c.valid_to}  # noqa: E731
-    return {"customer": {"id": cust.id, "name": cust.name, "district_id": cust.district_id, "code": cust.code},
+    return {"customer": {"id": cust.id, "name": cust.name, "district_id": cust.district_id, "code": cust.code, "kind": cust.kind},
             "active_contract": brief(act) if act else None, "last_contract": brief(last) if last else None}
 
 
@@ -523,13 +544,14 @@ async def list_requests(db: AsyncSession, actor: User, kind: str | None, status:
     if status:
         q = q.where(ContractRequest.status == status)
     return [{"id": r.id, "kind": r.kind, "status": r.status, "note": r.note, "created_at": r.created_at, "district_id": r.district_id,
-             "customer": {"id": c.id, "name": c.name, "stir": c.stir, "code": c.code, "phone": c.phone},
+             "customer": {"id": c.id, "name": c.name, "stir": c.stir, "pinfl": c.pinfl, "code": c.code, "phone": c.phone},
              "contract": {"id": ct.id, "number": ct.display_number, "valid_to": ct.valid_to, "price": float(ct.price) if ct.price else None} if ct else None}
             for r, c, ct in (await db.execute(q)).all()]
 
 
 class CounterpartyIn(BaseModel):
-    stir: str = Field(pattern=r"^\d{9}$")
+    stir: str | None = Field(None, pattern=r"^\d{9}$")
+    pinfl: str | None = Field(None, pattern=r"^\d{14}$")  # D2b: o'zini o'zi band qilgan (STIR o'rniga)
     name: str = Field(min_length=2, max_length=200)
     district_id: int
     phone: str | None = Field(None, max_length=30)
@@ -540,11 +562,19 @@ async def counterparty(db: AsyncSession, actor: User, body: CounterpartyIn) -> C
     from app.repositories import customers as cust_repo
     from app.schemas import CustomerIn
     from app.services import customer_service
-    cust = await cust_repo.by_stir(db, body.stir)
+    if not body.stir and not body.pinfl:
+        raise invalid("stir_required", "STIR yoki JSHSHIR kerak")
+    cust = await (cust_repo.by_stir(db, body.stir) if body.stir else cust_repo.by_pinfl(db, body.pinfl))
     if cust:
         access.check_scope(actor, cust.district_id)
         return cust
-    return await customer_service.create(db, CustomerIn(name=body.name, district_id=body.district_id, stir=body.stir, phone=body.phone), actor)
+    cust = await customer_service.create(db, CustomerIn(name=body.name, district_id=body.district_id, stir=body.stir, phone=body.phone), actor)
+    if body.pinfl and not body.stir:
+        c = await db.get(Customer, cust.id)
+        c.kind, c.pinfl = SELF_EMPLOYED, body.pinfl
+        await db.commit()
+        cust = await cust_repo.get(db, cust.id)
+    return cust
 
 
 async def save_draft(db: AsyncSession, actor: User, contract_id: int, body: ContractDraftIn) -> Contract:
@@ -910,7 +940,8 @@ def out(ct: Contract, used: float | None = None, with_events: bool = False) -> d
          "valid_from": ct.valid_from, "valid_to": ct.valid_to, "signed_on": ct.signed_on, "place": ct.place, "sign_method": ct.sign_method,
          "has_scan": bool(ct.scan_key), "return_comment": ct.return_comment, "signed_at": ct.signed_at, "approved_at": ct.approved_at,
          "created_at": ct.created_at, "total": float(t["total"]), "vat": float(t["vat"]), "is_active": ct.is_active,
-         "customer": {"id": c.id, "name": c.name, "brand": c.brand, "code": c.code, "stir": c.stir, "district_id": c.district_id, "director": c.director,
+         "customer": {"id": c.id, "name": c.name, "brand": c.brand, "code": c.code, "stir": c.stir, "kind": c.kind, "pinfl": c.pinfl,
+                      "district_id": c.district_id, "director": c.director,
                       "phone": c.phone, "legal_address": c.legal_address, "address": c.address, "bank": c.bank, "mfo": c.mfo,
                       "account": c.account, "oked": c.oked, "cadastre": c.cadastre, "is_rented": c.is_rented,
                       "lat": c.lat, "lng": c.lng, "location_status": c.location_status.value,
@@ -938,11 +969,17 @@ def _blank(v) -> str:
     return (str(v).strip() if v not in (None, "") else "") or "______"
 
 
+def _se_blank(cust: Customer, v, empty: str = "—") -> str:
+    """O'zini o'zi band qilganda bo'sh bank rekvizitlari — chiziqcha (to'ldiriladigan joy emas)."""
+    return empty if cust.kind == SELF_EMPLOYED and not (v or "").strip() else _blank(v)
+
+
 def context(ct: Contract, cust: Customer, prov: Provider | None) -> dict:
     t = totals(ct.type, ct.price, ct.annual_volume, ct.annual_trips, ct.valid_from, ct.valid_to)
     qty_dec = 0 if t["qty"] == t["qty"].to_integral() else 3
     vf, vt = ct.valid_from, ct.valid_to
     p = prov
+    se = cust.kind == SELF_EMPLOYED
     return {
         "number": ct.platform_id or ct.number or "______", "place": _blank(ct.place), "date": (ct.signed_on or ct.valid_from).strftime("%d.%m.%Y"),
         "valid_from": vf.strftime("%d.%m.%Y"), "valid_to": vt.strftime("%d.%m.%Y"),
@@ -953,10 +990,12 @@ def context(ct: Contract, cust: Customer, prov: Provider | None) -> dict:
         "provider_account": _blank(p.account if p else None), "provider_bank": _blank(p.bank if p else None),
         "provider_mfo": _blank(p.mfo if p else None),
         "customer_name": _blank(cust.name + (f" («{cust.brand.strip()}»)" if (cust.brand or "").strip() else "")),
-        "customer_brand": (cust.brand or "").strip(), "customer_director": _blank(cust.director),
+        "customer_brand": (cust.brand or "").strip(), "customer_director": _blank(cust.director or (cust.name if se else None)),
         "customer_address": _blank(cust.legal_address or cust.address), "customer_phone": _blank(cust.phone),
-        "customer_stir": _blank(cust.stir), "customer_oked": _blank(cust.oked), "customer_account": _blank(cust.account),
-        "customer_bank": _blank(cust.bank), "customer_mfo": _blank(cust.mfo),
+        "customer_stir": _blank(cust.stir), "customer_oked": _blank(cust.oked), "customer_account": _se_blank(cust, cust.account),
+        "customer_bank": _se_blank(cust, cust.bank, "plastik karta orqali"), "customer_mfo": _se_blank(cust, cust.mfo),
+        "customer_pinfl": (cust.pinfl or "") if se else "", "customer_id_label": "ЖШШИР" if se else "СТИР",
+        "customer_id": _blank(cust.pinfl if se else cust.stir), "payment_clause": PAYMENT_CLAUSE_SE if se else "",
         "object_address": _blank(cust.address or cust.legal_address), "cadastre": _blank(cust.cadastre),
         "cadastre_clause": f", kadastr raqami: {cust.cadastre.strip()} bo‘lgan" if (cust.cadastre or "").strip() else "",
         "ownership": "ijara" if cust.is_rented else "mulk",
@@ -972,7 +1011,7 @@ async def document(db: AsyncSession, actor: User, contract_id: int, fmt: str) ->
     ct = await _own(db, actor, contract_id)
     prov = await _provider(db, ct.customer.district_id)
     v = await contract_tpl.version_for(db, ct, prov.id if prov else None)
-    blocks = contract_tpl.fill(contract_tpl.blocks_of(v), context(ct, ct.customer, prov))
+    blocks = contract_tpl.drop_empty(contract_tpl.fill(contract_tpl.blocks_of(v), context(ct, ct.customer, prov)))
     title = f"Shartnoma {ct.display_number}"
     paper = ct.sign_method == "paper"
     fname = re.sub(r"[^\w\-]+", "_", f"shartnoma_{ct.display_number}")

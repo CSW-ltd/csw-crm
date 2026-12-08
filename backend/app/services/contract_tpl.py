@@ -21,7 +21,8 @@ from app.services import situation
 KINDS = ("main", "amendment")
 BLOCK_TYPES = ("title", "pair", "h", "p", "table", "req", "sign")
 PH = re.compile(r"\{(\w+)\}")
-KEYS = [*legacy.KEYS, "customer_brand"]  # D1: brend nomi (customer_name da ham qavsda bor)
+# D1: brend nomi (customer_name da ham qavsda bor); D2b: o'zini o'zi band qilgan — JSHSHIR, «STIR / JSHSHIR» yorlig'i, karta bilan to'lov bandi
+KEYS = [*legacy.KEYS, "customer_brand", "customer_pinfl", "customer_id_label", "customer_id", "payment_clause"]
 MAX_BLOCKS = 400
 
 
@@ -34,6 +35,29 @@ def fill(x, ctx: dict):
     if isinstance(x, dict):
         return {k: fill(v, ctx) for k, v in x.items()}
     return x
+
+
+def drop_empty(blocks: list) -> list:
+    """To'ldirilgandan keyin bo'sh qolgan paragraflar chiqarilmaydi (masalan, yuridik shaxsda `{payment_clause}`)."""
+    return [b for b in blocks if not (b and b[0] == "p" and isinstance(b[1], str) and not b[1].strip())]
+
+
+def with_self_employed(blocks: list) -> tuple[list, bool]:
+    """D2b: shablonga o'zini o'zi band qilganlar uchun o'rinbosarlar (yangi versiya uchun; mavjud versiya o'zgarmaydi):
+    buyurtmachi rekvizitlarida `{customer_stir}` → `{customer_id_label}: {customer_id}` (STIR yoki JSHSHIR);
+    narx (`{price}`) bandidan keyin `{payment_clause}` paragrafi (yuridik shaxsda bo'sh — chiqarilmaydi)."""
+    out, changed = json.loads(json.dumps(blocks)), False
+    for b in out:
+        if b and b[0] == "req" and isinstance(b[1], dict):
+            for pair in b[1].get("right", []):
+                if pair[1].strip() == "{customer_stir}":
+                    pair[0], pair[1], changed = "{customer_id_label}", "{customer_id}", True
+    if not any("{payment_clause}" in s for s in _strings(out)):
+        i = next((i for i, b in enumerate(out) if b and b[0] == "p" and "{price}" in b[1]), None)
+        if i is not None:
+            out.insert(i + 1, ["p", "{payment_clause}"])
+            changed = True
+    return out, changed
 
 
 def _strings(x):
@@ -245,8 +269,9 @@ SAMPLE = {"number": "SH-2026/0001", "place": "Test tumani", "date": "01.01.2026"
           "object_address": "Test sh., 2-uy", "cadastre": "______", "cadastre_clause": "", "ownership": "mulk",
           "ownership_text": "mulk huquqi asosida tegishli", "qty": "12", "unit": "oy", "unit_net": "100 000,00", "net": "1 200 000,00",
           "vat": "144 000,00", "total": "1 344 000,00", "total_words": "bir million uch yuz qirq to‘rt ming so‘m 00 tiyin",
-          "price": "112 000", "price_words": "bir yuz o‘n ikki ming"}
+          "price": "112 000", "price_words": "bir yuz o‘n ikki ming",
+          "customer_pinfl": "", "customer_id_label": "СТИР", "customer_id": "300000001", "payment_clause": ""}
 
 
 def preview(blocks: list) -> list:
-    return fill(validate(blocks), SAMPLE)
+    return drop_empty(fill(validate(blocks), SAMPLE))

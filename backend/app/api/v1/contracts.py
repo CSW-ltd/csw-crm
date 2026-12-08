@@ -81,8 +81,8 @@ async def start(body: StartIn, user: User = Legal, db: AsyncSession = DB) -> dic
 
 
 @router.get("/lookup")
-async def lookup(stir: str = Query(pattern=r"^\d{9}$"), user: User = Legal, db: AsyncSession = DB) -> dict:
-    """STIR bo'yicha korxona va amaldagi shartnoma (bo'lsa — qo'shimcha shartnoma taklif qilinadi)."""
+async def lookup(stir: str = Query(pattern=r"^(\d{9}|\d{14})$"), user: User = Legal, db: AsyncSession = DB) -> dict:
+    """STIR (9) yoki JSHSHIR (14) bo'yicha korxona va amaldagi shartnoma (bo'lsa — qo'shimcha shartnoma taklif qilinadi)."""
     return await svc.lookup(db, user, stir)
 
 

@@ -27,14 +27,17 @@ const MapEditor = lazy(() => import("@/components/MapEditor"));  // Leaflet — 
 const TYPES: ContractType[] = ["by_volume", "per_trip", "monthly", "one_off"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const yearEnd = () => `${todayIso().slice(0, 4)}-12-31`;
-const EMPTY_REQ: Requisites = { name: "", brand: "", stir: "", director: "", phone: "", legal_address: "", address: "", bank: "", mfo: "", account: "",
+const EMPTY_REQ: Requisites = { name: "", brand: "", kind: "legal", pinfl: "", stir: "", director: "", phone: "", legal_address: "", address: "", bank: "", mfo: "", account: "",
   oked: "", cadastre: "", is_rented: false, lat: null, lng: null, geofence: null };
-type ReqText = Exclude<keyof Requisites, "is_rented" | "lat" | "lng" | "geofence">;
+type ReqText = Exclude<keyof Requisites, "is_rented" | "lat" | "lng" | "geofence" | "kind">;
 const REQ_FIELDS: { k: ReqText; span: number; digits?: number }[] = [
-  { k: "name", span: 2 }, { k: "stir", span: 1, digits: 9 }, { k: "brand", span: 1 }, { k: "director", span: 1 }, { k: "phone", span: 1 },
+  { k: "name", span: 2 }, { k: "pinfl", span: 1, digits: 14 }, { k: "stir", span: 1, digits: 9 }, { k: "brand", span: 1 }, { k: "director", span: 1 }, { k: "phone", span: 1 },
   { k: "legal_address", span: 3 }, { k: "address", span: 2 }, { k: "cadastre", span: 1 },
   { k: "bank", span: 2 }, { k: "mfo", span: 1, digits: 5 }, { k: "account", span: 2, digits: 20 }, { k: "oked", span: 1, digits: 5 },
 ];
+/** D2b: o'zini o'zi band qilganda ixtiyoriy maydonlar (bank hisobi yo'q — karta orqali to'laydi) */
+const SE_OPTIONAL = new Set<ReqText>(["stir", "director", "bank", "mfo", "account"]);
+const isPinfl = (v: string) => v.length === 14;
 
 /** Shartnoma o'zgarganda ro'yxatlar yangilanadi (ustani qayerdan ochilganidan qat'i nazar). */
 export const CONTRACTS_CHANGED = "csw:contracts-changed";
@@ -112,9 +115,10 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     setPendingStir(stir); setStirLock(true); setCustomer(null); setOrigLoc(null); setChecked(null);
     setForm((f) => ({ ...f, place: f.place || (cpDistrict !== "" ? districtName(cpDistrict) : ""),
       sign_method: mode === "existing" ? "paper" : f.sign_method,
-      requisites: { ...f.requisites, stir, name: f.requisites.name || name, phone: f.requisites.phone || (appeal?.caller_phone ?? "") } }));
+      requisites: { ...f.requisites, ...(isPinfl(stir) ? { kind: "self_employed" as const, pinfl: stir, stir: "" } : { kind: "legal" as const, stir, pinfl: "" }),
+        name: f.requisites.name || name, phone: f.requisites.phone || (appeal?.caller_phone ?? "") } }));
   };
-  /** STIR 9 raqam bo'ldi — bazadan tekshiruv (keyinchalik: my.soliq'dan rekvizitlar). */
+  /** STIR (9) yoki JSHSHIR (14) — bazadan tekshiruv (keyinchalik: my.soliq'dan rekvizitlar). */
   const onStir = async (stir: string) => {
     setBusy(true);
     try {
@@ -128,9 +132,16 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
       if (r.customer) await pickCustomer(r.customer.id); else startNew(stir);  // shartnomasiz korxona (masalan, tashlab ketilgan loyiha)
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
+  // STIR (9) — biroz kutib (JSHSHIR yozilayotgan bo'lishi mumkin), JSHSHIR (14) — darhol
+  useEffect(() => {
+    if (busy || stirInput === pendingStir || (stirInput.length !== 9 && stirInput.length !== 14)) return;
+    const h = setTimeout(() => onStir(stirInput), stirInput.length === 14 ? 0 : 700);
+    return () => clearTimeout(h);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stirInput]);
   const auto = useRef(false);
   useEffect(() => {  // murojaatdan: STIR tayyor — darhol tekshiriladi
-    if (!auto.current && !contractId && appeal?.stir && /^\d{9}$/.test(appeal.stir)) { auto.current = true; setStirInput(appeal.stir); onStir(appeal.stir); }
+    if (!auto.current && !contractId && appeal?.stir && /^(\d{9}|\d{14})$/.test(appeal.stir)) { auto.current = true; setStirInput(appeal.stir); }  // tekshiruv — yuqoridagi effekt
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const fromCustomer = (c: Partial<Requisites> & { name: string }) => ({ ...EMPTY_REQ, ...Object.fromEntries(Object.entries(c)
@@ -203,7 +214,7 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     const name = form.requisites.name.trim();
     if (!pendingStir) { toast(t("cp_need_stir"), "error"); return null; }
     if (name.length < 2 || cpDistrict === "") { toast(t("ex_need_name_district"), "error"); return null; }
-    const c = await contractsApi.counterparty({ stir: pendingStir, name, district_id: cpDistrict, phone: form.requisites.phone || null });
+    const c = await contractsApi.counterparty({ stir: isPinfl(pendingStir) ? null : pendingStir, pinfl: isPinfl(pendingStir) ? pendingStir : null, name, district_id: cpDistrict, phone: form.requisites.phone || null });
     setCustomer({ id: c.id, name: c.name, district_id: c.district_id });
     setOrigLoc({ lat: null, lng: null });
     setPendingStir(null);
@@ -266,6 +277,7 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
   const priceEditable = manualSrc && (canPrice || (!vol && tariff === null));
   const priceOff = (vol || tariff != null) && form.price != null && form.price > 0 && (tariff == null || Number(form.price) !== Number(tariff));
   const unitLabel = t(`tf_unit_${form.type}` as MessageKey);
+  const se = form.requisites.kind === "self_employed";
   const setReq = (k: ReqText, v: string) => { setForm({ ...form, requisites: { ...form.requisites, [k]: v } }); setChecked(null); };
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => { setForm({ ...form, [k]: v }); setChecked(null); };
   const helper = (f: string, hint?: string) => {
@@ -301,11 +313,11 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
         </Stack>}
         {step === 1 && mode !== "excel" && <Stack spacing={2}>
           {!customer && <Stack spacing={1.5} id="cp-stir-block" sx={{ maxWidth: 640, width: "100%", alignSelf: "center", mx: "auto" }}>
-            <TextField id="cp-stir" label={t("cp_stir")} value={stirInput} autoFocus disabled={busy} required
-              onChange={(e) => { const v = onlyDigits(e.target.value, 9); setStirInput(v); setChecked(null);
-                if (pendingStir && v !== pendingStir) { setPendingStir(null); setStirLock(false); }
-                if (v.length === 9 && v !== pendingStir) onStir(v); }}
-              inputProps={{ inputMode: "numeric", maxLength: 9 }} helperText={stirInput && stirInput.length < 9 ? t("ctr_digits", { n: "9" }) : " "} />
+            <TextField id="cp-stir" label={t("cp_stir_or_pinfl")} value={stirInput} autoFocus disabled={busy} required
+              onChange={(e) => { const v = onlyDigits(e.target.value, 14); setStirInput(v); setChecked(null);
+                if (pendingStir && v !== pendingStir) { setPendingStir(null); setStirLock(false); } }}
+              inputProps={{ inputMode: "numeric", maxLength: 14 }}
+              helperText={stirInput.length === 14 ? t("cp_pinfl_detected") : stirInput && stirInput.length !== 9 ? t("cp_stir_pinfl_hint") : " "} />
             {pendingStir && <Alert severity="info" id="cp-soliq">{t("cp_soliq_wait")}</Alert>}
             {pendingStir && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
               <TextField id="cp-name" size="small" name="name" label={t("ctr_f_name")} value={form.requisites.name} sx={{ flex: 1 }}
@@ -325,20 +337,29 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
                   textDecoration: "underline", "&:focus-visible": { outline: 2 } }}>{errLabel(e.field)}</Box> — {t(`ce_${e.code}` as MessageKey)}</li>)}
             </Box>
           </Alert>}
-          <Typography variant="subtitle2" color="text.secondary">{t("ctr_requisites")}{customer ? ` · ${districtName(customer.district_id)}` : ""}</Typography>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }}>
+            <Typography variant="subtitle2" color="text.secondary" sx={{ flex: 1 }}>{t("ctr_requisites")}{customer ? ` · ${districtName(customer.district_id)}` : ""}</Typography>
+            <ToggleButtonGroup exclusive size="small" value={form.requisites.kind ?? "legal"} id="ctr-kind" disabled={stirLock}
+              onChange={(_, v) => { if (v) { setForm((f) => ({ ...f, requisites: { ...f.requisites, kind: v } })); setChecked(null); } }}>
+              <ToggleButton value="legal" data-kind="legal">{t("kind_legal")}</ToggleButton>
+              <ToggleButton value="self_employed" data-kind="self_employed">{t("kind_self_employed")}</ToggleButton>
+            </ToggleButtonGroup>
+          </Stack>
+          {se && <Alert severity="info" variant="outlined" id="ctr-se-hint">{t("ctr_se_hint")}</Alert>}
           <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" } }}>
-            {REQ_FIELDS.filter((f) => customer || (f.k !== "name" && f.k !== "stir")).map((f) => f.k === "cadastre"
+            {REQ_FIELDS.filter((f) => (customer || (f.k !== "name" && f.k !== "stir" && f.k !== "pinfl")) && (f.k !== "pinfl" || se)).map((f) => f.k === "cadastre"
               ? <Stack key={f.k} direction="row" spacing={1} alignItems="flex-start">
                 <TextField size="small" name="cadastre" label={`${t("ctr_f_cadastre")} (${t("ctr_optional_short")})`} value={form.requisites.cadastre ?? ""}
                   onChange={(e) => setReq("cadastre", e.target.value)} sx={{ flex: 1 }} />
                 <FormControlLabel sx={{ mr: 0, whiteSpace: "nowrap" }} label={t("ctr_rented")} control={<Checkbox size="small" name="is_rented"
                   checked={!!form.requisites.is_rented} onChange={(e) => { setForm({ ...form, requisites: { ...form.requisites, is_rented: e.target.checked } }); setChecked(null); }} />} />
               </Stack>
-              : <TextField key={f.k} size="small" name={f.k} label={t(`ctr_f_${f.k}` as MessageKey)} value={form.requisites[f.k] ?? ""}
+              : <TextField key={f.k} size="small" name={f.k} value={form.requisites[f.k] ?? ""}
+              label={se && SE_OPTIONAL.has(f.k) ? `${t(`ctr_f_${f.k}` as MessageKey)} (${t("ctr_optional_short")})` : t(`ctr_f_${f.k}` as MessageKey)}
               onChange={(e) => setReq(f.k, f.digits ? onlyDigits(e.target.value, f.digits) : e.target.value)} error={!!errOf(f.k)}
               helperText={helper(f.k, f.digits && f.k !== "oked" ? String(f.digits) : undefined)}
               inputProps={f.digits ? { inputMode: "numeric", maxLength: f.digits } : undefined}
-              InputProps={f.k === "stir" && stirLock ? { readOnly: true } : undefined}
+              InputProps={stirLock && f.k === (se ? "pinfl" : "stir") ? { readOnly: true } : undefined}
               sx={{ gridColumn: { md: `span ${f.span}` } }} />)}
             <CoordFields lat={form.requisites.lat} lng={form.requisites.lng} error={errOf("coords") ? helper("coords") : undefined}
               status={coordStatus()}

@@ -180,6 +180,9 @@ class Customer(TimestampMixin, Base):
     code: Mapped[str | None] = mapped_column(String(5), unique=True)
     # STIR Excel'da yo'q — keyin yuridik bo'lim to'ldiradi; takrorlanmaydi (keyin Soliq API orqali tekshiriladi)
     stir: Mapped[str | None] = mapped_column(String(9), unique=True)
+    # D2b: legal — yuridik shaxs / YaTT; self_employed — o'zini o'zi band qilgan shaxs (JSHSHIR bilan, bank hisobisiz, karta orqali to'laydi)
+    kind: Mapped[str] = mapped_column(String(20), default="legal", server_default="legal")
+    pinfl: Mapped[str | None] = mapped_column(String(14), unique=True)  # JSHSHIR (14 raqam) — o'zini o'zi band qilganlar uchun majburiy
     name: Mapped[str] = mapped_column(String(200))
     name_key: Mapped[str] = mapped_column(String(200))  # birlashtirish uchun normallashtirilgan nom
     brand: Mapped[str | None] = mapped_column(String(150))  # D1: ko'chadagi (brend) nomi, ixtiyoriy

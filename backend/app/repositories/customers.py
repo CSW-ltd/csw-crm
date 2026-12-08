@@ -17,10 +17,12 @@ def _active_contract_exists(today: date):
 
 
 async def search(db: AsyncSession, *, district_id: int | None, q: str | None, incomplete: bool, location: LocationStatus | None,
-                 limit: int, offset: int, scope: set[int] | None = None) -> tuple[list[Customer], int, dict[int, int]]:
+                 limit: int, offset: int, scope: set[int] | None = None, kind: str | None = None) -> tuple[list[Customer], int, dict[int, int]]:
     cond = []
     if district_id:
         cond.append(Customer.district_id == district_id)
+    if kind:
+        cond.append(Customer.kind == kind)
     if scope is not None:  # admin emas — faqat o'z tumanlari
         cond.append(Customer.district_id.in_(scope or {-1}))
     if q and q.strip():
@@ -31,14 +33,14 @@ async def search(db: AsyncSession, *, district_id: int | None, q: str | None, in
         if re.fullmatch(r"[A-Za-z]{3}\d{2}", text):  # maxsus raqam (KTR47) — faqat aniq moslik
             like, digits = [Customer.code == text.upper()], ""
         if digits:
-            like.append(Customer.stir.contains(digits))
+            like += [Customer.stir.contains(digits), Customer.pinfl.contains(digits)]
             if len(digits) == 9:  # to'liq telefon raqami
                 phone = format_phone(digits)
                 like += [Customer.phone == phone,
                          Customer.id.in_(select(CustomerContact.customer_id).where(CustomerContact.phone == phone))]
         cond.append(or_(*like))
     if incomplete:
-        cond.append(or_(Customer.stir.is_(None), ~_active_contract_exists(date.today())))
+        cond.append(or_(and_(Customer.stir.is_(None), Customer.pinfl.is_(None)), ~_active_contract_exists(date.today())))
     if location:
         cond.append(Customer.location_status == location)
     total = (await db.execute(select(func.count()).select_from(Customer).where(*cond))).scalar_one()
@@ -62,6 +64,10 @@ async def get(db: AsyncSession, customer_id: int, lock: bool = False) -> Custome
 
 async def by_stir(db: AsyncSession, stir: str) -> Customer | None:
     return (await db.execute(select(Customer).where(Customer.stir == stir))).scalars().first()
+
+
+async def by_pinfl(db: AsyncSession, pinfl: str) -> Customer | None:
+    return (await db.execute(select(Customer).where(Customer.pinfl == pinfl))).scalars().first()
 
 
 async def by_name_key(db: AsyncSession, district_id: int, name_key: str) -> Customer | None:

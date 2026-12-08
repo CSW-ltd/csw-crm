@@ -7,7 +7,7 @@ import { PAGE, Pager } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { useCan } from "@/hooks/useCan";
-import type { CustomerListItem, LocationStatus } from "@/types";
+import type { CustomerKind, CustomerListItem, LocationStatus } from "@/types";
 import { districtLabel, type RefData } from "./AdminHome";
 import { CustomerDialog } from "./CustomerDialog";
 import { ImportDialog } from "./ImportDialog";
@@ -41,6 +41,7 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
   const [query, setQuery] = useState("");
   const [incomplete, setIncomplete] = useState(false);
   const [loc, setLoc] = useState<LocationStatus | "">("");
+  const [kind, setKind] = useState<CustomerKind | "">("");
   const [page, setPage] = useState(0);
   const rows = PAGE;
   const [openId, setOpenId] = useState<number | "new" | null>(null);
@@ -52,11 +53,11 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
   const load = useCallback(async () => {
     try {
       const res = await customersApi.search({ district_id: district || undefined, q: query || undefined, incomplete: incomplete || undefined,
-        location: loc || undefined, limit: rows, offset: page * rows });
+        location: loc || undefined, kind: kind || undefined, limit: rows, offset: page * rows });
       setItems(res.items);
       setTotal(res.total);
     } catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); }
-  }, [district, query, incomplete, loc, page, rows, tErr]);
+  }, [district, query, incomplete, loc, kind, page, rows, tErr]);
   useEffect(() => { load(); }, [load]);
 
   const resetPage = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(0); };
@@ -75,6 +76,11 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
           onChange={(e) => resetPage(setLoc)(e.target.value as LocationStatus | "")}>
           <MenuItem value="">{t("all")}</MenuItem>
           {(["none", "pending", "confirmed"] as const).map((s) => <MenuItem key={s} value={s}>{t(`loc_${s}`)}</MenuItem>)}
+        </TextField>
+        <TextField id="c-kind" size="small" select label={t("cust_kind")} value={kind} sx={{ minWidth: 190 }}
+          onChange={(e) => resetPage(setKind)(e.target.value as CustomerKind | "")}>
+          <MenuItem value="">{t("all")}</MenuItem>
+          {(["legal", "self_employed"] as const).map((k) => <MenuItem key={k} value={k}>{t(`kind_${k}`)}</MenuItem>)}
         </TextField>
         <FormControlLabel control={<Switch id="c-incomplete" checked={incomplete} onChange={(e) => resetPage(setIncomplete)(e.target.checked)} />}
           label={t("only_incomplete")} />
@@ -95,11 +101,12 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
               <TableRow key={c.id} hover sx={{ cursor: "pointer" }} onClick={() => setOpenId(c.id)}>
                 <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>{c.fixed_no}</TableCell>
                 <TableCell>
-                  <Typography variant="body2" fontWeight={600}>{c.name}{c.brand ? ` («${c.brand}»)` : ""}</Typography>
+                  <Typography variant="body2" fontWeight={600}>{c.name}{c.brand ? ` («${c.brand}»)` : ""}
+                    {c.kind === "self_employed" && <Chip size="small" variant="outlined" label={t("kind_self_employed")} sx={{ ml: 1 }} data-kind="self_employed" />}</Typography>
                   <Typography variant="caption" color="text.secondary">{[c.activity_type, c.address].filter(Boolean).join(" · ") || "—"}</Typography>
                 </TableCell>
                 <TableCell>{districtLabel(districts, c.district_id)}</TableCell>
-                <TableCell sx={{ fontFamily: "monospace" }}>{c.stir ?? "—"}</TableCell>
+                <TableCell sx={{ fontFamily: "monospace" }}>{c.stir ?? c.pinfl ?? "—"}</TableCell>
                 <TableCell sx={{ whiteSpace: "nowrap" }}>{c.phone ?? "—"}{c.contacts_count > 1 && <Typography component="span" variant="caption" color="text.secondary"> +{c.contacts_count - 1}</Typography>}</TableCell>
                 <TableCell><MissingChips missing={c.missing_fields} /></TableCell>
                 <TableCell><LocationChip status={c.location_status} /></TableCell>
