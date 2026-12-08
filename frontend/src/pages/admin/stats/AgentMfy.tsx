@@ -1,19 +1,22 @@
-/** S6a: MFY qamrovi — Windows agenti Excel'idagi varaqlar brauzerda: «Соатлик» (kun bloklari) va haftalik varaqlar tab ko'rinishida.
- * Ustunlar ketma-ketligi, sarlavhalar (kirill — Excel'dagidek), «Жами» qatorlari va ranglar Excel bilan bir xil; ma'lumot serverda
- * Excel bilan bitta manbadan (coverage_view.hourly_table / weeks_data). KPI — faqat shu varaqning «Жами» qatoridan. */
-import { useEffect, useState, type ReactNode } from "react";
-import { Alert, Box, Button, CircularProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography } from "@mui/material";
+/** S6a: MFY qamrovi — Windows agenti Excel'idagi varaqlar brauzerda: «Соатлик» va haftalik varaqlar tab ko'rinishida.
+ * Ustunlar va ularning tartibi Excel'dagidek (sarlavhalar kirill — Excel'dagidek); ko'rinish — yagona jadval dizayni (components/XTable):
+ * Excel fon ranglari yo'q, % — rangli raqam + chiziq, «o'zgarmagan» — qizil «—». «Соатлик»da bir vaqtda bitta kun — kunlar lentasi + ‹ ›.
+ * Ma'lumot serverda Excel bilan bitta manbadan (coverage_view.hourly_table / weeks_data). KPI — faqat shu varaq / kunning «Жами» qatoridan. */
+import { useEffect, useState } from "react";
+import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
+import PrevIcon from "@mui/icons-material/ChevronLeft";
+import NextIcon from "@mui/icons-material/ChevronRight";
 import { gpsApi, topicsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
+import { PCT_COLOR, Pct, XTable, XTd, XTh } from "@/components/XTable";
 import type { AgCell, AgHourlyBlock, AgMfy, AgWeek } from "@/types";
 
-const HDR = "#DDEBF7", TOT = "#F2F2F2", NOCHG = "#FF4B4B", BORDER = "1px solid #999", INK = "#1b1b1b";  // rangli katakda matn — doim qora (qorong'i mavzuda ham)
-/** Excel'dagi shartli formatlash: < 50% — qizg'ish, 50–90% — sariq, ≥ 90% — yashil. */
-const pctBg = (v: number | null | undefined) => v == null ? undefined : v < 0.5 ? "#F8CBAD" : v < 0.9 ? "#FFE699" : "#C6EFCE";
-const pct = (v: number | null | undefined) => v == null ? "" : `${Math.round(v * 100)}%`;
+const SAME = "Олдинги соатга нисбатан қамров ўзгармаган";
+const SAME_W = "Шу куни техника чиққан, лекин қамров ўзгармаган";
 const hm = (s: number | null | undefined) => {
   if (s == null) return "";
   const m = Math.round(s / 60);
@@ -21,30 +24,15 @@ const hm = (s: number | null | undefined) => {
 };
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const thisMonth = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7);
+const cellPct = (c: AgCell, title: string) => c == null ? null : "same" in c ? <Pct v={null} same sameTitle={title} /> : <Pct v={c.v} />;
+const n0 = (v: number) => v.toLocaleString("ru-RU");
 
-const cellSx = { border: BORDER, px: 0.75, py: 0.4, fontSize: 12.5, lineHeight: 1.3, verticalAlign: "middle" } as const;
-const hSx = { ...cellSx, bgcolor: HDR, color: INK, fontWeight: 700, textAlign: "center", whiteSpace: "pre-line", fontSize: 12 } as const;
-
-function Th({ children, rs, cs, w, sx }: { children?: ReactNode; rs?: number; cs?: number; w?: number; sx?: object }) {
-  return <Box component="th" rowSpan={rs} colSpan={cs} sx={{ ...hSx, minWidth: w, ...sx }}>{children}</Box>;
-}
-function Td({ children, rs, cs, bg, bold, left, sx }: { children?: ReactNode; rs?: number; cs?: number; bg?: string; bold?: boolean; left?: boolean; sx?: object }) {
-  return <Box component="td" rowSpan={rs} colSpan={cs}
-    sx={{ ...cellSx, bgcolor: bg, color: bg ? INK : undefined, fontWeight: bold ? 700 : 400, textAlign: left ? "left" : "center", ...sx }}>{children}</Box>;
-}
-function PctTd({ c, rs, bold, bg }: { c: AgCell | number | null | undefined; rs?: number; bold?: boolean; bg?: string }) {
-  if (c != null && typeof c === "object" && "same" in c) return <Td rs={rs} bg={NOCHG} bold={bold} />;
-  const v = c == null ? null : typeof c === "number" ? c : c.v;
-  return <Td rs={rs} bg={pctBg(v) ?? bg} bold={bold}>{pct(v)}</Td>;
-}
-const tableSx = { borderCollapse: "collapse", width: "max-content", minWidth: "100%", bgcolor: "background.paper",
-  "& thead": { position: "sticky", top: 0, zIndex: 2 } } as const;
-
-function Kpis({ items }: { items: [string, string, string?][] }) {
+/** KPI kartalari — faqat jadvaldagi «Жами» qatori qiymatlari; % — rangli raqam (fon bo'yalmaydi). */
+function Kpis({ items }: { items: [string, string, number?][] }) {
   return <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: `repeat(${Math.min(items.length, 6)}, minmax(0,1fr))` } }}>
-    {items.map(([label, value, bg]) => <Paper key={label} variant="outlined" sx={{ p: 1.25, bgcolor: bg, color: bg ? INK : undefined }} data-agkpi={label}>
-      <Typography variant="caption" sx={{ display: "block", lineHeight: 1.3, whiteSpace: "pre-line", color: bg ? INK : "text.secondary", opacity: bg ? 0.75 : 1 }}>{label}</Typography>
-      <Typography sx={{ fontFamily: "ui-monospace, monospace", fontSize: 22, fontWeight: 700 }}>{value || "—"}</Typography>
+    {items.map(([label, value, p]) => <Paper key={label} variant="outlined" sx={{ p: 1.25 }} data-agkpi={label}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3, whiteSpace: "pre-line" }}>{label}</Typography>
+      <Typography sx={{ fontFamily: "ui-monospace, monospace", fontSize: 22, fontWeight: 700, color: p != null ? PCT_COLOR(p) : undefined }}>{value || "—"}</Typography>
     </Paper>)}
   </Box>;
 }
@@ -91,7 +79,7 @@ export function AgentMfy({ districts, initialDistrict }: { districts: { id: numb
           {data.sheets.map((s) => <Tab key={s.key} value={s.key} label={s.label} data-sheet={s.key} />)}
         </Tabs>
         <Box sx={{ opacity: loading ? 0.55 : 1, transition: "opacity .2s" }}>
-          {data.sheet === "hourly" && data.hourly ? <Hourly data={data} blocks={data.hourly} district={dName} />
+          {data.sheet === "hourly" && data.hourly ? <Hourly key={`${district}-${month}`} data={data} blocks={data.hourly} district={dName} />
             : data.week ? <Week w={data.week} vmax={data.vmax} /> : null}
         </Box>
       </>}
@@ -99,99 +87,122 @@ export function AgentMfy({ districts, initialDistrict }: { districts: { id: numb
   );
 }
 
+/** Kunlar lentasi: har chipda sana, hafta kuni va o'sha kunning «Кунлик қамров %»; ‹ › — oldingi / keyingi kun. */
+function DayStrip({ blocks, sel, onSel }: { blocks: AgHourlyBlock[]; sel: number; onSel: (i: number) => void }) {
+  // blocks — eng yangisi birinchi; lentada chapdan o'ngga vaqt bo'yicha
+  const order = blocks.map((_, i) => i).reverse();
+  const pos = order.indexOf(sel);
+  return <Stack direction="row" alignItems="center" spacing={0.5} id="ag-days">
+    <IconButton size="small" disabled={pos <= 0} onClick={() => onSel(order[pos - 1])} aria-label="prev" id="ag-day-prev"><PrevIcon /></IconButton>
+    <Box sx={{ display: "flex", gap: 0.75, overflowX: "auto", py: 0.5, flex: 1 }}>
+      {order.map((i) => {
+        const b = blocks[i], on = i === sel, p = b.total.day;
+        return <Box key={b.day} component="button" type="button" onClick={() => onSel(i)} data-day={b.day}
+          sx={(th) => ({ flex: "0 0 auto", cursor: "pointer", font: "inherit", border: 1, borderRadius: 1.5, px: 1.25, py: 0.5, textAlign: "left",
+            borderColor: on ? "primary.main" : "divider", bgcolor: on ? alpha(th.palette.primary.main, 0.12) : "transparent", color: "text.primary",
+            "&:hover": { borderColor: "primary.main" } })}>
+          <Box sx={{ fontSize: 12.5, fontWeight: 700, whiteSpace: "nowrap" }}>{dmy(b.day).slice(0, 5)} <Box component="span" sx={{ color: "text.secondary", fontWeight: 400 }}>{b.wd}</Box></Box>
+          <Box sx={{ fontSize: 12, fontWeight: 700, color: p == null ? "text.disabled" : PCT_COLOR(p) }}>{p == null ? "—" : `${Math.round(p * 100)}%`}
+            {!b.final && <Box component="span" sx={{ color: "text.secondary", fontWeight: 400 }}> ·</Box>}</Box>
+        </Box>;
+      })}
+    </Box>
+    <IconButton size="small" disabled={pos >= order.length - 1} onClick={() => onSel(order[pos + 1])} aria-label="next" id="ag-day-next"><NextIcon /></IconButton>
+  </Stack>;
+}
+
 function Hourly({ data, blocks, district }: { data: AgMfy; blocks: AgHourlyBlock[]; district: string }) {
   const { t } = useI18n();
+  const [sel, setSel] = useState(0);
   const cps = data.checkpoints;
-  const last = blocks[0];
-  return <Stack spacing={2}>
-    {last && <Kpis items={[
-      [`${dmy(last.day)} — МФЙ`, String(last.mahallas)],
-      ["Кечаги якун %", pct(last.total.yesterday), pctBg(last.total.yesterday)],
-      ["Кунлик қамров %", pct(last.total.day), pctBg(last.total.day)],
-      [`МФЙ ҳудудидан ташқари вақт\n(${last.workday})`, hm(last.total.outside_s)],
-      ["МФЙ ҳудудида бўлган вақт", hm(last.total.inside_s)],
-    ]} />}
-    <Typography variant="body2" sx={{ fontWeight: 700, whiteSpace: "pre-line" }}>
-      {`${district}: кун давомида соатма-соат эришилган қамров даражаси, %\n`}
-      <Typography component="span" variant="caption" color="text.secondary">
-        (МФЙ га шу хафтада олдин чиқилган бўлса — олдинги кун якунидан давом этади; GPS вақти бўйича) · Қизил бўш катак — олдинги соатга нисбатан қамров ўзгармаган</Typography>
-    </Typography>
-    {!blocks.length && <Typography color="text.secondary">{t("ag_empty")}</Typography>}
-    {blocks.map((b) => <Box key={b.day} sx={{ overflowX: "auto" }} data-day={b.day}>
-      <Box component="table" sx={tableSx}>
-        <thead>
-          <tr><Th rs={3} w={36}>Т/р</Th><Th rs={3} w={170}>Бириктирилган техника</Th><Th rs={3} w={170}>МФЙ</Th>
-            <Th rs={3} w={80}>МФЙ га биринчи кирган вақт</Th><Th rs={3} w={70}>Кечаги якун %</Th>
-            <Th cs={cps.length}>{`${dmy(b.day)} (${b.wd})`}</Th><Th rs={3} w={90}>Кунлик қамров %</Th>
-            <Th rs={3} w={110}>{`МФЙ ҳудудидан ташқари вақт\n(${b.workday})`}</Th><Th rs={3} w={90}>МФЙ ҳудудида бўлган вақт</Th></tr>
-          <tr><Th cs={cps.length} sx={{ fontWeight: 400 }}>{`ҳисоб: ${b.computed_at ? new Date(b.computed_at + "Z").toLocaleString("ru-RU",
-            { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "") : "—"}`}
-            {!b.final && " · ЯКУНЛАНМАГАН"}</Th></tr>
-          <tr>{cps.map((c) => <Th key={c} w={52}>{c}</Th>)}</tr>
-        </thead>
-        <tbody>
-          {b.rows.map((r, i) => <tr key={i}>
-            {r.vehicle && <><Td rs={r.vehicle.span}>{r.vehicle.n}</Td>
-              <Td rs={r.vehicle.span} left sx={{ color: r.vehicle.linked ? undefined : "#C00000" }}>
-                {r.vehicle.plate}{r.vehicle.linked ? "" : "  (SmartGPS'да йўқ)"}</Td></>}
-            {r.mahalla && <Td rs={r.mahalla.span} left>{r.mahalla.name}</Td>}
-            <Td>{r.first_in ?? ""}</Td>
-            {r.mahalla && <><PctTd rs={r.mahalla.span} c={r.mahalla.yesterday} />
-              {r.mahalla.cps.map((c, q) => <PctTd key={q} rs={r.mahalla!.span} c={c} />)}
-              <PctTd rs={r.mahalla.span} c={r.mahalla.day} /></>}
-            {r.vehicle && <Td rs={r.vehicle.span}>{hm(r.vehicle.outside_s)}</Td>}
-            <Td>{hm(r.inside_s)}</Td>
-          </tr>)}
-          {!b.rows.length && <tr><Td /><Td /><Td left>Бу кун учун ТЕХ СВОДКА да МФЙ йўқ</Td><Td cs={cps.length + 5} /></tr>}
-          <tr><Td cs={3} left bold bg={TOT}>Жами (туман)</Td><Td bg={TOT} /><PctTd bold bg={TOT} c={b.total.yesterday} />
-            {b.total.cps.map((v, q) => <PctTd key={q} bold bg={TOT} c={v} />)}<PctTd bold bg={TOT} c={b.total.day} />
-            <Td bold bg={TOT}>{hm(b.total.outside_s)}</Td><Td bold bg={TOT}>{hm(b.total.inside_s)}</Td></tr>
-        </tbody>
-      </Box>
-    </Box>)}
+  if (!blocks.length) return <Typography color="text.secondary" sx={{ py: 2 }}>{t("ag_empty")}</Typography>;
+  const b = blocks[Math.min(sel, blocks.length - 1)];
+  const calc = b.computed_at ? new Date(b.computed_at + "Z").toLocaleString("ru-RU",
+    { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "") : "—";
+  return <Stack spacing={1.5}>
+    <DayStrip blocks={blocks} sel={sel} onSel={setSel} />
+    <Kpis items={[
+      ["МФЙ", String(b.mahallas)],
+      ["Кечаги якун %", b.total.yesterday == null ? "" : `${Math.round(b.total.yesterday * 100)}%`, b.total.yesterday ?? undefined],
+      ["Кунлик қамров %", b.total.day == null ? "" : `${Math.round(b.total.day * 100)}%`, b.total.day ?? undefined],
+      [`МФЙ ҳудудидан ташқари вақт\n(${b.workday})`, hm(b.total.outside_s)],
+      ["МФЙ ҳудудида бўлган вақт", hm(b.total.inside_s)],
+    ]} />
+    <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
+      <Typography sx={{ fontWeight: 700 }}>{`${district}: ${dmy(b.day)} (${b.wd})`}</Typography>
+      <Typography variant="caption" color="text.secondary">{`ҳисоб: ${calc}${b.final ? "" : " · ЯКУНЛАНМАГАН"}`}</Typography>
+      <Typography variant="caption" color="text.secondary">· МФЙ га шу ҳафтада олдин чиқилган бўлса — олдинги кун якунидан давом этади; GPS вақти бўйича
+        · <Box component="span" sx={{ color: "error.main", fontWeight: 700 }}>—</Box> олдинги соатга нисбатан қамров ўзгармаган</Typography>
+    </Stack>
+    <XTable id="ag-hourly" minWidth={1000}>
+      <thead>
+        <tr><XTh rs={2} w={36}>Т/р</XTh><XTh rs={2} w={160}>Бириктирилган техника</XTh><XTh rs={2} w={170}>МФЙ</XTh>
+          <XTh rs={2} num w={80}>{"МФЙ га биринчи\nкирган вақт"}</XTh><XTh rs={2} num w={70}>{"Кечаги\nякун %"}</XTh>
+          <XTh cs={cps.length}>Назорат соатлари</XTh><XTh rs={2} num w={80}>{"Кунлик\nқамров %"}</XTh>
+          <XTh rs={2} num w={100}>{`МФЙ ҳудудидан\nташқари вақт\n(${b.workday})`}</XTh><XTh rs={2} num w={90}>{"МФЙ ҳудудида\nбўлган вақт"}</XTh></tr>
+        <tr>{cps.map((c) => <XTh key={c} num w={52}>{c}</XTh>)}</tr>
+      </thead>
+      <tbody>
+        {b.rows.map((r, i) => <tr key={i}>
+          {r.vehicle && <><XTd rs={r.vehicle.span} num>{r.vehicle.n}</XTd>
+            <XTd rs={r.vehicle.span} sx={{ color: r.vehicle.linked ? undefined : "error.main", whiteSpace: "nowrap" }}
+              title={r.vehicle.linked ? undefined : "SmartGPS'да йўқ"}>{r.vehicle.plate}{r.vehicle.linked ? "" : " ⚠"}</XTd></>}
+          {r.mahalla && <XTd rs={r.mahalla.span}>{r.mahalla.name}</XTd>}
+          <XTd num>{r.first_in ?? ""}</XTd>
+          {r.mahalla && <><XTd rs={r.mahalla.span} num><Pct v={r.mahalla.yesterday} /></XTd>
+            {r.mahalla.cps.map((c, q) => <XTd key={q} rs={r.mahalla!.span} num>{cellPct(c, SAME)}</XTd>)}
+            <XTd rs={r.mahalla.span} num><Pct v={r.mahalla.day} /></XTd></>}
+          {r.vehicle && <XTd rs={r.vehicle.span} num>{hm(r.vehicle.outside_s)}</XTd>}
+          <XTd num>{hm(r.inside_s)}</XTd>
+        </tr>)}
+        {!b.rows.length && <tr><XTd cs={cps.length + 8} sx={{ color: "text.secondary", textAlign: "center", py: 2 }}>Бу кун учун ТЕХ СВОДКА да МФЙ йўқ</XTd></tr>}
+        <tr className="xt-total"><XTd cs={4}>Жами (туман)</XTd><XTd num><Pct v={b.total.yesterday} /></XTd>
+          {b.total.cps.map((v, q) => <XTd key={q} num><Pct v={v} /></XTd>)}<XTd num><Pct v={b.total.day} /></XTd>
+          <XTd num>{hm(b.total.outside_s)}</XTd><XTd num>{hm(b.total.inside_s)}</XTd></tr>
+      </tbody>
+    </XTable>
   </Stack>;
 }
 
 function Week({ w, vmax }: { w: AgWeek; vmax: number }) {
-  const sticky = (left: number, z = 1) => ({ position: "sticky", left, zIndex: z }) as const;
-  return <Stack spacing={2}>
+  const sticky = (left: number) => ({ position: "sticky", left, zIndex: 1, bgcolor: "background.paper" }) as const;
+  return <Stack spacing={1.5}>
     <Kpis items={[
-      ["Жами тайоқча", w.total.jami.toLocaleString("ru-RU")],
-      ["Ўтилган", w.total.cov.toLocaleString("ru-RU")],
-      ["Ўтилмаган", w.total.unc.toLocaleString("ru-RU")],
-      [`${vmax} км/с дан баланд ўтилган таёқчалар сони`, w.total.fast.toLocaleString("ru-RU")],
-      ["Қамров даражаси %", pct(w.total.pct), pctBg(w.total.pct)],
+      ["Жами тайоқча", n0(w.total.jami)],
+      ["Ўтилган", n0(w.total.cov)],
+      ["Ўтилмаган", n0(w.total.unc)],
+      [`${vmax} км/с дан баланд ўтилган таёқчалар сони`, n0(w.total.fast)],
+      ["Қамров даражаси %", w.total.pct == null ? "" : `${Math.round(w.total.pct * 100)}%`, w.total.pct ?? undefined],
     ]} />
-    <Typography variant="body2" sx={{ fontWeight: 700 }}>Иш якунларига бир хафталик эришилган қамров даражаси ҳақида МАЪЛУМОТ
-      <Typography component="span" variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 400 }}>
-        Қизил бўш катак — шу куни техника чиққан, лекин қамров ўзгармаган; оддий бўш — техника чиқмаган</Typography></Typography>
-    <Box sx={{ overflow: "auto", maxHeight: "75vh" }}>
-      <Box component="table" sx={tableSx}>
-        <thead>
-          <tr><Th rs={3} w={36} sx={sticky(0, 3)}>Т/р</Th><Th rs={3} w={190} sx={sticky(36, 3)}>Қамраб олинган МФЙ лар</Th>
-            <Th rs={3} w={70}>Жами тайоқча</Th><Th rs={3} w={70}>Ўтилган</Th><Th rs={3} w={75}>Ўтилмаган</Th>
-            <Th rs={3} w={105}>{`${vmax} км/с дан баланд ўтилган таёқчалар сони`}</Th>
-            <Th w={80}>{`${dmy(w.from).slice(0, 5)}-${dmy(w.to)}`}</Th>
-            <Th cs={7}>Шу кунга кўра эришилган қамров даражаси, %</Th>
-            <Th rs={3} w={200}>{`${vmax} км/с дан баланд ўтилган тайоқчалар №`}</Th><Th rs={3} w={320}>Қамраб олинмаган тайоқчалар №</Th></tr>
-          <tr><Th rs={2}>{"Қамров даражаси\n%"}</Th>{w.days.map((d) => <Th key={d.date} w={50}>{d.wd}</Th>)}</tr>
-          <tr>{w.days.map((d) => <Th key={d.date}>{dmy(d.date).slice(0, 5)}</Th>)}</tr>
-        </thead>
-        <tbody>
-          {w.rows.map((r) => <tr key={r.n} data-mfy={r.name}>
-            <Td sx={{ ...sticky(0), bgcolor: "background.paper" }}>{r.n}</Td>
-            <Td left sx={{ ...sticky(36), bgcolor: "background.paper" }}>{r.name}</Td>
-            <Td>{r.jami}</Td><Td>{r.cov}</Td><Td>{r.unc}</Td><Td>{r.fast}</Td><PctTd c={r.pct} />
-            {r.days.map((c, j) => <PctTd key={j} c={c} />)}
-            <Td left sx={{ verticalAlign: "top", fontSize: 11.5 }}>{r.fast_ids ?? ""}</Td>
-            <Td left sx={{ verticalAlign: "top", fontSize: 11.5, maxWidth: 420 }}>{r.unc_ids ?? ""}</Td>
-          </tr>)}
-          <tr><Td bg={TOT} sx={sticky(0)} /><Td left bold bg={TOT} sx={sticky(36)}>Жами</Td>
-            <Td bold bg={TOT}>{w.total.jami}</Td><Td bold bg={TOT}>{w.total.cov}</Td><Td bold bg={TOT}>{w.total.unc}</Td>
-            <Td bold bg={TOT}>{w.total.fast}</Td><PctTd bold bg={TOT} c={w.total.pct} />{w.total.days.map((v, j) => <PctTd key={j} bold bg={TOT} c={v} />)}
-            <Td bg={TOT} /><Td bg={TOT} /></tr>
-        </tbody>
-      </Box>
-    </Box>
+    <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
+      <Typography sx={{ fontWeight: 700 }}>Иш якунларига бир хафталик эришилган қамров даражаси</Typography>
+      <Typography variant="caption" color="text.secondary"><Box component="span" sx={{ color: "error.main", fontWeight: 700 }}>—</Box> шу куни техника
+        чиққан, лекин қамров ўзгармаган; бўш — техника чиқмаган</Typography>
+    </Stack>
+    <XTable id="ag-week" maxHeight="75vh" minWidth={1300}>
+      <thead>
+        <tr><XTh rs={2} w={36} sx={sticky(0)}>Т/р</XTh><XTh rs={2} w={190} sx={sticky(36)}>Қамраб олинган МФЙ лар</XTh>
+          <XTh rs={2} num w={70}>{"Жами\nтайоқча"}</XTh><XTh rs={2} num w={70}>Ўтилган</XTh><XTh rs={2} num w={75}>Ўтилмаган</XTh>
+          <XTh rs={2} num w={105}>{`${vmax} км/с дан\nбаланд ўтилган`}</XTh>
+          <XTh rs={2} num w={80}>{`Қамров\n${dmy(w.from).slice(0, 5)}–${dmy(w.to).slice(0, 5)}`}</XTh>
+          <XTh cs={7}>Шу кунга кўра эришилган қамров даражаси, %</XTh>
+          <XTh rs={2} w={200}>{`${vmax} км/с дан баланд\nўтилган тайоқчалар №`}</XTh><XTh rs={2} w={320}>Қамраб олинмаган тайоқчалар №</XTh></tr>
+        <tr>{w.days.map((d) => <XTh key={d.date} num w={56}>{`${d.wd}\n${dmy(d.date).slice(0, 5)}`}</XTh>)}</tr>
+      </thead>
+      <tbody>
+        {w.rows.map((r) => <tr key={r.n} data-mfy={r.name}>
+          <XTd num sx={sticky(0)}>{r.n}</XTd><XTd sx={sticky(36)}>{r.name}</XTd>
+          <XTd num>{r.jami}</XTd><XTd num>{r.cov}</XTd><XTd num>{r.unc}</XTd><XTd num>{r.fast}</XTd>
+          <XTd num><Pct v={r.pct} /></XTd>
+          {r.days.map((c, j) => <XTd key={j} num>{cellPct(c, SAME_W)}</XTd>)}
+          <XTd sx={{ fontSize: 12, color: "text.secondary", verticalAlign: "top" }}>{r.fast_ids ?? ""}</XTd>
+          <XTd sx={{ fontSize: 12, color: "text.secondary", verticalAlign: "top", maxWidth: 420 }}>{r.unc_ids ?? ""}</XTd>
+        </tr>)}
+        <tr className="xt-total"><XTd sx={sticky(0)} /><XTd sx={sticky(36)}>Жами</XTd>
+          <XTd num>{w.total.jami}</XTd><XTd num>{w.total.cov}</XTd><XTd num>{w.total.unc}</XTd><XTd num>{w.total.fast}</XTd>
+          <XTd num><Pct v={w.total.pct} /></XTd>{w.total.days.map((v, j) => <XTd key={j} num><Pct v={v} /></XTd>)}
+          <XTd /><XTd /></tr>
+      </tbody>
+    </XTable>
   </Stack>;
 }
