@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
-  TableHead, TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
+  Tab, TableHead, TableRow, TableSortLabel, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import PersonIcon from "@mui/icons-material/Person";
@@ -11,6 +11,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { getSocket } from "@/lib/socket";
 import { Paged, usePaged } from "@/components/Pager";
 import { VehiclesTab } from "./VehiclesTab";
+import { AgentMfy } from "./stats/AgentMfy";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit, StatOkedTable, StatOkedTRow } from "@/types";
@@ -254,15 +255,26 @@ export function StatsTab(ref: RefData) {
           <Typography variant="h6" sx={{ color: TOPIC_COLOR[topic], fontWeight: 800 }}>{t(`st3_t_${topic}` as MessageKey)}</Typography>
           <Typography variant="body2" color="text.secondary">{dmy(data.from)} — {dmy(data.to)}</Typography>
         </Stack>
-        <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+        {topic !== "cov" && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
           <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
             sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }}
             onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />
-        </Paper>
+        </Paper>}
         <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(3, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" }, mb: 2 }}>
           {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
             onClick={() => setSortKey(dcolsOf(topic, data).some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>
+        {topic === "cov" && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }} id="stats-cov-books">
+          {/* S6a: agent Excel varaqlari — MFY; МСП va konteyner S6b'da shu ko'rinishga o'tadi (hozircha tuman → obyekt jadvali) */}
+          <Tabs value={sub} onChange={(_, v: StatCovSub) => { setSub(v); setDrill({ ...drill, s: null }); }} id="stats-cov-tabs"
+            sx={{ mb: 1.5, borderBottom: 1, borderColor: "divider", "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
+            <Tab value="mfy" label={t("st3_cov_mfy")} /><Tab value="msp" label="МСП" /><Tab value="kon" label={t("obj_kind_kon")} />
+          </Tabs>
+          {sub === "mfy" ? <AgentMfy districts={districtOpts} initialDistrict={district === "" ? undefined : district} />
+            : <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
+              sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }} hideSub
+              onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />}
+        </Paper>}
         <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />
         {topic === "tex" && <FleetBlock {...ref} />}
       </Box>}
@@ -667,10 +679,10 @@ function ObjDays({ recs }: { recs: StatRecord[] }) {
   </>;
 }
 
-function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll, sub, setSub }: {
+function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll, sub, setSub, hideSub }: {
   topic: StatTopic; data: StatTopicData; drill: Drill;
   setDrill: (v: Drill) => void; drillData: StatDrill | null; sortKey: string | null; fmt: Fmt; onAll: () => void;
-  sub: StatCovSub; setSub: (v: StatCovSub) => void }) {
+  sub: StatCovSub; setSub: (v: StatCovSub) => void; hideSub?: boolean }) {
   const { t } = useI18n();
   const [sort, setSort] = useState<{ key: string; asc: boolean } | null>(null);
   useEffect(() => { if (sortKey) setSort({ key: sortKey, asc: !BAD_UP.has(sortKey) }); }, [sortKey]);
@@ -696,7 +708,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
       {drill.d && crumb(drill.d.name, !!drill.s, () => setDrill({ r: drill.r, d: drill.d, s: null }))}
       {drill.s && <Typography fontWeight={700} fontSize={14}>{drill.s.name}</Typography>}
     </Breadcrumbs>
-    {cov && drill.d && <ToggleButtonGroup size="small" exclusive value={sub} onChange={(_, v: StatCovSub | null) => v && setSub(v)} id="stats-cov-sub">
+    {cov && drill.d && !hideSub && <ToggleButtonGroup size="small" exclusive value={sub} onChange={(_, v: StatCovSub | null) => v && setSub(v)} id="stats-cov-sub">
       <ToggleButton value="mfy" sx={{ py: 0.25 }}>{t("st3_cov_mfy")}</ToggleButton>
       <ToggleButton value="msp" sx={{ py: 0.25 }}>МСП</ToggleButton>
       <ToggleButton value="kon" sx={{ py: 0.25 }}>{t("obj_kind_kon")}</ToggleButton>

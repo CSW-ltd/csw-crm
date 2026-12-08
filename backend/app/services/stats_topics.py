@@ -8,6 +8,7 @@ Viloyat qatori — o'z tumanlari ma'lumotidan qayta hisoblanadi (foiz va o'rtach
 Doira: admin — hammasi; manager — o'z tumanlari (stats.view); legal — ctr, req (identifikatsiya — billing'niki); buxgalter — pay, ident (o'z tumanlari).
 Davr: today | week (dushanbadan) | month | year | range (from..to, ikkalasi ham kiradi) — Toshkent vaqti bo'yicha.
 """
+import re
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
@@ -16,11 +17,12 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import forbidden, invalid
+from app.core.errors import forbidden, invalid, not_found
 from app.db.base import utcnow
 from app.models import Contract, ContractEvent, Customer, District, Invoice, Payment, Region, RegistryEntity, Request, User
 from app.models.enums import DONE_STATUSES, ContractType, RequestStatus, Role
 from app.services import access
+from app.services.gps import cov_settings
 from app.services import oked as okd
 
 TASHKENT = timezone(timedelta(hours=5))
@@ -894,6 +896,54 @@ async def cov_agent_file(db: AsyncSession, user: User, period: str, d_from: date
     ds = sorted(dist, key=lambda u: (order.get(u.region_id, 0), u.name))
     day = w.d1 - timedelta(days=1)
     return await stats_cov.agent_zip(db, [(u.id, u.name) for u in ds], day, now), day
+
+
+def _month_day(month: str | None, now: datetime) -> date:
+    """«YYYY-MM» → oyning hisob kuni: joriy oy — bugun (Toshkent), o'tgan oy — oxirgi kuni."""
+    today = (now + timedelta(hours=5)).date()
+    if not month:
+        return today
+    m = re.fullmatch(r"(\d{4})-(\d{2})", month)
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        raise invalid("bad_month", "Oy: YYYY-MM")
+    first = date(int(m.group(1)), int(m.group(2)), 1)
+    if first > today:
+        raise invalid("bad_month", "Kelajak oy")
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    return min(today, nxt - timedelta(days=1))
+
+
+async def agent_mfy(db: AsyncSession, user: User, district_id: int, month: str | None = None, sheet: str | None = None,
+                    now: datetime | None = None) -> dict:
+    """S6a: MFY qamrovi — agent Excel'idagi varaqlar brauzer uchun: «Соатлик» (kun bloklari, eng yangisi tepada) yoki haftalik varaq.
+    Ma'lumot Excel bilan bir xil manbadan (coverage_view.hourly_table / weeks_data)."""
+    from app.services.gps import coverage_view as cv
+    _check(user, "cov")
+    access.check_scope(user, district_id)
+    now = now or utcnow()
+    day = _month_day(month, now)
+    wk = await cv.weeks_data(db, district_id, day)
+    st = await cov_settings.get(db)
+    sheets = [{"key": "hourly", "label": "Соатлик"}] + [{"key": w["key"], "label": w["label"]} for w in wk["weeks"]]
+    sheet = sheet or "hourly"
+    out = {"district_id": district_id, "month": f"{day:%Y-%m}", "day": day, "sheets": sheets, "sheet": sheet,
+           "vmax": wk["vmax"], "checkpoints": st["checkpoints"], "workday": st["workday"]}
+    if sheet == "hourly":
+        blocks = []
+        for d in reversed(await cv.month_days(db, district_id, day)):
+            h = await cv.hourly(db, district_id, d, now)
+            tb = cv.hourly_table(h)
+            for r in tb["rows"]:
+                r.pop("first_in_ts", None)
+            blocks.append({"day": d, "wd": cv.HAFTA[d.weekday()], "computed_at": h["computed_at"], "final": h["final"],
+                           "workday": h["workday"], "mahallas": len(h["groups"]), **tb})
+        out["hourly"] = blocks
+    else:
+        w = next((w for w in wk["weeks"] if w["key"] == sheet), None)
+        if w is None:
+            raise not_found("sheet")
+        out["week"] = w
+    return out
 
 
 async def drill(db: AsyncSession, user: User, key: str, period: str, district_id: int, staff_id: int | None = None,

@@ -63,6 +63,13 @@ async def cov_agent_export(period: str = PERIOD, d_from: date | None = Query(Non
                     headers={"Content-Disposition": f'attachment; filename="qamrov-{day:%Y-%m}.zip"'})
 
 
+@router.get("/stats/topics/cov/agent/mfy")
+async def cov_agent_mfy(district_id: int, month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"), sheet: str | None = None,
+                        user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """S6a: MFY qamrovi — agent Excel varaqlari brauzer uchun (sheet: hourly | hafta dushanbasi ISO)."""
+    return await svc.agent_mfy(db, user, district_id, month, sheet)
+
+
 @router.get("/stats/topics/{key}/export")
 async def export(key: str, period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
                  district_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> Response:

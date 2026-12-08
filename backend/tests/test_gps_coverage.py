@@ -153,6 +153,25 @@ async def test_worker_and_api(world, client_factory, sessionmaker):
     assert [wk.cell(5, c).value for c in (1, 2, 3, 4, 5, 6)] == [1, "Test MFY-1", 2, 2, 0, 0]
     assert (wk["H5"].value, wk["I5"].value, wk["G5"].value, wk["B6"].value, wk["C6"].value) == (0.5, 1.0, '=IF(C5=0,"",(C5-E5)/C5)', "Жами", "=SUM(C5:C5)")
 
+    # S6a: statistikadagi brauzer jadvali — Excel bilan aynan bir xil qiymatlar
+    q = {"district_id": a, "month": "2026-03"}
+    j = (await admin.get("/api/v1/stats/topics/cov/agent/mfy", params=q)).json()
+    assert [x["label"] for x in j["sheets"]] == wb.sheetnames and j["sheet"] == "hourly"
+    blk = j["hourly"][0]
+    assert blk["day"] == "2026-03-10" and blk["wd"] == "Сеш" and blk["mahallas"] == 1
+    row = blk["rows"][0]
+    assert (row["vehicle"]["plate"], row["vehicle"]["n"], row["mahalla"]["name"], row["mahalla"]["yesterday"], row["mahalla"]["day"]) == (
+        ws["B5"].value, ws["A5"].value, ws["C5"].value, ws["E5"].value, ws["K5"].value)
+    assert row["mahalla"]["cps"][0] == {"same": True} and row["mahalla"]["cps"][2] == {"v": ws["H5"].value}
+    assert blk["total"]["day"] == ws["K6"].value and "first_in_ts" not in row
+    w = (await admin.get("/api/v1/stats/topics/cov/agent/mfy", params={**q, "sheet": "2026-03-09"})).json()["week"]
+    x = w["rows"][0]
+    assert [x["n"], x["name"], x["jami"], x["cov"], x["unc"], x["fast"]] == [wk.cell(5, c).value for c in (1, 2, 3, 4, 5, 6)]
+    assert (x["days"][0]["v"], x["days"][1]["v"], x["pct"], w["total"]["jami"], w["label"]) == (0.5, 1.0, 1.0, 2, "09-15.03.2026")
+    assert (await admin.get("/api/v1/stats/topics/cov/agent/mfy", params={**q, "sheet": "2026-03-16"})).status_code == 404
+    assert (await admin.get("/api/v1/stats/topics/cov/agent/mfy", params={**q, "month": "2099-01"})).json()["error"]["code"] == "bad_month"
+    assert (await gps.get("/api/v1/stats/topics/cov/agent/mfy", params=q)).status_code == 403
+
     # doira: boshqa tuman — rad; menejer — faqat o'qish (ruxsat)
     b = world["districts"]["b"]
     assert (await gps.get("/api/v1/gps/coverage", params={"district_id": b})).status_code == 403

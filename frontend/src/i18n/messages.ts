@@ -2497,6 +2497,13 @@ export const MESSAGES = {
   tf_order_val: ["№ {no}, {d}", "№ {no} от {d}", "No. {no}, {d}"],
   err_order_required: ["Ta'rif buyruq asosida o'zgaradi — buyruq raqami va sanasini kiriting", "Тариф меняется по приказу — укажите номер и дату приказа",
     "Tariffs change by order — enter the order number and date"],
+  // S6: agent Excel jadvallari statistikada
+  ag_district: ["Tuman", "Район", "District"],
+  ag_month: ["Oy", "Месяц", "Month"],
+  ag_download: ["Excel (agent)", "Excel (агент)", "Excel (agent)"],
+  ag_pick_district: ["Jadval uchun tumanni tanlang", "Выберите район", "Pick a district"],
+  ag_empty: ["Bu oyda ma'lumot yo'q", "Нет данных за месяц", "No data for this month"],
+  err_bad_month: ["Oy noto'g'ri", "Неверный месяц", "Invalid month"],
   // backend xato kodlari
   err_single_template: ["Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi", "Шаблон единый по республике — шаблон области не создаётся", "Template is nationwide — regional templates are not created"],
   err_template_archived: ["Arxivdagi shablon tahrirlanmaydi", "Шаблон в архиве не редактируется", "Archived template cannot be edited"],

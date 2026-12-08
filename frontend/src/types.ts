@@ -568,6 +568,19 @@ export interface StatStaffRow { user_id: number; name: string; role: string | nu
   week?: string | null; left_ids?: string; fast_ids?: string; last?: string | null }
 export type StatRecord = Record<string, string | number | boolean | null | { since: string | null; days: number | null } | unknown[]>;
 export type StatCovSub = "mfy" | "msp" | "kon";
+/** S6a: MFY qamrovi — agent Excel varaqlari brauzerda (ulushlar 0..1) */
+export type AgCell = { v: number } | { same: true } | null;
+export interface AgHourlyRow { first_in: string | null; inside_s: number | null;
+  vehicle: { n: number; plate: string; linked: boolean; outside_s: number | null; span: number } | null;
+  mahalla: { name: string; yesterday: number | null; cps: AgCell[]; day: number | null; span: number } | null }
+export interface AgHourlyBlock { day: string; wd: string; computed_at: string | null; final: boolean; workday: string; mahallas: number;
+  rows: AgHourlyRow[]; total: { cps: (number | null)[]; day: number | null; yesterday: number | null; outside_s: number | null; inside_s: number | null } }
+export interface AgWeek { key: string; label: string; from: string; to: string; days: { date: string; wd: string }[];
+  rows: { n: number; name: string; jami: number; cov: number; unc: number; fast: number; pct: number | null; days: AgCell[];
+    fast_ids: string | null; unc_ids: string | null }[];
+  total: { jami: number; cov: number; unc: number; fast: number; pct: number | null; days: (number | null)[] } }
+export interface AgMfy { district_id: number; month: string; day: string; sheets: { key: string; label: string }[]; sheet: string;
+  vmax: number; checkpoints: string[]; workday: string; hourly?: AgHourlyBlock[]; week?: AgWeek }
 export interface StatDrill { level: "staff" | "records"; sub?: StatCovSub; rows: (StatStaffRow | StatRecord)[]; limit?: number }
 
 // --- Korxonalar reestri (S1c) ---
