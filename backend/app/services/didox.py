@@ -122,7 +122,7 @@ async def poll(db: AsyncSession) -> int:
             prov = await db.get(Provider, a.provider_id)
             q = (select(Contract).join(Customer, Customer.id == Contract.customer_id).join(District, District.id == Customer.district_id)
                  .where(Contract.status == "sent", Contract.platform == "didox", District.region_id == (prov.region_id if prov else -1))
-                 .options(selectinload(Contract.customer), selectinload(Contract.events)))
+                 .options(selectinload(Contract.customer).selectinload(Customer.parent), selectinload(Contract.events)))
             items = (await db.execute(q)).scalars().all()
             try:
                 token = await _login(client, a)

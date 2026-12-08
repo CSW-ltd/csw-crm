@@ -385,7 +385,9 @@ export const contractsApi = {
   /** STIR bo'yicha korxona va amaldagi shartnoma (bo'lsa — qo'shimcha shartnoma taklifi). */
   lookup: (stir: string) => api.get<StirLookup>("/contracts/lookup", { params: { stir } }).then((r) => r.data),
   /** Mavjud kontragent: qo'shimcha shartnoma (buxgalterga), yangi filial yoki manzil (GPS'ga) so'rovi. */
-  request: (body: { stir: string; kind: "amendment" | "branch" | "address"; note?: string | null }) =>
+  branch: (body: { stir: string; district_id: number; name: string; address?: string | null; phone?: string | null }) =>
+    api.post<{ id: number; name: string; district_id: number; code: string; parent_id: number }>("/contracts/branch", body).then((r) => r.data),
+  request: (body: { stir: string; kind: "amendment" | "address"; note?: string | null }) =>
     api.post<{ id: number }>("/contracts/requests", body).then((r) => r.data),
   /** Kontragent → korxona: STIR bazada bo'lsa o'sha, aks holda yangi korxona. */
   counterparty: (body: { stir?: string | null; pinfl?: string | null; name: string; district_id: number; phone?: string | null }) =>

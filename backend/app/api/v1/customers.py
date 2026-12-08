@@ -61,7 +61,34 @@ async def detail(customer_id: int, user: User = Reader, db: AsyncSession = DB):
     if not cust:
         raise not_found("customer")
     svc.check_district_access(user, cust.district_id)
-    return _detail(cust)
+    out = _detail(cust)
+    await _family(db, cust, out)
+    return out
+
+
+async def _family(db: AsyncSession, cust, out: CustomerDetailOut) -> None:
+    """D3a: filialda — bosh tashkilot; bosh tashkilotda — filiallar ro'yxati, har birining hisoboti (hisoblangan / to'langan / qoldiq)."""
+    from datetime import date
+
+    from sqlalchemy import select
+
+    from app.models import Customer
+    from app.services import billing
+    from app.services.contracts import load_parent
+    await load_parent(db, cust)
+    if cust.parent:
+        p = cust.parent
+        out.head = {"id": p.id, "name": p.name, "code": p.code, "stir": p.stir, "pinfl": p.pinfl, "district_id": p.district_id}
+        return
+    kids = list((await db.execute(select(Customer).where(Customer.parent_id == cust.id).order_by(Customer.id))).scalars())
+    if not kids:
+        return
+    led = await billing.load(db, kids)
+    today = date.today()
+    for k in kids:
+        charged, paid = led.totals(k.id, None, today)
+        out.branches.append({"id": k.id, "name": k.name, "code": k.code, "district_id": k.district_id, "address": k.address,
+                             "charged": float(charged), "paid": float(paid), "balance": float(paid - charged)})
 
 
 @router.patch("/{customer_id}", response_model=CustomerDetailOut)

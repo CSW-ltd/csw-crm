@@ -86,6 +86,13 @@ async def lookup(stir: str = Query(pattern=r"^(\d{9}|\d{14})$"), user: User = Le
     return await svc.lookup(db, user, stir)
 
 
+@router.post("/branch", status_code=201)
+async def create_branch(body: svc.BranchIn, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """D3a: bosh tashkilot ostida filial (o'z tumani, manzili); keyin shu filial uchun shartnoma loyihasi (/start)."""
+    b = await svc.create_branch(db, user, body)
+    return {"id": b.id, "name": b.name, "district_id": b.district_id, "code": b.code, "parent_id": b.parent_id}
+
+
 @router.post("/requests", status_code=201)
 async def create_request(body: svc.RequestIn, user: User = Legal, db: AsyncSession = DB) -> dict:
     """Mavjud kontragent: qo'shimcha shartnoma (buxgalterga), yangi filial yoki manzil o'zgartirish (GPS'ga) so'rovi."""

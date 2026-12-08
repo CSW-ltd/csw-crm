@@ -92,6 +92,7 @@ export interface Customer {
   /** D2b: yuridik shaxs yoki o'zini o'zi band qilgan (JSHSHIR bilan) */
   kind?: CustomerKind;
   pinfl?: string | null;
+  parent_id?: number | null;
   name: string;
   brand?: string | null;
   director: string | null;
@@ -132,7 +133,12 @@ export interface ContractFull {
   annual_volume?: string | null;
 }
 
+export interface CustomerBranch { id: number; name: string; code: string | null; district_id: number; address: string | null;
+  charged: number; paid: number; balance: number }
 export interface CustomerDetail extends CustomerListItem {
+  /** D3a: filial kartasida — bosh tashkilot; bosh tashkilot kartasida — filiallar */
+  head?: { id: number; name: string; code: string | null; stir: string | null; pinfl: string | null; district_id: number } | null;
+  branches?: CustomerBranch[];
   legal_address?: string | null; bank?: string | null; mfo?: string | null; account?: string | null; oked?: string | null; cadastre?: string | null;
   contacts: Contact[];
   contracts: ContractFull[];
@@ -274,6 +280,8 @@ export interface RequestDetail extends RequestItem {
 /** STIR bo'yicha qidiruv natijasi (shartnoma ustasining birinchi qadami). */
 export interface StirLookup {
   customer: { id: number; name: string; district_id: number; code: string; kind?: CustomerKind } | null;
+  /** D3a: bosh tashkilot filiallari; in_scope=false — bosh tashkilot boshqa tumanda (faqat filial ochish mumkin) */
+  branches?: { id: number; name: string; district_id: number; code: string; mine: boolean }[]; in_scope?: boolean;
   active_contract: { id: number; number: string; valid_from: string; valid_to: string } | null;
   last_contract: { id: number; number: string; valid_from: string; valid_to: string } | null;
 }
@@ -436,7 +444,9 @@ export interface ContractItem { id: number; number: string | null; platform: str
   valid_from: string; valid_to: string; signed_on: string | null; place: string | null; sign_method: "electronic" | "paper" | null;
   has_scan: boolean; return_comment: string | null; signed_at: string | null; approved_at: string | null; created_at: string;
   total: number; vat: number; is_active: boolean; used_m3?: number; usage_pct?: number; usage_level?: "ok" | "warn" | "over";
-  customer: Requisites & { id: number; code: string | null; district_id: number; location_status?: LocationStatus } | null; events?: ContractEventItem[];
+  customer: Requisites & { id: number; code: string | null; district_id: number; location_status?: LocationStatus;
+    /** D3a: filial — bosh tashkilot id va filial nomi (name — bosh tashkilot, ya'ni kontragent) */
+    parent_id?: number | null; branch_name?: string | null } | null; events?: ContractEventItem[];
   draft?: Partial<ContractDraft> & { requisites?: Requisites } | null; source?: "flow" | "manual" | "import"; awaiting_scan?: boolean; submitted_by?: string | null; tariff_price?: number | null; price_reason?: string | null;
   reviewed_at?: string | null; sent_at?: string | null; didox_state?: string | null; didox_checked_at?: string | null;
   paper_reason?: PaperReason | null; paper_note?: string | null; didox_auto?: boolean | null }

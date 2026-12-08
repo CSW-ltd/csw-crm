@@ -169,6 +169,7 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
     customers = list((await db.execute(select(Customer))).scalars())
     by_code = {c.code: c for c in customers if c.code}
     by_stir = {c.stir: c for c in customers if c.stir}
+    has_branches = {c.parent_id for c in customers if c.parent_id}  # D3a: STIR bo'yicha — qaysi filialligi noaniq
     rows, errors = [], []
     for table in tables:
         header = None
@@ -187,7 +188,9 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             cust = by_code.get(code) or by_stir.get(stir)
             amount, day = _num(get("amount")), _date(get("date"))
             line = i + 1
-            if not cust:
+            if cust and not by_code.get(code) and cust.id in has_branches:
+                errors.append({"line": line, "error": "branch_ambiguous", "value": stir})
+            elif not cust:
                 errors.append({"line": line, "error": "customer_not_found", "value": code or stir})
             elif s is not None and cust.district_id not in s:
                 errors.append({"line": line, "error": "out_of_scope", "value": cust.code})

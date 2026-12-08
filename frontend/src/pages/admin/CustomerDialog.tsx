@@ -11,6 +11,7 @@ import { CustomerPhotos } from "@/components/CustomerPhotos";
 import type { ContractType, CustomerDetail, District } from "@/types";
 import { LocationChip, MissingChips } from "./CustomersTab";
 import { StatusChip } from "./ContractWizard";
+import { fmtMoney } from "./CompaniesTab";
 
 const CONTRACT_TYPES: ContractType[] = ["per_trip", "by_volume", "monthly", "one_off"];
 type Card = { name: string; district_id: number | ""; stir: string; director: string; phone: string; address: string; activity_type: string };
@@ -101,6 +102,29 @@ export function CustomerDialog({ id, districts, onClose, onChanged }: Props) {
               </Stack>}
             </Box>
 
+            {cust.head && <Alert severity="info" variant="outlined" id="cu-head">
+              <b>{t("cust_head")}:</b> {cust.head.name} · {cust.head.code ?? "—"} · {cust.head.stir ?? cust.head.pinfl ?? "—"}
+              {` · ${districts.find((d) => d.id === cust.head!.district_id)?.name ?? ""}`}</Alert>}
+            {!!cust.branches?.length && <Box id="cu-branches">
+              <Typography variant="subtitle1" fontWeight={600} gutterBottom>{t("cust_branches")} ({cust.branches.length})</Typography>
+              <Table size="small">
+                <TableHead><TableRow><TableCell>{t("br_name")}</TableCell><TableCell>{t("district")}</TableCell><TableCell>№</TableCell>
+                  <TableCell align="right">{t("cust_branch_charged")}</TableCell><TableCell align="right">{t("cust_branch_paid")}</TableCell>
+                  <TableCell align="right">{t("cust_branch_balance")}</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {cust.branches.map((b) => <TableRow key={b.id} data-branch={b.id}>
+                    <TableCell>{b.name}<Typography variant="caption" color="text.secondary" display="block">{b.address ?? ""}</Typography></TableCell>
+                    <TableCell>{districts.find((d) => d.id === b.district_id)?.name ?? "—"}</TableCell>
+                    <TableCell sx={{ fontFamily: "monospace" }}>{b.code ?? "—"}</TableCell>
+                    <TableCell align="right">{fmtMoney(b.charged)}</TableCell><TableCell align="right">{fmtMoney(b.paid)}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700, color: b.balance < 0 ? "error.main" : undefined }}>{fmtMoney(b.balance)}</TableCell>
+                  </TableRow>)}
+                  <TableRow><TableCell colSpan={3} sx={{ fontWeight: 700 }}>{t("cust_branches_total")}</TableCell>
+                    {(["charged", "paid", "balance"] as const).map((k) => <TableCell key={k} align="right" sx={{ fontWeight: 700 }}>
+                      {fmtMoney(cust.branches!.reduce((x, b) => x + b[k], 0))}</TableCell>)}</TableRow>
+                </TableBody>
+              </Table>
+            </Box>}
             <Divider />
             <CustomerPhotos customerId={cust.id} editable={canContract} />
 

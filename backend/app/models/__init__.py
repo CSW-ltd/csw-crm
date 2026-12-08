@@ -183,6 +183,9 @@ class Customer(TimestampMixin, Base):
     # D2b: legal — yuridik shaxs / YaTT; self_employed — o'zini o'zi band qilgan shaxs (JSHSHIR bilan, bank hisobisiz, karta orqali to'laydi)
     kind: Mapped[str] = mapped_column(String(20), default="legal", server_default="legal")
     pinfl: Mapped[str | None] = mapped_column(String(14), unique=True)  # JSHSHIR (14 raqam) — o'zini o'zi band qilganlar uchun majburiy
+    # D3a: filial — bosh tashkilot (bitta STIR, bitta hisob) ostida; STIR va bank rekvizitlari bosh tashkilotda, filialda — o'z manzili,
+    # joylashuvi, tumani, maxsus raqami, shartnomasi va hisob-kitobi. Bir pog'onali (filialning filiali yo'q).
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     name_key: Mapped[str] = mapped_column(String(200))  # birlashtirish uchun normallashtirilgan nom
     brand: Mapped[str | None] = mapped_column(String(150))  # D1: ko'chadagi (brend) nomi, ixtiyoriy
@@ -211,6 +214,7 @@ class Customer(TimestampMixin, Base):
     source: Mapped[str] = mapped_column(String(10), default="manual", server_default="manual")
     import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("import_batches.id"))
     district: Mapped[District] = relationship()
+    parent: Mapped["Customer | None"] = relationship(remote_side=[id], lazy="selectin", join_depth=1)
     contacts: Mapped[list["CustomerContact"]] = relationship(order_by="CustomerContact.id", cascade="all, delete-orphan")
     contracts: Mapped[list["Contract"]] = relationship(order_by="Contract.id", viewonly=True)
 

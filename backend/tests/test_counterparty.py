@@ -12,7 +12,8 @@ STIR = "309555777"
 async def test_lookup_unknown_stir(world, client_factory):
     legal = await client_factory("legal")
     r = await legal.get("/api/v1/contracts/lookup", params={"stir": STIR})
-    assert r.status_code == 200 and r.json() == {"customer": None, "active_contract": None, "last_contract": None}
+    assert r.status_code == 200 and r.json() == {"customer": None, "active_contract": None, "last_contract": None,
+                                          "branches": [], "in_scope": True}
     assert (await legal.get("/api/v1/contracts/lookup", params={"stir": "12345"})).status_code == 422
 
 
@@ -93,14 +94,14 @@ async def test_requests_for_existing_counterparty(world, client_factory):
     stir = "305123456"  # world korxonasi — imzolangan shartnomasi bor
     lk = (await legal.get("/api/v1/contracts/lookup", params={"stir": stir})).json()
     assert lk["last_contract"] is not None
-    for kind in ("amendment", "branch", "address"):
+    for kind in ("amendment", "address"):  # D3a: «branch» — endi /contracts/branch (haqiqiy filial)
         r = await legal.post("/api/v1/contracts/requests", json={"stir": stir, "kind": kind, "note": "sinov"})
         assert r.status_code == 201, r.text
         assert r.json()["contract_id"] == lk["last_contract"]["id"]
     rows = (await legal.get("/api/v1/contracts/requests")).json()
-    assert {x["kind"] for x in rows} == {"amendment", "branch", "address"} and all(x["status"] == "new" for x in rows)
-    assert len((await legal.get("/api/v1/contracts/requests", params={"kind": "branch"})).json()) == 1
-    bad = await legal.post("/api/v1/contracts/requests", json={"stir": STIR, "kind": "branch"})
+    assert {x["kind"] for x in rows} == {"amendment", "address"} and all(x["status"] == "new" for x in rows)
+    assert len((await legal.get("/api/v1/contracts/requests", params={"kind": "address"})).json()) == 1
+    bad = await legal.post("/api/v1/contracts/requests", json={"stir": STIR, "kind": "address"})
     assert bad.status_code == 404  # bazada yo'q STIR
     bad = await legal.post("/api/v1/contracts/requests", json={"stir": stir, "kind": "boshqa"})
     assert bad.status_code == 422

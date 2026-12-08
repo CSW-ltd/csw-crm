@@ -244,6 +244,7 @@ class CustomerOut(ORM):
     stir: str | None
     kind: str = "legal"  # D2b: legal | self_employed
     pinfl: str | None = None
+    parent_id: int | None = None  # D3a: filial — bosh tashkilot
     name: str
     brand: str | None = None
     director: str | None
@@ -395,6 +396,8 @@ class CustomerListOut(CustomerOut):
 
 
 class CustomerDetailOut(CustomerListOut):
+    head: dict | None = None  # D3a: filial kartasida — bosh tashkilot (id, nomi, STIR, maxsus raqam)
+    branches: list[dict] = []   # D3a: bosh tashkilot kartasida — filiallar (tuman, qarz/to'lov) va jami
     legal_address: str | None = None
     bank: str | None = None
     mfo: str | None = None

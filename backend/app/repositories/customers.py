@@ -4,7 +4,7 @@ from datetime import date
 
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.models import Contract, Customer, CustomerContact, ImportBatch
 from app.models.enums import LocationStatus
@@ -26,6 +26,7 @@ async def search(db: AsyncSession, *, district_id: int | None, q: str | None, in
     if scope is not None:  # admin emas — faqat o'z tumanlari
         cond.append(Customer.district_id.in_(scope or {-1}))
     if q and q.strip():
+        head = aliased(Customer)
         text = q.strip()
         digits = phone_digits(text)
         like = [Customer.name_key.contains(key(text)), func.lower(Customer.brand).contains(text.lower()), Customer.fixed_no == text.upper(),
@@ -33,14 +34,17 @@ async def search(db: AsyncSession, *, district_id: int | None, q: str | None, in
         if re.fullmatch(r"[A-Za-z]{3}\d{2}", text):  # maxsus raqam (KTR47) — faqat aniq moslik
             like, digits = [Customer.code == text.upper()], ""
         if digits:
-            like += [Customer.stir.contains(digits), Customer.pinfl.contains(digits)]
+            like += [Customer.stir.contains(digits), Customer.pinfl.contains(digits),
+                     # D3a: filiallar — bosh tashkilot STIR'i / JSHSHIR'i bo'yicha ham topiladi
+                     Customer.parent_id.in_(select(head.id).where(or_(head.stir.contains(digits), head.pinfl.contains(digits))))]
             if len(digits) == 9:  # to'liq telefon raqami
                 phone = format_phone(digits)
                 like += [Customer.phone == phone,
                          Customer.id.in_(select(CustomerContact.customer_id).where(CustomerContact.phone == phone))]
         cond.append(or_(*like))
     if incomplete:
-        cond.append(or_(and_(Customer.stir.is_(None), Customer.pinfl.is_(None)), ~_active_contract_exists(date.today())))
+        cond.append(or_(and_(Customer.stir.is_(None), Customer.pinfl.is_(None), Customer.parent_id.is_(None)),
+                        ~_active_contract_exists(date.today())))
     if location:
         cond.append(Customer.location_status == location)
     total = (await db.execute(select(func.count()).select_from(Customer).where(*cond))).scalar_one()

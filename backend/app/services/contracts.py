@@ -94,6 +94,13 @@ class ContractDraftIn(BaseModel):
     _tariff: Decimal | None = PrivateAttr(None)  # validate() to'ldiradi: boshlanish sanasidagi ta'rif
 
 
+async def load_parent(db: AsyncSession, cust: Customer) -> Customer:
+    """D3a: filialning bosh tashkilotini yuklaydi (async — lazy yuklash taqiqlangan)."""
+    if cust.parent_id:
+        await db.refresh(cust, ["parent"])
+    return cust
+
+
 def manual_price_allowed(actor: User, existing_src: bool) -> bool:
     """Mavjud shartnomada (qo'lda/Excel) kub narxini legal o'zi kiritadi — «customers.existing_price» ruxsati bilan."""
     return existing_src and actor.can("customers.existing_price")
@@ -164,20 +171,22 @@ async def validate(db: AsyncSession, actor: User, body: ContractDraftIn, own_id:
     cust = await db.get(Customer, body.customer_id)
     if not cust:
         raise not_found("customer")
+    await load_parent(db, cust)
     access.check_scope(actor, cust.district_id)
     r, errs = body.requisites, []
+    head = cust.parent or cust  # D3a: filial — kontragent rekvizitlari bosh tashkilotniki
     se = r.kind == SELF_EMPLOYED
     # D2b: o'zini o'zi band qilgan — JSHSHIR majburiy, STIR va bank rekvizitlari ixtiyoriy (karta orqali to'laydi)
     if se:
         if not r.pinfl or not re.fullmatch(r"\d{14}", r.pinfl):
             errs.append(_err("pinfl", "pinfl"))
-        elif await _pinfl_owner(db, r.pinfl, cust.id):
+        elif await _pinfl_owner(db, r.pinfl, head.id):
             errs.append(_err("pinfl", "pinfl_taken"))
     if (r.stir or not se) and (not r.stir or not re.fullmatch(r"\d{9}", r.stir)):
         errs.append(_err("stir", "stir"))
     elif r.stir:
         try:
-            await _check_stir(db, r.stir, cust.id)
+            await _check_stir(db, r.stir, head.id)
         except AppError:
             errs.append(_err("stir", "stir_taken"))
     for f in ("legal_address",) if se else ("director", "legal_address", "bank"):
@@ -299,13 +308,20 @@ def _apply_location(cust: Customer, lat: float | None, lng: float | None, geofen
 
 
 def _apply(cust: Customer, ct: Contract, body: ContractDraftIn) -> None:
+    """Kontragent rekvizitlari (nom, STIR/JSHSHIR, rahbar, yuridik manzil, bank) — kontragentga: filialda (D3a) bosh tashkilotga;
+    obyekt (manzil, brend, kadastr, joylashuv, telefon) — xizmat ko'rsatiladigan joyga (filialning o'ziga)."""
     r = body.requisites
-    cust.name = r.name.strip()
-    cust.stir = r.stir or None
-    cust.kind = r.kind
-    cust.pinfl = (r.pinfl or None) if r.kind == SELF_EMPLOYED else None
+    head = cust.parent or cust
+    head.name = r.name.strip()
+    head.stir = r.stir or None
+    head.kind = r.kind
+    head.pinfl = (r.pinfl or None) if r.kind == SELF_EMPLOYED else None
+    if head is not cust:
+        cust.kind = head.kind
     cust.phone = format_phone(r.phone)
-    for f in ("brand", "director", "legal_address", "address", "bank", "mfo", "account", "oked", "cadastre"):
+    for f in ("director", "legal_address", "bank", "mfo", "account", "oked"):
+        setattr(head, f, (getattr(r, f) or "").strip() or None)
+    for f in ("brand", "address", "cadastre"):
         setattr(cust, f, (getattr(r, f) or "").strip() or None)
     cust.is_rented = r.is_rented
     _apply_location(cust, r.lat, r.lng, r.geofence)
@@ -402,7 +418,7 @@ def _notify(db: AsyncSession, ct: Contract, actor: User | None, kind: str, text:
 
 
 async def _own(db: AsyncSession, actor: User, contract_id: int, lock: bool = False, fresh: bool = False) -> Contract:
-    q = select(Contract).where(Contract.id == contract_id).options(selectinload(Contract.customer), selectinload(Contract.events))
+    q = select(Contract).where(Contract.id == contract_id).options(selectinload(Contract.customer).selectinload(Customer.parent), selectinload(Contract.events))
     if fresh:  # commit'dan keyin: korxona rekvizitlari va tarix yangidan o'qiladi (actor obyekti tegilmaydi)
         q = q.execution_options(populate_existing=True)
     if lock:
@@ -486,13 +502,48 @@ async def lookup(db: AsyncSession, actor: User, stir: str) -> dict:
     from app.repositories import customers as cust_repo
     cust = await (cust_repo.by_pinfl(db, stir) if len(stir) == 14 else cust_repo.by_stir(db, stir))
     if not cust:
-        return {"customer": None, "active_contract": None, "last_contract": None}
-    access.check_scope(actor, cust.district_id)
+        return {"customer": None, "active_contract": None, "last_contract": None, "branches": [], "in_scope": True}
+    # D3a: bosh tashkilot boshqa tumanda bo'lishi mumkin — doiradan tashqarida faqat filial ochish taklif qilinadi (shartnoma ma'lumoti yo'q)
+    scope = access.scope(actor)
+    in_scope = scope is None or cust.district_id in scope
+    branches = list((await db.execute(select(Customer).where(Customer.parent_id == cust.id).order_by(Customer.id))).scalars())
+    out_b = [{"id": b.id, "name": b.name, "district_id": b.district_id, "code": b.code, "mine": scope is None or b.district_id in scope}
+             for b in branches]
+    head = {"id": cust.id, "name": cust.name, "district_id": cust.district_id, "code": cust.code, "kind": cust.kind}
+    if not in_scope:
+        return {"customer": head, "active_contract": None, "last_contract": None, "branches": out_b, "in_scope": False}
     act = await active_contract(db, cust.id)
     last = await last_contract(db, cust.id)
     brief = lambda c: {"id": c.id, "number": c.display_number, "valid_from": c.valid_from, "valid_to": c.valid_to}  # noqa: E731
-    return {"customer": {"id": cust.id, "name": cust.name, "district_id": cust.district_id, "code": cust.code, "kind": cust.kind},
-            "active_contract": brief(act) if act else None, "last_contract": brief(last) if last else None}
+    return {"customer": head, "active_contract": brief(act) if act else None, "last_contract": brief(last) if last else None,
+            "branches": out_b, "in_scope": True}
+
+
+class BranchIn(BaseModel):
+    """D3a: bosh tashkilot (STIR yoki JSHSHIR bo'yicha) ostida yangi filial — o'z tumanida, o'z manzili bilan."""
+    stir: str = Field(pattern=r"^(\d{9}|\d{14})$")
+    district_id: int
+    name: str = Field(min_length=2, max_length=200)
+    address: str | None = Field(None, max_length=255)
+    phone: str | None = Field(None, max_length=30)
+
+
+async def create_branch(db: AsyncSession, actor: User, body: BranchIn) -> Customer:
+    from app.repositories import customers as cust_repo
+    from app.schemas import CustomerIn
+    from app.services import customer_service, situation
+    head = await (cust_repo.by_pinfl(db, body.stir) if len(body.stir) == 14 else cust_repo.by_stir(db, body.stir))
+    if not head:
+        raise not_found("customer")
+    access.check_scope(actor, body.district_id)  # filial — xodimning o'z tumanida; bosh tashkilot boshqa tumanda bo'lishi mumkin
+    br = await customer_service.create(db, CustomerIn(name=body.name, district_id=body.district_id, address=body.address,
+                                                      phone=body.phone), actor)
+    b = await db.get(Customer, br.id)
+    b.parent_id, b.kind = head.id, head.kind
+    situation.activity(db, "act_branch_created", f"Yangi filial: «{head.name}» — «{b.name}»",
+                       params={"head": head.name, "branch": b.name}, district_id=b.district_id, actor_id=actor.id, ref=("customer", b.id))
+    await db.commit()
+    return b
 
 
 async def last_contract(db: AsyncSession, customer_id: int) -> Contract | None:
@@ -507,7 +558,7 @@ REQUEST_KINDS = {"amendment": "Qo'shimcha shartnoma", "branch": "Yangi filial", 
 
 class RequestIn(BaseModel):
     stir: str = Field(pattern=r"^\d{9}$")
-    kind: str = Field(pattern="^(amendment|branch|address)$")
+    kind: str = Field(pattern="^(amendment|address)$")  # D3a: «branch» — endi haqiqiy filial (create_branch)
     note: str | None = Field(None, max_length=500)
 
 
@@ -922,7 +973,7 @@ async def search(db: AsyncSession, actor: User, status: str | None = None, q: st
         qry = qry.where(or_(func.lower(Customer.name).like(t), func.lower(Customer.brand).like(t), func.lower(Customer.code).like(t), Customer.stir.like(t),
                             func.lower(Contract.number).like(t), Contract.platform_id.like(t)))
     total = (await db.execute(select(func.count()).select_from(qry.subquery()))).scalar_one()
-    rows = list((await db.execute(qry.options(selectinload(Contract.customer), selectinload(Contract.events))
+    rows = list((await db.execute(qry.options(selectinload(Contract.customer).selectinload(Customer.parent), selectinload(Contract.events))
                                   .order_by(Contract.id.desc()).limit(limit).offset(offset))).scalars())
     return rows, total
 
@@ -934,16 +985,18 @@ STATUS_LABEL = {"draft": "loyiha", "review": "buxgalter tekshiruvida", "ready": 
 def out(ct: Contract, used: float | None = None, with_events: bool = False) -> dict:
     t = totals(ct.type, ct.price, ct.annual_volume, ct.annual_trips, ct.valid_from, ct.valid_to)
     c = ct.customer
+    h = (c.parent or c) if c else None  # D3a: filial — kontragent rekvizitlari bosh tashkilotdan
     d = {"id": ct.id, "number": ct.number, "platform": ct.platform, "platform_id": ct.platform_id, "display_number": ct.display_number,
          "status": ct.status, "type": ct.type.value, "price": float(ct.price) if ct.price is not None else None,
          "annual_volume": float(ct.annual_volume) if ct.annual_volume is not None else None, "annual_trips": ct.annual_trips,
          "valid_from": ct.valid_from, "valid_to": ct.valid_to, "signed_on": ct.signed_on, "place": ct.place, "sign_method": ct.sign_method,
          "has_scan": bool(ct.scan_key), "return_comment": ct.return_comment, "signed_at": ct.signed_at, "approved_at": ct.approved_at,
          "created_at": ct.created_at, "total": float(t["total"]), "vat": float(t["vat"]), "is_active": ct.is_active,
-         "customer": {"id": c.id, "name": c.name, "brand": c.brand, "code": c.code, "stir": c.stir, "kind": c.kind, "pinfl": c.pinfl,
-                      "district_id": c.district_id, "director": c.director,
-                      "phone": c.phone, "legal_address": c.legal_address, "address": c.address, "bank": c.bank, "mfo": c.mfo,
-                      "account": c.account, "oked": c.oked, "cadastre": c.cadastre, "is_rented": c.is_rented,
+         "customer": {"id": c.id, "name": h.name, "brand": c.brand, "code": c.code, "stir": h.stir, "kind": h.kind, "pinfl": h.pinfl,
+                      "parent_id": c.parent_id, "branch_name": c.name if c.parent_id else None,
+                      "district_id": c.district_id, "director": h.director,
+                      "phone": c.phone, "legal_address": h.legal_address, "address": c.address, "bank": h.bank, "mfo": h.mfo,
+                      "account": h.account, "oked": h.oked, "cadastre": c.cadastre, "is_rented": c.is_rented,
                       "lat": c.lat, "lng": c.lng, "location_status": c.location_status.value,
                       "geofence": json.loads(c.geofence) if c.geofence else None} if c else None,
          "draft": json.loads(ct.draft_data) if ct.draft_data else None, "source": ct.source, "awaiting_scan": awaiting_scan(ct),
@@ -979,7 +1032,9 @@ def context(ct: Contract, cust: Customer, prov: Provider | None) -> dict:
     qty_dec = 0 if t["qty"] == t["qty"].to_integral() else 3
     vf, vt = ct.valid_from, ct.valid_to
     p = prov
-    se = cust.kind == SELF_EMPLOYED
+    h = cust.parent or cust  # D3a: filial — buyurtmachi bosh tashkilot (nomi yonida qavsda filial), obyekt — filial
+    se = h.kind == SELF_EMPLOYED
+    name = h.name + (f" ({cust.name})" if cust.parent_id else "")
     return {
         "number": ct.platform_id or ct.number or "______", "place": _blank(ct.place), "date": (ct.signed_on or ct.valid_from).strftime("%d.%m.%Y"),
         "valid_from": vf.strftime("%d.%m.%Y"), "valid_to": vt.strftime("%d.%m.%Y"),
@@ -989,14 +1044,14 @@ def context(ct: Contract, cust: Customer, prov: Provider | None) -> dict:
         "provider_inn": _blank(p.inn if p else None), "provider_oked": _blank(p.oked if p else None),
         "provider_account": _blank(p.account if p else None), "provider_bank": _blank(p.bank if p else None),
         "provider_mfo": _blank(p.mfo if p else None),
-        "customer_name": _blank(cust.name + (f" («{cust.brand.strip()}»)" if (cust.brand or "").strip() else "")),
-        "customer_brand": (cust.brand or "").strip(), "customer_director": _blank(cust.director or (cust.name if se else None)),
-        "customer_address": _blank(cust.legal_address or cust.address), "customer_phone": _blank(cust.phone),
-        "customer_stir": _blank(cust.stir), "customer_oked": _blank(cust.oked), "customer_account": _se_blank(cust, cust.account),
-        "customer_bank": _se_blank(cust, cust.bank, "plastik karta orqali"), "customer_mfo": _se_blank(cust, cust.mfo),
-        "customer_pinfl": (cust.pinfl or "") if se else "", "customer_id_label": "ЖШШИР" if se else "СТИР",
-        "customer_id": _blank(cust.pinfl if se else cust.stir), "payment_clause": PAYMENT_CLAUSE_SE if se else "",
-        "object_address": _blank(cust.address or cust.legal_address), "cadastre": _blank(cust.cadastre),
+        "customer_name": _blank(name + (f" («{cust.brand.strip()}»)" if (cust.brand or "").strip() else "")),
+        "customer_brand": (cust.brand or "").strip(), "customer_director": _blank(h.director or (h.name if se else None)),
+        "customer_address": _blank(h.legal_address or cust.address), "customer_phone": _blank(cust.phone),
+        "customer_stir": _blank(h.stir), "customer_oked": _blank(h.oked), "customer_account": _se_blank(h, h.account),
+        "customer_bank": _se_blank(h, h.bank, "plastik karta orqali"), "customer_mfo": _se_blank(h, h.mfo),
+        "customer_pinfl": (h.pinfl or "") if se else "", "customer_id_label": "ЖШШИР" if se else "СТИР",
+        "customer_id": _blank(h.pinfl if se else h.stir), "payment_clause": PAYMENT_CLAUSE_SE if se else "",
+        "object_address": _blank(cust.address or h.legal_address), "cadastre": _blank(cust.cadastre),
         "cadastre_clause": f", kadastr raqami: {cust.cadastre.strip()} bo‘lgan" if (cust.cadastre or "").strip() else "",
         "ownership": "ijara" if cust.is_rented else "mulk",
         "ownership_text": "ijara huquqi asosida foydalanishga berilgan" if cust.is_rented else "mulk huquqi asosida tegishli",

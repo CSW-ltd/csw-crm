@@ -179,7 +179,7 @@ export function ContractsTab({ districts }: RefData) {
                 <TableCell sx={{ fontFamily: "ui-monospace, monospace", whiteSpace: "nowrap", borderLeft: 4, borderLeftColor: STATUS_EDGE[c.status] }}>{c.display_number || "—"}
                   {c.platform_id && <Typography variant="caption" display="block" color="text.secondary">{c.number}</Typography>}
                   {c.source && c.source !== "flow" && <Typography variant="caption" display="block" color="text.secondary">{t("ctr_src_" + c.source as MessageKey)}</Typography>}</TableCell>
-                <TableCell>{c.customer?.name}{c.customer?.brand ? ` («${c.customer.brand}»)` : ""} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Typography></TableCell>
+                <TableCell>{c.customer?.name}{c.customer?.branch_name ? ` — ${c.customer.branch_name}` : ""}{c.customer?.brand ? ` («${c.customer.brand}»)` : ""} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Typography></TableCell>
                 <TableCell>{districts.find((d) => d.id === c.customer?.district_id)?.name}</TableCell>
                 <TableCell>{t(`ct_${c.type}` as MessageKey)}</TableCell>
                 <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>{fmtMoney(c.total)}</TableCell>
@@ -213,6 +213,7 @@ function ContractCard({ c, district, busy, onOpen, onApprove, onReviewOk, onRetu
       <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="h6" fontWeight={700} lineHeight={1.25} sx={{ overflowWrap: "anywhere" }}>{c.customer?.name}
+            {c.customer?.branch_name && <Typography component="span" color="info.main" fontWeight={600}> — {c.customer.branch_name}</Typography>}
             {c.customer?.brand && <Typography component="span" color="text.secondary" fontWeight={500}> («{c.customer.brand}»)</Typography>}</Typography>
           <Typography variant="body2" color="text.secondary">
             <Box component="span" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Box>{district ? ` · ${district}` : ""}</Typography>

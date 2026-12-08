@@ -13,7 +13,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid
@@ -743,8 +743,11 @@ async def _registry(db: AsyncSession, scope) -> list[tuple[int, str, str | None,
 async def _covered_stirs(db: AsyncSession, statuses=SIGNED) -> set[str]:
     """Shartnomasi bor korxonalar STIR'i (B3: faqat kontragent imzolagan — imzolangan / tasdiqlangan) — tumanidan qat'i nazar.
     `statuses=IN_PROCESS` — jarayondagilar (tekshiruv / tayyor / yuborilgan)."""
-    q = (select(Customer.stir).join(Contract, Contract.customer_id == Customer.id)
-         .where(Contract.status.in_(statuses), Customer.stir.is_not(None)))
+    from sqlalchemy.orm import aliased
+    head = aliased(Customer)  # D3a: filial — bosh tashkilot STIR'i bo'yicha qamralgan
+    stir = func.coalesce(Customer.stir, head.stir)
+    q = (select(stir).join(Contract, Contract.customer_id == Customer.id).outerjoin(head, head.id == Customer.parent_id)
+         .where(Contract.status.in_(statuses), stir.is_not(None)))
     return {s for (s,) in (await db.execute(q)).all()}
 
 

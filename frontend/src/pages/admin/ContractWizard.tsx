@@ -124,6 +124,10 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     setBusy(true);
     try {
       const r = await contractsApi.lookup(stir);
+      if (r.customer && r.in_scope === false) {  // D3a: bosh tashkilot boshqa tumanda — faqat o'z tumanida filial
+        if (mode === "existing") { toast(t("br_other_district_existing", { name: r.customer.name }), "error"); setStirInput(""); return; }
+        setConflict(r); return;
+      }
       if (mode === "existing") {
         if (r.active_contract) { toast(t("cp_exists_active", { n: r.active_contract.number }), "error"); setStirInput(""); return; }
         if (r.customer) await pickCustomer(r.customer.id); else startNew(stir);
@@ -185,12 +189,14 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     }
     try {
       const c = await customersApi.get(id);
-      setOrigLoc({ lat: c.lat, lng: c.lng, status: c.location_status }); setStirLock(!!c.stir);
       const draft = await contractsApi.start(c.id, appeal?.id);  // «Tugallanmagan shartnomalar»da darhol paydo bo'ladi
+      // D3a: filialda kontragent rekvizitlari (STIR, bank) — bosh tashkilotniki (start() birlashtirib qaytaradi)
+      const req = (draft.customer ?? c) as unknown as Requisites;
+      setOrigLoc({ lat: c.lat, lng: c.lng, status: c.location_status }); setStirLock(!!(req.stir || req.pinfl));
       changed();
       setCt(draft);
       setCustomer({ id: c.id, name: c.name, district_id: c.district_id });
-      setForm((f) => ({ ...f, place: f.place || districtName(c.district_id), requisites: fromCustomer(c as unknown as Requisites) }));
+      setForm((f) => ({ ...f, place: f.place || districtName(c.district_id), requisites: fromCustomer(req) }));
       setChecked(null);
       setStep(1);
     } catch (e) { fail(e); }
@@ -339,7 +345,9 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
             </Box>
           </Alert>}
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }}>
-            <Typography variant="subtitle2" color="text.secondary" sx={{ flex: 1 }}>{t("ctr_requisites")}{customer ? ` · ${districtName(customer.district_id)}` : ""}</Typography>
+            <Typography variant="subtitle2" color="text.secondary" sx={{ flex: 1 }}>{t("ctr_requisites")}{customer ? ` · ${districtName(customer.district_id)}` : ""}
+              {ct?.customer?.branch_name && <Chip size="small" color="info" sx={{ ml: 1 }} id="ctr-branch-chip"
+                label={t("br_chip", { name: ct.customer.branch_name })} />}</Typography>
             <ToggleButtonGroup exclusive size="small" value={form.requisites.kind ?? "legal"} id="ctr-kind" disabled={stirLock}
               onChange={(_, v) => { if (v) { setForm((f) => ({ ...f, requisites: { ...f.requisites, kind: v } })); setChecked(null); } }}>
               <ToggleButton value="legal" data-kind="legal">{t("kind_legal")}</ToggleButton>
@@ -455,7 +463,8 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
           onSigned={(c) => { setCt(c); changed(); toast(t("ctr_signed_ok"), "success"); onDone?.(c); onClose(); }}
           onDeleted={() => { changed(); toast(t("ctr_deleted")); onDone?.(ct); onClose(); }} />}
         {step === -1 && <Typography color="text.secondary">…</Typography>}
-        {conflict && <RequestDialog lookup={conflict} stir={stirInput} fail={fail}
+        {conflict && <RequestDialog lookup={conflict} stir={stirInput} fail={fail} districts={districts.filter((d) => d.is_active)}
+          onBranch={(id) => { setConflict(null); pickCustomer(id); }}
           onCancel={() => { setConflict(null); setStirInput(""); }}
           onSent={() => { setConflict(null); changed(); onClose(); }} />}
       </DialogContent>
@@ -477,30 +486,61 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
 
 /** STIR bazadagi shartnomada bor: yangi shartnoma o'rniga so'rov — qo'shimcha shartnoma (buxgalterga), yangi filial yoki
  * manzilni o'zgartirish (GPS'ga). «Bekor qilish» — forma qaytadi, STIR tozalanadi. */
-function RequestDialog({ lookup, stir, fail, onCancel, onSent }: { lookup: StirLookup; stir: string; fail: (e: unknown) => void;
-  onCancel: () => void; onSent: () => void }) {
+function RequestDialog({ lookup, stir, districts, fail, onCancel, onSent, onBranch }: { lookup: StirLookup; stir: string; districts: District[];
+  fail: (e: unknown) => void; onCancel: () => void; onSent: () => void; onBranch: (customerId: number) => void }) {
   const { t } = useI18n();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const c = lookup.last_contract!;
-  const send = async (kind: "amendment" | "branch" | "address") => {
+  const other = lookup.in_scope === false;  // D3a: bosh tashkilot boshqa tumanda
+  const [br, setBr] = useState<{ open: boolean; district: number | ""; name: string; address: string }>(
+    { open: other, district: districts.length === 1 ? districts[0].id : "", name: "", address: "" });
+  const c = lookup.last_contract;
+  const send = async (kind: "amendment" | "address") => {
     setBusy(true);
     try { await contractsApi.request({ stir, kind, note: note.trim() || null }); toast(t(`cr_sent_${kind}` as MessageKey), "success"); onSent(); }
     catch (e) { fail(e); } finally { setBusy(false); }
   };
+  const createBranch = async () => {
+    if (br.district === "" || br.name.trim().length < 2) return;
+    setBusy(true);
+    try {
+      const b = await contractsApi.branch({ stir, district_id: br.district, name: br.name.trim(), address: br.address.trim() || null });
+      toast(t("br_created"), "success"); onBranch(b.id);
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const mine = (lookup.branches ?? []).filter((b) => b.mine);
   return (
     <Dialog open onClose={() => !busy && onCancel()} maxWidth="sm" fullWidth id="cp-request-dialog">
-      <DialogTitle sx={{ fontWeight: 700 }}>{t("cr_title")}</DialogTitle>
+      <DialogTitle sx={{ fontWeight: 700 }}>{t(other ? "br_title_other" : "cr_title")}</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
-          <Typography>{t("cr_text", { name: lookup.customer?.name ?? "", number: c.number, to: c.valid_to })}</Typography>
-          <TextField size="small" label={`${t("cr_note")} (${t("ctr_optional_short")})`} value={note} onChange={(e) => setNote(e.target.value)}
-            inputProps={{ maxLength: 500 }} />
-          <Stack spacing={1}>
-            <Button id="cr-amendment" variant="contained" disableElevation disabled={busy} onClick={() => send("amendment")}>{t("cr_amendment")}</Button>
-            <Button id="cr-branch" variant="outlined" disabled={busy} onClick={() => send("branch")}>{t("cr_branch")}</Button>
-            <Button id="cr-address" variant="outlined" disabled={busy} onClick={() => send("address")}>{t("cr_address")}</Button>
-          </Stack>
+          {other ? <Typography id="br-other-text">{t("br_head_other", { name: lookup.customer?.name ?? "" })}</Typography>
+            : c && <Typography>{t("cr_text", { name: lookup.customer?.name ?? "", number: c.number, to: c.valid_to })}</Typography>}
+          {mine.length > 0 && <Alert severity="info" variant="outlined" id="br-existing">
+            {t("br_existing")}: {mine.map((b) => `${b.name} (${b.code})`).join(", ")}</Alert>}
+          {!other && <>
+            <TextField size="small" label={`${t("cr_note")} (${t("ctr_optional_short")})`} value={note} onChange={(e) => setNote(e.target.value)}
+              inputProps={{ maxLength: 500 }} />
+            <Stack spacing={1}>
+              <Button id="cr-amendment" variant="contained" disableElevation disabled={busy} onClick={() => send("amendment")}>{t("cr_amendment")}</Button>
+              <Button id="cr-branch" variant={br.open ? "contained" : "outlined"} disableElevation disabled={busy}
+                onClick={() => setBr({ ...br, open: !br.open })}>{t("cr_branch")}</Button>
+              <Button id="cr-address" variant="outlined" disabled={busy} onClick={() => send("address")}>{t("cr_address")}</Button>
+            </Stack>
+          </>}
+          {br.open && <Stack spacing={1.5} id="br-form" sx={{ p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
+            <Typography variant="subtitle2">{t("br_form_title")}</Typography>
+            <TextField id="br-district" select size="small" label={t("district")} value={br.district} required
+              onChange={(e) => setBr({ ...br, district: Number(e.target.value) })}>
+              {districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+            </TextField>
+            <TextField id="br-name" size="small" label={t("br_name")} value={br.name} required placeholder={t("br_name_ph")}
+              onChange={(e) => setBr({ ...br, name: e.target.value })} inputProps={{ maxLength: 200 }} />
+            <TextField id="br-address" size="small" label={t("br_address")} value={br.address}
+              onChange={(e) => setBr({ ...br, address: e.target.value })} inputProps={{ maxLength: 255 }} />
+            <Button id="br-create" variant="contained" disableElevation disabled={busy || br.district === "" || br.name.trim().length < 2}
+              onClick={createBranch}>{t("br_create")}</Button>
+          </Stack>}
         </Stack>
       </DialogContent>
       <DialogActions><Button id="cr-cancel" onClick={onCancel} disabled={busy}>{t("cancel")}</Button></DialogActions>
