@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
+import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   Tab, TableHead, TableRow, TableSortLabel, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import PersonIcon from "@mui/icons-material/Person";
-import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
-import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import { Link as RouterLink } from "react-router-dom";
 import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
@@ -15,9 +13,10 @@ import { Paged, usePaged } from "@/components/Pager";
 import { VehiclesTab } from "./VehiclesTab";
 import { AgentMfy } from "./stats/AgentMfy";
 import { DragRow } from "@/components/DragRow";
+import { PeriodFilter, todayIso, usePeriod } from "@/components/PeriodFilter";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatPeriod3, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit, StatOkedTable, StatOkedTRow } from "@/types";
+import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit, StatOkedTable, StatOkedTRow } from "@/types";
 import type { RefData } from "./AdminHome";
 
 /**
@@ -38,7 +37,6 @@ const RCOLS: Record<string, [string, StatUnit][]> = {
 const isRole = (t: StatTopic) => t.startsWith("r_");
 /** B3: shartnoma hodisalarida jonli yangilanadigan mavzular. */
 const LIVE_TOPICS = new Set<string>(["ctr", "ident", "wrk", "r_all", "r_legal", "r_accountant"]);
-const PERIODS: StatPeriod3[] = ["today", "week", "month", "year", "range"];
 // Tumanlar jadvali ustunlari (kalit — KPI nomi bilan bir xil bo'lsa, KPI bosilganda shu ustun bo'yicha tartiblanadi)
 const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["pending", "cnt"], ["overdue", "cnt"], ["repeat", "pct"]],
@@ -92,7 +90,6 @@ const BAD_UP = new Set(["l_returned", "l_days", "l_deleted", "o_repeat", "o_over
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
 const CT_SEG = ["#2e9b58", "#f9a825", "#8e24aa", "#3949ab", "#0288d1", "#d93a30", "#9aa5a0"];  // tasdiqlangan … loyiha
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
-const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const dt = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
@@ -105,10 +102,8 @@ export function StatsTab(ref: RefData) {
   const [byStaff, setByStaff] = useState(false);
   const topics = byStaff ? roleList : topicList;
   const [topic, setTopic] = useState<StatTopic>("req");
-  const [period, setPeriod] = useState<StatPeriod3>("month");
-  const [range, setRange] = useState<[string, string]>([todayIso().slice(0, 8) + "01", todayIso()]);
-  const [ym, setYm] = useState(todayIso().slice(0, 7));          // S6-filtr: tanlangan oy (YYYY-MM)
-  const [yr, setYr] = useState(Number(todayIso().slice(0, 4)));  // tanlangan yil
+  const per = usePeriod("month");  // yagona davr filtri (components/PeriodFilter)
+  const { period, setPeriod, range, ym, yr } = per;
   const [district, setDistrict] = useState<number | "">("");
   const [data, setData] = useState<StatTopicData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -143,9 +138,7 @@ export function StatsTab(ref: RefData) {
     }).catch(fail);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const q: StatQuery = useMemo(() => ({ period, ...(period === "range" ? { from: range[0], to: range[1] }
-    : period === "month" ? { from: `${ym}-01` } : period === "year" ? { from: `${yr}-01-01` } : {}),
-    ...(district !== "" ? { district_id: district } : {}) }), [period, range, district, ym, yr]);
+  const q: StatQuery = useMemo(() => ({ ...per.params, ...(district !== "" ? { district_id: district } : {}) }), [per.params, district]);
   // Qamrovda «Hafta» yo'q (agent varaqlari oylik)
   useEffect(() => { if (topic === "cov" && period === "week") setPeriod("month"); }, [topic, period]);
   // Qamrov jadvali uchun oylar: Oy — tanlangan oy; Yil — yilning oylari (joriy yilda bugungacha); Bugun / Oraliq — tugash sanasining oyi
@@ -226,16 +219,7 @@ export function StatsTab(ref: RefData) {
     <Stack spacing={2} id="stats-topics">
       {/* filtrlar */}
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
-        <ToggleButtonGroup size="small" exclusive value={period} onChange={(_, v: StatPeriod3 | null) => v && setPeriod(v)} id="stats-period">
-          {PERIODS.filter((p) => !(topic === "cov" && p === "week")).map((p) => <ToggleButton key={p} value={p} sx={{ px: 1.5 }}>{t(`st3_p_${p}` as MessageKey)}</ToggleButton>)}
-        </ToggleButtonGroup>
-        {period === "month" && <MonthPicker value={ym} onChange={setYm} />}
-        {period === "year" && <YearPicker value={yr} onChange={setYr} />}
-        {period === "range" && <>
-          <TextField size="small" type="date" value={range[0]} onChange={(e) => setRange([e.target.value, range[1]])} inputProps={{ max: range[1] }} />
-          <Typography>—</Typography>
-          <TextField size="small" type="date" value={range[1]} onChange={(e) => setRange([range[0], e.target.value])} inputProps={{ min: range[0], max: todayIso() }} />
-        </>}
+        <PeriodFilter p={per} hide={topic === "cov" ? ["week"] : []} />
         <TextField select size="small" value={district === "" ? "" : String(district)} sx={{ minWidth: 200 }} id="stats-district"
           onChange={(e) => setDistrict(e.target.value === "" ? "" : Number(e.target.value))} SelectProps={{ displayEmpty: true }}>
           <MenuItem value="">{t("st3_all_districts")}</MenuItem>
@@ -305,31 +289,6 @@ export function StatsTab(ref: RefData) {
       </Box>}
     </Stack>
   );
-}
-
-/** S6-filtr: oy tanlagich ‹ Dekabr 2026 › — kelajak oyga o'tilmaydi. */
-function MonthPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const { t } = useI18n();
-  const names = t("st3_months").split(",");
-  const [y, m] = value.split("-").map(Number);
-  const shift = (d: number) => { const z = new Date(y, m - 1 + d, 1); onChange(`${z.getFullYear()}-${String(z.getMonth() + 1).padStart(2, "0")}`); };
-  const max = todayIso().slice(0, 7);
-  return <Stack direction="row" alignItems="center" id="stats-month" sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
-    <IconButton size="small" onClick={() => shift(-1)} aria-label={t("st3_prev")}><ChevronLeftIcon fontSize="small" /></IconButton>
-    <Typography sx={{ minWidth: 120, textAlign: "center", fontWeight: 600, fontSize: 14 }} data-month={value}>{names[m - 1]} {y}</Typography>
-    <IconButton size="small" onClick={() => shift(1)} disabled={value >= max} aria-label={t("st3_next")}><ChevronRightIcon fontSize="small" /></IconButton>
-  </Stack>;
-}
-
-/** S6-filtr: yil tanlagich ‹ 2026 ›. */
-function YearPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
-  const { t } = useI18n();
-  const max = Number(todayIso().slice(0, 4));
-  return <Stack direction="row" alignItems="center" id="stats-year" sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
-    <IconButton size="small" onClick={() => onChange(value - 1)} aria-label={t("st3_prev")}><ChevronLeftIcon fontSize="small" /></IconButton>
-    <Typography sx={{ minWidth: 56, textAlign: "center", fontWeight: 600, fontSize: 14 }}>{value}</Typography>
-    <IconButton size="small" onClick={() => onChange(value + 1)} disabled={value >= max} aria-label={t("st3_next")}><ChevronRightIcon fontSize="small" /></IconButton>
-  </Stack>;
 }
 
 type Fmt = (v: number | null | undefined, unit: StatUnit | "h") => string;

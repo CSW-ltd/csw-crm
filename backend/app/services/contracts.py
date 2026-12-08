@@ -7,13 +7,13 @@ signed → returned (buxgalter izoh bilan qaytardi; faol qoladi, hisobga kirmayd
 """
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, PrivateAttr
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -970,9 +970,59 @@ async def counts(db: AsyncSession, actor: User, q: str | None = None, district_i
     return out
 
 
+# S8: shartnomalar paneli — bosqich toifalari (KPI kartalari va jadval filtri). Toifalar kesishishi mumkin (GPS toifalari — korxona joylashuvi).
+_SCAN = and_(Contract.status == "draft", Contract.number.is_not(None), Contract.draft_data.is_(None),
+             or_(Contract.source.in_(("manual", "import")), Contract.sign_method == "paper"))
+_ELEC = Contract.sign_method == "electronic"
+_SUBMITTED = Contract.status.in_(("review", "ready", "sent", "signed", "approved"))
+CATS = {
+    "draft": and_(Contract.status == "draft", not_(_SCAN)),
+    "review": Contract.status == "review",
+    "ready": Contract.status == "ready",
+    "sent": Contract.status == "sent",
+    "signed_el": and_(Contract.status == "signed", _ELEC),
+    "signed_paper": and_(Contract.status == "signed", or_(Contract.sign_method.is_(None), not_(_ELEC))),
+    "returned": Contract.status == "returned",
+    "scan": _SCAN,
+    "loc_none": and_(_SUBMITTED, Customer.location_status == LocationStatus.none),
+    "loc_pending": and_(_SUBMITTED, Customer.location_status == LocationStatus.pending),
+    "approved": Contract.status == "approved",
+}
+
+
+def _period(qry, since: datetime | None, until: datetime | None):
+    if since is not None:
+        qry = qry.where(Contract.created_at >= since)
+    if until is not None:
+        qry = qry.where(Contract.created_at < until)
+    return qry
+
+
+async def kpis(db: AsyncSession, actor: User, period: str = "month", d_from: date | None = None, d_to: date | None = None,
+               q: str | None = None, district_id: int | None = None, sign: str | None = None, source: str | None = None,
+               now: datetime | None = None) -> dict:
+    """S8: toifalar soni (tanlangan davrda kiritilgan shartnomalar) + «Kiritilgan»: joriy hafta / oy / yil (davr filtrisiz)."""
+    from app.services.stats_topics import window
+    now = now or utcnow()
+    w = window(period, d_from, d_to, now)
+    base = _filtered(select(func.count(Contract.id)), actor, q, district_id, sign, source).where(Contract.status != "deleted")
+    cats = {k: (await db.execute(_period(base.where(cond), w.since, w.until))).scalar_one() for k, cond in CATS.items()}
+    cats["all"] = (await db.execute(_period(base, w.since, w.until))).scalar_one()
+    entered = {}
+    for p in ("week", "month", "year"):
+        pw = window(p, now=now)
+        entered[p] = (await db.execute(_period(base, pw.since, pw.until))).scalar_one()
+    return {"from": w.d0, "to": w.d1 - timedelta(days=1), "cats": cats, "entered": entered}
+
+
 async def search(db: AsyncSession, actor: User, status: str | None = None, q: str | None = None, district_id: int | None = None,
-                 limit: int = 100, offset: int = 0, sign: str | None = None, source: str | None = None) -> tuple[list[Contract], int]:
-    qry = _filtered(select(Contract), actor, None, district_id, sign, source)
+                 limit: int = 100, offset: int = 0, sign: str | None = None, source: str | None = None, cat: str | None = None,
+                 since: datetime | None = None, until: datetime | None = None) -> tuple[list[Contract], int]:
+    qry = _period(_filtered(select(Contract), actor, None, district_id, sign, source), since, until)
+    if cat:
+        if cat not in CATS:
+            raise invalid("bad_cat", "Toifa: " + ", ".join(CATS))
+        qry = qry.where(CATS[cat])
     if status:
         qry = qry.where(Contract.status.in_([x for x in status.split(",") if x != "deleted"] or ["-"]))
     else:

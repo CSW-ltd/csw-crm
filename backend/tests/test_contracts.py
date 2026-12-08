@@ -224,3 +224,46 @@ async def test_list_counts_and_filters(world, client_factory):
     assert [x["id"] for x in el["items"]] == [ids[0]]
     assert (await legal.get("/api/v1/contracts/counts", params={"source": "existing"})).json().get("draft", 0) == 0
     assert (await legal.get("/api/v1/contracts", params={"sign": "x"})).status_code == 422
+
+
+async def test_panel_kpis(world, client_factory, sessionmaker):
+    """S8: shartnomalar paneli — toifalar (davrda kiritilgan), «Kiritilgan» hafta / oy / yil, cat filtri, doira."""
+    from datetime import timedelta
+    from sqlalchemy import update
+    from app.db.base import utcnow
+    from app.models import Contract, Customer
+    legal = await client_factory("legal")
+    b0 = (await legal.get("/api/v1/contracts/kpis", params={"period": "month"})).json()  # demo dunyodagi shartnomalar — boshlang'ich
+    z = lambda k: b0["cats"][k]  # noqa: E731
+    ids, cids = [], []
+    for i in range(4):
+        r = await legal.post("/api/v1/customers", json={"name": f"Panel {i} MChJ", "district_id": world["districts"]["a"]})
+        cids.append(r.json()["id"])
+        ids.append((await legal.post("/api/v1/contracts", json=body(r.json()["id"], requisites={**REQ, "stir": f"30922210{i}"},
+                                                                     sign_method="paper" if i else "electronic"))).json()["id"])
+    async with sessionmaker() as s:
+        await s.execute(update(Contract).where(Contract.id == ids[0]).values(status="review"))
+        await s.execute(update(Contract).where(Contract.id == ids[1]).values(status="signed"))
+        await s.execute(update(Contract).where(Contract.id == ids[2]).values(status="approved"))
+        # legal nuqta kiritgan — «kutilmoqda» (pending); 0 va 1 — joylashuvsiz
+        await s.execute(update(Customer).where(Customer.id.in_(cids[:2])).values(location_status="none", lat=None, lng=None))
+        # 4-shartnoma — o'tgan yil kiritilgan: joriy oy / yil davrida ko'rinmaydi
+        await s.execute(update(Contract).where(Contract.id == ids[3]).values(created_at=utcnow() - timedelta(days=400)))
+        await s.commit()
+    k = (await legal.get("/api/v1/contracts/kpis", params={"period": "month"})).json()
+    c = k["cats"]
+    assert (c["review"], c["signed_paper"], c["signed_el"], c["approved"], c["all"]) == (
+        z("review") + 1, z("signed_paper") + 1, z("signed_el"), z("approved") + 1, z("all") + 3)
+    assert (c["loc_pending"], c["loc_none"], c["draft"]) == (z("loc_pending") + 1, z("loc_none") + 2, z("draft"))
+    assert k["entered"]["year"] == b0["entered"]["year"] + 3 and k["entered"]["month"] == b0["entered"]["month"] + 3
+    old = (utcnow() - timedelta(days=400)).date()
+    ko = (await legal.get("/api/v1/contracts/kpis", params={"period": "year", "from": f"{old.year}-01-01"})).json()
+    assert ko["cats"]["all"] >= 1 and ko["from"] == f"{old.year}-01-01"
+    lo = (await legal.get("/api/v1/contracts", params={"period": "year", "from": f"{old.year}-01-01"})).json()
+    assert ids[3] in {x["id"] for x in lo["items"]}
+    r = (await legal.get("/api/v1/contracts", params={"cat": "loc_none", "period": "month"})).json()
+    assert {ids[0], ids[1]} <= {x["id"] for x in r["items"]} and ids[2] not in {x["id"] for x in r["items"]}
+    assert (await legal.get("/api/v1/contracts", params={"cat": "xyz"})).status_code == 422
+    # tuman filtri: b tumanida bizning shartnomalar yo'q
+    k2 = (await legal.get("/api/v1/contracts/kpis", params={"period": "month", "district_id": world["districts"]["b"]})).json()
+    assert k2["cats"]["review"] == 0 or k2["cats"]["all"] < c["all"]

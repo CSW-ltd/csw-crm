@@ -421,8 +421,12 @@ export const contractsApi = {
   update: (id: number, body: ContractDraft) => api.put<ContractItem>(`/contracts/${id}`, body).then((r) => r.data),
   remove: (id: number, reason: string) => api.post(`/contracts/${id}/delete`, { reason }),
   get: (id: number) => api.get<ContractItem>(`/contracts/${id}`).then((r) => r.data),
-  list: (params: ContractListQuery & { status?: string; limit?: number; offset?: number }) =>
+  list: (params: ContractListQuery & { status?: string; cat?: string; period?: string; from?: string; to?: string; limit?: number; offset?: number }) =>
     api.get<{ items: ContractItem[]; total: number }>("/contracts", { params }).then((r) => r.data),
+  /** S8: panel — toifalar soni (davrda kiritilganlar) va joriy hafta / oy / yil. */
+  kpis: (params: ContractListQuery & { period: string; from?: string; to?: string }) =>
+    api.get<{ from: string; to: string; cats: Record<string, number>; entered: { week: number; month: number; year: number } }>("/contracts/kpis", { params })
+      .then((r) => r.data),
   counts: (params: ContractListQuery) => api.get<Partial<Record<ContractStatus | "all", number>>>("/contracts/counts", { params }).then((r) => r.data),
   document: (id: number, format: "pdf" | "docx") =>
     api.get<Blob>(`/contracts/${id}/document`, { params: { format }, responseType: "blob", timeout: 60_000 }).then((r) => r.data),

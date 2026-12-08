@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, Button, Chip, Dialog, MenuItem, DialogActions, DialogContent, DialogTitle, InputAdornment, LinearProgress, Paper, Stack, Table,
-  TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { Alert, Box, Button, ButtonBase, Chip, Dialog, MenuItem, DialogActions, DialogContent, DialogTitle, InputAdornment, LinearProgress, Paper, Stack, TextField, Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import SearchIcon from "@mui/icons-material/Search";
 import NoteAddIcon from "@mui/icons-material/NoteAdd";
 import CheckIcon from "@mui/icons-material/CheckCircle";
 import UndoIcon from "@mui/icons-material/Undo";
 import UploadIcon from "@mui/icons-material/UploadFile";
-import DescriptionIcon from "@mui/icons-material/Description";
-import ScanIcon from "@mui/icons-material/DocumentScanner";
 import { contractsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { STAGE } from "@/components/Stage";
@@ -25,8 +23,9 @@ import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import { usePersisted } from "@/hooks/usePersisted";
 import { PAGE, Pager } from "@/components/Pager";
 import { DropZone } from "@/components/DropZone";
+import { PeriodFilter, usePeriod } from "@/components/PeriodFilter";
+import { XTable, XTd, XTh } from "@/components/XTable";
 
-const FILTERS: ("all" | ContractStatus)[] = ["all", "draft", "review", "ready", "sent", "signed", "returned", "approved"];
 const dt = (s?: string | null) => (s ? formatDateTime(new Date(s + "Z")) : "—");
 /** Holat rangi — faqat chap chiziq va belgi uchun (fon o'zgarmaydi: yorug'/qorong'i rejimda ham o'qiladi). */
 export const STATUS_EDGE: Record<ContractStatus, string> = { draft: "text.disabled", review: "info.main", ready: "primary.main", sent: "secondary.main",
@@ -65,190 +64,145 @@ export function UsageBar({ c }: { c: Pick<ContractItem, "used_m3" | "annual_volu
   );
 }
 
-/** «Shartnomalar»: legal — qilingan shartnomalar (yashil — tasdiqlangan, sariq — kutilmoqda, qizil — qaytarilgan);
- *  buxgalter — tasdiq navbati (standart filtr «Tasdiq kutilmoqda»). */
+/** S8 (2026-12-09): toifalar — KPI kartalari va jadval filtri (murojaatlardagi kabi). Rang — faqat chap chiziq va raqam (fon bo'yalmaydi). */
+const CATS: { key: string; color: string }[] = [
+  { key: "draft", color: "text.disabled" }, { key: "review", color: "info.main" }, { key: "ready", color: "primary.main" },
+  { key: "sent", color: "secondary.main" }, { key: "signed_el", color: "warning.main" }, { key: "signed_paper", color: "warning.main" },
+  { key: "returned", color: "error.main" }, { key: "scan", color: "warning.main" }, { key: "loc_none", color: "error.main" },
+  { key: "loc_pending", color: "info.main" }, { key: "approved", color: "success.main" },
+];
+type Kpis = Awaited<ReturnType<typeof contractsApi.kpis>>;
+
+/** «Shartnomalar» — barcha rollar uchun bitta panel: tepada davr filtri (Statistikadagi kabi) va tuman, «Kiritilgan» bloki,
+ *  bosqich toifalari (bosilsa — jadval shu toifaga), ostida jadval (XTable). Amallar (tasdiq, qaytarish) — shartnoma oynasida. */
 export function ContractsTab({ districts }: RefData) {
   const { t, tErr } = useI18n();
   const can = useCan();
   const isLegal = can("customers.contract");
   const isAcc = can("accounting.payments");
   const role = useAppSelector((st) => st.auth.user?.role);  // legal uchun «Yangi shartnoma» yorliqlar qatorida turadi
-  const accView = isAcc && !isLegal;  // buxgalter: ikki bo'lim, kartalar
-  const [filter, setFilter] = usePersisted<(typeof FILTERS)[number]>(`ctr.filter.${isLegal ? "l" : "a"}`, isLegal ? "all" : "signed");
+  const per = usePeriod("month");
+  const [cat, setCat] = usePersisted<string>("ctr.cat", "");
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [data, setData] = useState<{ items: ContractItem[]; total: number } | null>(null);
-  const [sec, setSec] = useState<Record<"paper" | "electronic", { items: ContractItem[]; total: number }> | null>(null);
-  const [counts, setCounts] = useState<Partial<Record<ContractStatus | "all", number>>>({});
+  const [kp, setKp] = useState<Kpis | null>(null);
   const [district, setDistrict] = usePersisted<number | "">("ctr.district", "");
   const [source, setSource] = usePersisted<"" | "flow" | "existing">("ctr.source", "");
   const [sign, setSign] = usePersisted<"" | "electronic" | "paper">("ctr.sign", "");
   const [page, setPage] = useState(0);
-  const [pages, setPages] = useState({ paper: 0, electronic: 0 });
   const [open, setOpen] = useState<number | null>(null);
-  const [startReturn, setStartReturn] = useState(false);
   const [wizard, setWizard] = useState<{ id?: number } | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
 
   useEffect(() => { const h = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(h); }, [q]);
-  useEffect(() => { setPage(0); setPages({ paper: 0, electronic: 0 }); }, [filter, query, district, source, sign]);
+  useEffect(() => { setPage(0); }, [cat, query, district, source, sign, per.params]);
   const load = useCallback(() => {
-    const f = { q: query || undefined, district_id: district === "" ? undefined : district, source: source || undefined };
-    const st = filter === "all" ? undefined : filter;
-    if (accView) {
-      Promise.all((["paper", "electronic"] as const).map((m) => contractsApi.list({ ...f, status: st, sign: m, limit: PAGE, offset: pages[m] * PAGE })))
-        .then(([paper, electronic]) => setSec({ paper, electronic })).catch(fail);
-    } else {
-      contractsApi.list({ ...f, sign: sign || undefined, status: st, limit: PAGE, offset: page * PAGE }).then(setData).catch(fail);
-    }
-    contractsApi.counts({ ...f, sign: accView ? undefined : sign || undefined }).then(setCounts).catch(() => undefined);
-  }, [filter, query, district, source, sign, page, pages, accView, fail]);
+    const f = { q: query || undefined, district_id: district === "" ? undefined : district, source: source || undefined, sign: sign || undefined };
+    contractsApi.list({ ...f, ...per.params, cat: cat || undefined, limit: PAGE, offset: page * PAGE }).then(setData).catch(fail);
+    contractsApi.kpis({ ...f, ...per.params }).then(setKp).catch(() => undefined);
+  }, [cat, query, district, source, sign, page, per.params, fail]);
   useEffect(() => {
     load();
     window.addEventListener(CONTRACTS_CHANGED, load);
     return () => window.removeEventListener(CONTRACTS_CHANGED, load);
   }, [load]);
 
-  const approve = async (c: ContractItem) => {
-    setBusyId(c.id);
-    try { await contractsApi.approve(c.id); toast(t("ctr_approved_ok"), "success"); load(); } catch (e) { fail(e); } finally { setBusyId(null); }
-  };
-  const reviewOk = async (c: ContractItem) => {
-    setBusyId(c.id);
-    try { await contractsApi.reviewOk(c.id); toast(t("ctr_review_ok_done"), "success"); load(); } catch (e) { fail(e); } finally { setBusyId(null); }
-  };
-  const view = (id: number, ret = false) => { setStartReturn(ret); setOpen(id); };
-  const sections = accView && sec ? (["paper", "electronic"] as const).map((m) => ({ m, items: sec[m].items, total: sec[m].total })) : [];
-
+  const n = (v?: number) => (v ?? 0).toLocaleString("ru-RU");
   return (
     <Stack spacing={2} id="contracts">
-      <Paper variant="outlined" sx={{ p: 2 }}>
-        <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems={{ md: "center" }} useFlexGap flexWrap="wrap">
-          <ToggleButtonGroup size="small" exclusive value={filter} onChange={(_, v) => v && setFilter(v)} id="ctr-filter" sx={{ flexWrap: "wrap" }}>
-            {FILTERS.map((f) => <ToggleButton key={f} value={f} data-filter={f}>{t(f === "all" ? "gf_all" : `cs_${f}` as MessageKey)}
-              {counts[f] ? <Chip size="small" label={counts[f]} data-count={counts[f]} sx={{ ml: 0.75, height: 18 }}
-                color={f === "returned" ? "error" : f === "signed" || f === "review" ? "warning" : "default"} /> : null}</ToggleButton>)}
-          </ToggleButtonGroup>
-          <TextField select size="small" label={t("district")} value={district} id="ctr-f-district" sx={{ minWidth: 170 }}
-            onChange={(e) => setDistrict(e.target.value === "" ? "" : Number(e.target.value))}>
-            <MenuItem value="">{t("all_districts")}</MenuItem>
-            {districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
-          </TextField>
-          <TextField select size="small" label={t("ctr_fl_source")} value={source} id="ctr-f-source" sx={{ minWidth: 150 }}
-            onChange={(e) => setSource(e.target.value as typeof source)}>
-            <MenuItem value="">{t("gf_all")}</MenuItem>
-            <MenuItem value="flow">{t("ctr_fl_flow")}</MenuItem><MenuItem value="existing">{t("ctr_fl_existing")}</MenuItem>
-          </TextField>
-          {!accView && <TextField select size="small" label={t("ctr_fl_sign")} value={sign} id="ctr-f-sign" sx={{ minWidth: 150 }}
-            onChange={(e) => setSign(e.target.value as typeof sign)}>
-            <MenuItem value="">{t("gf_all")}</MenuItem>
-            <MenuItem value="electronic">{t("sm_electronic")}</MenuItem><MenuItem value="paper">{t("sm_paper")}</MenuItem>
-          </TextField>}
-          <TextField size="small" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ctr_search")} sx={{ minWidth: 260, flex: 1 }}
-            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} />
-          {isLegal && role !== "legal" && <Button id="ctr-new" size="large" variant="contained" disableElevation startIcon={<NoteAddIcon />} onClick={() => setWizard({})}
-            sx={{ bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }}>{t("new_contract")}</Button>}
-        </Stack>
+      {/* filtrlar: davr (Statistikadagi kabi), tuman, manba, imzo, qidiruv */}
+      <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+        <PeriodFilter p={per} id="ctr-period" />
+        <TextField select size="small" label={t("district")} value={district} id="ctr-f-district" sx={{ minWidth: 170 }}
+          onChange={(e) => setDistrict(e.target.value === "" ? "" : Number(e.target.value))}>
+          <MenuItem value="">{t("all_districts")}</MenuItem>
+          {districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+        </TextField>
+        <TextField select size="small" label={t("ctr_fl_source")} value={source} id="ctr-f-source" sx={{ minWidth: 140 }}
+          onChange={(e) => setSource(e.target.value as typeof source)}>
+          <MenuItem value="">{t("gf_all")}</MenuItem>
+          <MenuItem value="flow">{t("ctr_fl_flow")}</MenuItem><MenuItem value="existing">{t("ctr_fl_existing")}</MenuItem>
+        </TextField>
+        <TextField select size="small" label={t("ctr_fl_sign")} value={sign} id="ctr-f-sign" sx={{ minWidth: 140 }}
+          onChange={(e) => setSign(e.target.value as typeof sign)}>
+          <MenuItem value="">{t("gf_all")}</MenuItem>
+          <MenuItem value="electronic">{t("sm_electronic")}</MenuItem><MenuItem value="paper">{t("sm_paper")}</MenuItem>
+        </TextField>
+        <Box sx={{ flex: 1 }} />
+        {isLegal && role !== "legal" && <Button id="ctr-new" variant="contained" disableElevation startIcon={<NoteAddIcon />} onClick={() => setWizard({})}
+          sx={{ bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }}>{t("new_contract")}</Button>}
+      </Stack>
+
+      {/* «Kiritilgan»: joriy hafta / oy / yil (davr filtrisiz, tuman va boshqa filtrlar bilan) */}
+      <Paper variant="outlined" sx={{ p: 1.5 }} id="ctr-entered">
+        <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", fontWeight: 700, letterSpacing: ".04em" }}>{t("ctr_entered")}</Typography>
+        <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: "repeat(3, minmax(0,1fr))", mt: 0.5 }}>
+          {(["week", "month", "year"] as const).map((k) => <Box key={k} data-entered={k}>
+            <Typography sx={{ fontSize: 28, fontWeight: 800, lineHeight: 1.1, fontVariantNumeric: "tabular-nums" }}>{kp ? n(kp.entered[k]) : "—"}</Typography>
+            <Typography variant="body2" color="text.secondary">{t(`ctr_entered_${k}` as MessageKey)}</Typography>
+          </Box>)}
+        </Box>
       </Paper>
-      {accView ? sections.map(({ m, items, total }) => (
-        <Paper key={m} variant="outlined" sx={{ p: 2 }} id={`ctr-sec-${m}`} data-section={m}>
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
-            {m === "paper" ? <ScanIcon color="action" /> : <DescriptionIcon color="action" />}
-            <Typography variant="h6" fontWeight={700}>{t(m === "paper" ? "ctr_sec_paper" : "ctr_sec_electronic")}</Typography>
-            <Chip size="small" label={total} data-count={total} color={total ? "primary" : "default"} sx={{ fontWeight: 700 }} />
-          </Stack>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t(m === "paper" ? "ctr_sec_paper_hint" : "ctr_sec_electronic_hint")}</Typography>
-          <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr", xl: "1fr 1fr 1fr" } }}>
-            {items.map((c) => <ContractCard key={c.id} c={c} district={districts.find((d) => d.id === c.customer?.district_id)?.name}
-              busy={busyId === c.id} onOpen={() => view(c.id)} onApprove={() => approve(c)} onReviewOk={() => reviewOk(c)} onReturn={() => view(c.id, true)} fail={fail} />)}
-          </Box>
-          {!items.length && <Typography color="text.secondary">{t("ctr_none")}</Typography>}
-          <Pager total={total} page={pages[m]} onPage={(p) => setPages((x) => ({ ...x, [m]: p }))} />
-        </Paper>
-      )) : <Paper variant="outlined" sx={{ p: 2 }}>
-        <TableContainer><Table size="small" id="ctr-table">
-          <TableHead><TableRow>
-            <TableCell>{t("contract_no")}</TableCell><TableCell>{t("cmp_name")}</TableCell><TableCell>{t("district")}</TableCell>
-            <TableCell>{t("contract_type")}</TableCell><TableCell align="right">{t("ctr_total")}</TableCell><TableCell>{t("ctr_period")}</TableCell>
-            <TableCell>{t("ctr_usage")}</TableCell><TableCell>{t("inv_status")}</TableCell>
-          </TableRow></TableHead>
-          <TableBody>
+
+      {/* bosqich toifalari — bosilsa jadval shu toifaga; qayta bosilsa — hammasi */}
+      <Box id="ctr-kpis" sx={{ display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(4, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" } }}>
+        <KpiTile label={t("ctr_cat_all")} value={kp ? n(kp.cats.all) : "—"} color="text.primary" on={cat === ""} onClick={() => setCat("")} k="all" />
+        {CATS.map((c) => <KpiTile key={c.key} k={c.key} label={t(`ctr_cat_${c.key}` as MessageKey)} value={kp ? n(kp.cats[c.key]) : "—"} color={c.color}
+          on={cat === c.key} onClick={() => setCat(cat === c.key ? "" : c.key)} />)}
+      </Box>
+
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+          <Typography variant="subtitle1" fontWeight={700}>{t(cat ? `ctr_cat_${cat}` as MessageKey : "ctr_cat_all")}</Typography>
+          {kp && <Typography variant="body2" color="text.secondary">{kp.from.split("-").reverse().join(".")} — {kp.to.split("-").reverse().join(".")}</Typography>}
+          <Box sx={{ flex: 1 }} />
+          <TextField size="small" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ctr_search")} sx={{ minWidth: 260 }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} />
+        </Stack>
+        <XTable id="ctr-table" minWidth={980}>
+          <thead><tr>
+            <XTh>{t("contract_no")}</XTh><XTh>{t("cmp_name")}</XTh><XTh>{t("district")}</XTh>
+            <XTh>{t("contract_type")}</XTh><XTh num>{t("ctr_total")}</XTh><XTh>{t("ctr_period")}</XTh>
+            <XTh>{t("ctr_usage")}</XTh><XTh>{t("inv_status")}</XTh>
+          </tr></thead>
+          <tbody>
             {data?.items.map((c) => (
-              <TableRow key={c.id} hover data-contract={c.number} onClick={() => view(c.id)} sx={{ cursor: "pointer" }}>
-                <TableCell sx={{ fontFamily: "ui-monospace, monospace", whiteSpace: "nowrap", borderLeft: 4, borderLeftColor: STATUS_EDGE[c.status] }}>{c.display_number || "—"}
+              <Box component="tr" key={c.id} data-contract={c.number} onClick={() => setOpen(c.id)} sx={{ cursor: "pointer" }}>
+                <XTd sx={{ fontFamily: "ui-monospace, monospace", whiteSpace: "nowrap", borderLeft: 4, borderLeftColor: STATUS_EDGE[c.status] }}>{c.display_number || "—"}
                   {c.platform_id && <Typography variant="caption" display="block" color="text.secondary">{c.number}</Typography>}
-                  {c.source && c.source !== "flow" && <Typography variant="caption" display="block" color="text.secondary">{t("ctr_src_" + c.source as MessageKey)}</Typography>}</TableCell>
-                <TableCell>{c.customer?.name}{c.customer?.branch_name ? ` — ${c.customer.branch_name}` : ""}{c.customer?.brand ? ` («${c.customer.brand}»)` : ""} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Typography></TableCell>
-                <TableCell>{districts.find((d) => d.id === c.customer?.district_id)?.name}</TableCell>
-                <TableCell>{t(`ct_${c.type}` as MessageKey)}</TableCell>
-                <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>{fmtMoney(c.total)}</TableCell>
-                <TableCell sx={{ whiteSpace: "nowrap" }}>{c.valid_from} — {c.valid_to}</TableCell>
-                <TableCell><UsageBar c={c} /></TableCell>
-                <TableCell><Stack spacing={0.5} alignItems="flex-start"><StatusChip status={c.status} /><AwaitChip c={c} /></Stack></TableCell>
-              </TableRow>
+                  {c.source && c.source !== "flow" && <Typography variant="caption" display="block" color="text.secondary">{t("ctr_src_" + c.source as MessageKey)}</Typography>}</XTd>
+                <XTd>{c.customer?.name}{c.customer?.branch_name ? ` — ${c.customer.branch_name}` : ""}{c.customer?.brand ? ` («${c.customer.brand}»)` : ""} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Typography></XTd>
+                <XTd>{districts.find((d) => d.id === c.customer?.district_id)?.name}</XTd>
+                <XTd>{t(`ct_${c.type}` as MessageKey)}</XTd>
+                <XTd num>{fmtMoney(c.total)}</XTd>
+                <XTd sx={{ whiteSpace: "nowrap" }}>{c.valid_from} — {c.valid_to}</XTd>
+                <XTd><UsageBar c={c} /></XTd>
+                <XTd><Stack spacing={0.5} alignItems="flex-start"><StatusChip status={c.status} /><AwaitChip c={c} /></Stack></XTd>
+              </Box>
             ))}
-            {data && !data.items.length && <TableRow><TableCell colSpan={8}><Typography color="text.secondary">{t("ctr_none")}</Typography></TableCell></TableRow>}
-          </TableBody>
-        </Table></TableContainer>
+            {data && !data.items.length && <tr><XTd cs={8} sx={{ color: "text.secondary", textAlign: "center", py: 2 }}>{t("ctr_none")}</XTd></tr>}
+          </tbody>
+        </XTable>
         {data && <Pager total={data.total} page={page} onPage={setPage} id="ctr-pager" />}
-      </Paper>}
-      {open !== null && <ContractView id={open} isLegal={isLegal} isAcc={isAcc} districts={districts} startReturn={startReturn} onClose={() => setOpen(null)}
+      </Paper>
+      {open !== null && <ContractView id={open} isLegal={isLegal} isAcc={isAcc} districts={districts} startReturn={false} onClose={() => setOpen(null)}
         onChanged={load} onEdit={(id) => { setOpen(null); setWizard({ id }); }} />}
       {wizard && <ContractWizard districts={districts} contractId={wizard.id} onClose={() => setWizard(null)} onDone={load} />}
     </Stack>
   );
 }
 
-/** Buxgalter navbatidagi karta: mavzuga mos fon, chapda holat rangi, katta yozuv, amallar kartaning o'zida. */
-function ContractCard({ c, district, busy, onOpen, onApprove, onReviewOk, onReturn, fail }: { c: ContractItem; district?: string; busy: boolean;
-  onOpen: () => void; onApprove: () => void; onReviewOk: () => void; onReturn: () => void; fail: (e: unknown) => void }) {
-  const { t } = useI18n();
-  const kv = (k: MessageKey, v?: string | number | null) => <Box sx={{ minWidth: 0 }}>
-    <Typography variant="caption" color="text.secondary" display="block">{t(k)}</Typography>
-    <Typography variant="body1" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{v ?? "—"}</Typography></Box>;
-  return (
-    <Paper variant="outlined" data-card-contract={c.display_number} data-status={c.status}
-      sx={{ p: 2, bgcolor: "background.paper", color: "text.primary", borderLeft: 6, borderLeftColor: STATUS_EDGE[c.status], display: "flex", flexDirection: "column", gap: 1.25 }}>
-      <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="h6" fontWeight={700} lineHeight={1.25} sx={{ overflowWrap: "anywhere" }}>{c.customer?.name}
-            {c.customer?.branch_name && <Typography component="span" color="info.main" fontWeight={600}> — {c.customer.branch_name}</Typography>}
-            {c.customer?.brand && <Typography component="span" color="text.secondary" fontWeight={500}> («{c.customer.brand}»)</Typography>}</Typography>
-          <Typography variant="body2" color="text.secondary">
-            <Box component="span" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Box>{district ? ` · ${district}` : ""}</Typography>
-        </Box>
-        <StatusChip status={c.status} />
-      </Stack>
-      <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: "1fr 1fr" }}>
-        {kv(c.platform_id ? "ctr_platform_id" : "contract_no", c.platform_id ? `${c.platform_id}${c.platform ? ` (${t(`ctr_pl_${c.platform}` as MessageKey)})` : ""}` : c.display_number || "—")}
-        {kv("ctr_internal_no", c.number)}
-        {kv("contract_type", t(`ct_${c.type}` as MessageKey))}{kv("ctr_annual_volume", c.annual_volume != null ? `${c.annual_volume} m³` : null)}
-        {kv("ctr_total", fmtMoney(c.total))}{kv("ctr_period", `${c.valid_from} — ${c.valid_to}`)}
-        {kv("signed_on", c.signed_on ? `${c.signed_on} · ${t(c.sign_method === "electronic" ? "sm_electronic" : "sm_paper")}` : null)}
-        {kv("ctr_submitted", c.submitted_by ? `${c.submitted_by}${c.signed_at ? ` · ${dt(c.signed_at)}` : ""}` : null)}
-      </Box>
-      {c.source && c.source !== "flow" && <Typography variant="caption" color="text.secondary">{t("ctr_src_" + c.source as MessageKey)}</Typography>}
-      <PriceOff c={c} />
-      {c.status === "returned" && c.return_comment && <Alert severity="error" variant="outlined" sx={{ py: 0 }}>{c.return_comment}</Alert>}
-      <PaperReasonNote c={c} />
-      {c.status === "sent" && <Typography variant="body2" color="text.secondary">{t("ctr_sent_wait", { at: dt(c.sent_at) })}</Typography>}
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: "auto", pt: 0.5 }}>
-        {c.status === "review" && <>
-          <Button size="medium" variant="contained" disableElevation startIcon={<CheckIcon />} disabled={busy} data-act="review-ok" onClick={onReviewOk}>{t("ctr_review_ok")}</Button>
-          <Button size="medium" color="error" variant="outlined" startIcon={<UndoIcon />} disabled={busy} data-act="return" onClick={onReturn}>{t("ctr_return")}</Button>
-        </>}
-        {c.status === "signed" && <>
-          <Button size="medium" variant="contained" disableElevation startIcon={<CheckIcon />} disabled={busy} data-act="approve" onClick={onApprove}
-            sx={{ bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }}>{t("ctr_approve")}</Button>
-          <Button size="medium" color="error" variant="outlined" startIcon={<UndoIcon />} disabled={busy} data-act="return" onClick={onReturn}>{t("ctr_return")}</Button>
-        </>}
-        <Button size="medium" variant="outlined" startIcon={<DescriptionIcon />} data-act="doc" onClick={() => openBlob(contractsApi.document(c.id, "pdf"), fail)}>{t("ctr_doc")}</Button>
-        {c.has_scan && <Button size="medium" variant="outlined" startIcon={<ScanIcon />} data-act="scan" onClick={() => openBlob(contractsApi.scan(c.id), fail)}>{t("ctr_scan")}</Button>}
-        <Button size="medium" data-act="open" onClick={onOpen}>{t("ctr_open")}</Button>
-      </Stack>
-    </Paper>
-  );
+/** Toifa kartasi: fon bo'yalmaydi — chapda rangli chiziq, raqam rangli; tanlangan — ramka. */
+function KpiTile({ k, label, value, color, on, onClick }: { k: string; label: string; value: string; color: string; on: boolean; onClick: () => void }) {
+  return <ButtonBase onClick={onClick} focusRipple data-cat={k}
+    sx={{ display: "block", textAlign: "left", p: 1.25, borderRadius: 1.5, border: 1, borderColor: on ? "primary.main" : "divider",
+      borderLeft: 4, borderLeftColor: color, bgcolor: on ? (th) => alpha(th.palette.primary.main, 0.1) : "background.paper",
+      outline: on ? "2px solid" : "none", outlineColor: "primary.main", "&:hover": { borderColor: "primary.main" } }}>
+    <Typography sx={{ fontSize: 26, fontWeight: 800, lineHeight: 1.1, color: value === "0" ? "text.disabled" : color === "text.primary" ? undefined : color,
+      fontVariantNumeric: "tabular-nums" }} data-count>{value}</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.25, mt: 0.25 }}>{label}</Typography>
+  </ButtonBase>;
 }
 
 function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onChanged, onEdit }: { id: number; isLegal: boolean; isAcc: boolean;

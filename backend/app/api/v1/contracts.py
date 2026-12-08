@@ -126,13 +126,32 @@ SIGN = Query(None, pattern="^(electronic|paper)$")
 SOURCE = Query(None, pattern="^(flow|manual|import|existing)$")
 
 
+PERIOD = Query(None, pattern="^(today|week|month|year|range)$")
+CAT = Query(None, max_length=20)
+
+
 @router.get("")
 async def search(status: str | None = Query(None, max_length=60), q: str | None = Query(None, max_length=100), district_id: int | None = None,
-                 sign: str | None = SIGN, source: str | None = SOURCE,
+                 sign: str | None = SIGN, source: str | None = SOURCE, cat: str | None = CAT, period: str | None = PERIOD,
+                 d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
                  limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
-    rows, total = await svc.search(db, user, status, q, district_id, limit, offset, sign, source)
+    """S8: cat — panel toifasi; period (+from/to) — shu davrda kiritilganlar (Statistikadagi kabi)."""
+    since = until = None
+    if period:
+        from app.services.stats_topics import window
+        w = window(period, d_from, d_to)
+        since, until = w.since, w.until
+    rows, total = await svc.search(db, user, status, q, district_id, limit, offset, sign, source, cat, since, until)
     used = await svc.used_m3(db, rows)
     return {"items": [svc.out(c, used.get(c.id)) for c in rows], "total": total}
+
+
+@router.get("/kpis")
+async def kpis(period: str = Query("month", pattern="^(today|week|month|year|range)$"), d_from: date | None = Query(None, alias="from"),
+               d_to: date | None = Query(None, alias="to"), q: str | None = Query(None, max_length=100), district_id: int | None = None,
+               sign: str | None = SIGN, source: str | None = SOURCE, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """S8: shartnomalar paneli — toifalar soni (davrda kiritilganlar) va joriy hafta / oy / yil."""
+    return await svc.kpis(db, user, period, d_from, d_to, q, district_id, sign, source)
 
 
 @router.get("/counts")
