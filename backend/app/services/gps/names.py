@@ -25,9 +25,36 @@ def plate_key(s) -> str:
     return "".join(c if c.isdigit() else PLATE_CLS.get(c, "") for c in s)
 
 
+_L2C = [("O'", "Ў"), ("G'", "Ғ"), ("SH", "Ш"), ("CH", "Ч"), ("YO", "Ё"), ("YU", "Ю"), ("YA", "Я"), ("YE", "Е"),
+        ("MFY", "МФЙ"), ("A", "А"), ("B", "Б"), ("D", "Д"), ("E", "Е"), ("F", "Ф"), ("G", "Г"), ("H", "Ҳ"),
+        ("I", "И"), ("J", "Ж"), ("K", "К"), ("L", "Л"), ("M", "М"), ("N", "Н"), ("O", "О"), ("P", "П"), ("Q", "Қ"),
+        ("R", "Р"), ("S", "С"), ("T", "Т"), ("U", "У"), ("V", "В"), ("X", "Х"), ("Y", "Й"), ("Z", "З"), ("C", "С"),
+        ("W", "В")]
+
+
+def lat2cyr(s) -> str:
+    """O'zbek lotin → kirill («Xamkorlik MFY» → «ХАМКОРЛИК МФЙ», «Eski» → «ЭСКИ»). Faqat lotin harflar ko'p bo'lsa (agent f1eb43c)."""
+    s = str(s or "")
+    if len(re.findall(r"[A-Za-z]", s)) <= len(re.findall(r"[А-Яа-яЁёЎўҚқҒғҲҳ]", s)):
+        return s
+    s = re.sub(r"[ʻʼ‘’`´]", "'", s.upper())
+    s = re.sub(r"(?<![A-Z'])E", "Э", s)  # so'z boshidagi E — Э
+    out, i = [], 0
+    while i < len(s):
+        for a, b in _L2C:
+            if s.startswith(a, i) and (a != "MFY" or not re.match(r"[A-Z]", s[i + 3:i + 4] or " ")):
+                out.append(b)
+                i += len(a)
+                break
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out).replace("'", "Ъ")
+
+
 def mfy_key(s) -> str:
-    """«(1)Тест МФЙ✅», «ТЕСТ МФЙ», «Тест» → «ТЕСТ». Mahalla raqami nomning qismi: «Тест-2» ≠ «Тест-1»."""
-    s = re.sub(r"\(.*?(\)|$)", " ", str(s or "")).upper().translate(UZ)  # yopilmagan qavs ham
+    """«(1)Тест МФЙ✅», «ТЕСТ МФЙ», «Тест», «Test MFY» → «ТЕСТ». Mahalla raqami nomning qismi: «Тест-2» ≠ «Тест-1»."""
+    s = re.sub(r"\(.*?(\)|$)", " ", lat2cyr(s)).upper().translate(UZ)  # yopilmagan qavs ham
     m0 = re.search(r"\s(\d{1,2})\s*(?:МФЙ|МФУ|MFY)\b", s) or re.search(r"[А-Я]\s+(\d)\s*$", s)
     s = re.sub(r"\bМФЙ\b|\bМФУ\b|\bMFY\b", " ", s)
     # «Тест-2», «Тест маҳалла-1», «Тест №2», «2-Тест» — raqam mahalla nomining qismi.

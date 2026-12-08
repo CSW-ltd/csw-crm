@@ -198,7 +198,7 @@ def band_of(v) -> int:
 
 def bands_from_report(t, limit=65):
     """Hisobotning har bir buzilish qatoridan oraliqlar. Qatorlar kunlik jami bo'lsa (Кол-во > 1) — None (izdan sanaladi).
-    Buzilish bo'lmagan qatorlar (Кол-во = 0, tezlik bo'sh yoki ≤ limit — masalan «0 km/h») hisobga olinmaydi."""
+    Buzilish bo'lmagan qatorlar (Кол-во = 0, tezlik bo'sh yoki < limit — masalan «0 km/h») hisobga olinmaydi."""
     if not t or t.get("leaves") is None:
         return None
     ci_v = col(t["header"], "макс. скорость", "максимальная скорость", "макс")
@@ -210,7 +210,7 @@ def bands_from_report(t, limit=65):
         c = r.get("c") or []
         n = to_num(c[ci_n]) if ci_n is not None and ci_n < len(c) else 1
         v = to_num(c[ci_v]) if ci_v < len(c) else None
-        if v is None or v <= limit or n == 0:
+        if v is None or v < limit or n == 0:  # «65 км/ч» ham buzilish (65–75 oralig'i; agent 2acedd6)
             continue
         if n is not None and n > 1:
             return None

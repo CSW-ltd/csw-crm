@@ -70,6 +70,8 @@ def test_parsers_and_shift():
     assert texnika.bands_from_report(t) == [1, 0, 1]
     assert texnika.bands_from_report({**t, "leaves": [{"c": ["1", "4", "80 км/ч"]}]}) is None  # jamlangan qator — izdan
     assert texnika.bands_from_report({**t, "leaves": None}) is None
+    # agent 2acedd6: aynan 65 km/soat ham buzilish (65–75)
+    assert texnika.bands_from_report({**t, "leaves": [{"c": ["1", "1", "65 км/ч"]}, {"c": ["2", "1", "64 км/ч"]}]}) == [1, 0, 0]
     trk = [(0, 0, 0, 50), (10, 0, 0, 70), (20, 0, 0, 80), (30, 0, 0, 40), (40, 0, 0, 100), (400, 0, 0, 70), (410, 0, 0, 30)]
     assert texnika.bands_from_track(trk, 0, 1000) == [1, 1, 1]  # 70→80 bir bo'lak (80), 100, uzilishdan (>120 s) keyin 70 — alohida
     loc = lambda h, m: datetime(2026, 3, 9, h, m, tzinfo=TZ)  # noqa: E731
