@@ -10,7 +10,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { AgCell, AgHourlyBlock, AgMfy, AgWeek } from "@/types";
 
-const HDR = "#DDEBF7", TOT = "#F2F2F2", NOCHG = "#FF4B4B", BORDER = "1px solid #999";
+const HDR = "#DDEBF7", TOT = "#F2F2F2", NOCHG = "#FF4B4B", BORDER = "1px solid #999", INK = "#1b1b1b";  // rangli katakda matn — doim qora (qorong'i mavzuda ham)
 /** Excel'dagi shartli formatlash: < 50% — qizg'ish, 50–90% — sariq, ≥ 90% — yashil. */
 const pctBg = (v: number | null | undefined) => v == null ? undefined : v < 0.5 ? "#F8CBAD" : v < 0.9 ? "#FFE699" : "#C6EFCE";
 const pct = (v: number | null | undefined) => v == null ? "" : `${Math.round(v * 100)}%`;
@@ -23,27 +23,27 @@ const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const thisMonth = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7);
 
 const cellSx = { border: BORDER, px: 0.75, py: 0.4, fontSize: 12.5, lineHeight: 1.3, verticalAlign: "middle" } as const;
-const hSx = { ...cellSx, bgcolor: HDR, fontWeight: 700, textAlign: "center", whiteSpace: "pre-line", fontSize: 12 } as const;
+const hSx = { ...cellSx, bgcolor: HDR, color: INK, fontWeight: 700, textAlign: "center", whiteSpace: "pre-line", fontSize: 12 } as const;
 
 function Th({ children, rs, cs, w, sx }: { children?: ReactNode; rs?: number; cs?: number; w?: number; sx?: object }) {
   return <Box component="th" rowSpan={rs} colSpan={cs} sx={{ ...hSx, minWidth: w, ...sx }}>{children}</Box>;
 }
 function Td({ children, rs, cs, bg, bold, left, sx }: { children?: ReactNode; rs?: number; cs?: number; bg?: string; bold?: boolean; left?: boolean; sx?: object }) {
   return <Box component="td" rowSpan={rs} colSpan={cs}
-    sx={{ ...cellSx, bgcolor: bg, fontWeight: bold ? 700 : 400, textAlign: left ? "left" : "center", ...sx }}>{children}</Box>;
+    sx={{ ...cellSx, bgcolor: bg, color: bg ? INK : undefined, fontWeight: bold ? 700 : 400, textAlign: left ? "left" : "center", ...sx }}>{children}</Box>;
 }
-function PctTd({ c, rs, bold }: { c: AgCell | number | null | undefined; rs?: number; bold?: boolean }) {
+function PctTd({ c, rs, bold, bg }: { c: AgCell | number | null | undefined; rs?: number; bold?: boolean; bg?: string }) {
   if (c != null && typeof c === "object" && "same" in c) return <Td rs={rs} bg={NOCHG} bold={bold} />;
   const v = c == null ? null : typeof c === "number" ? c : c.v;
-  return <Td rs={rs} bg={pctBg(v)} bold={bold}>{pct(v)}</Td>;
+  return <Td rs={rs} bg={pctBg(v) ?? bg} bold={bold}>{pct(v)}</Td>;
 }
 const tableSx = { borderCollapse: "collapse", width: "max-content", minWidth: "100%", bgcolor: "background.paper",
   "& thead": { position: "sticky", top: 0, zIndex: 2 } } as const;
 
 function Kpis({ items }: { items: [string, string, string?][] }) {
   return <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: `repeat(${Math.min(items.length, 6)}, minmax(0,1fr))` } }}>
-    {items.map(([label, value, bg]) => <Paper key={label} variant="outlined" sx={{ p: 1.25, bgcolor: bg }} data-agkpi={label}>
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3, whiteSpace: "pre-line" }}>{label}</Typography>
+    {items.map(([label, value, bg]) => <Paper key={label} variant="outlined" sx={{ p: 1.25, bgcolor: bg, color: bg ? INK : undefined }} data-agkpi={label}>
+      <Typography variant="caption" sx={{ display: "block", lineHeight: 1.3, whiteSpace: "pre-line", color: bg ? INK : "text.secondary", opacity: bg ? 0.75 : 1 }}>{label}</Typography>
       <Typography sx={{ fontFamily: "ui-monospace, monospace", fontSize: 22, fontWeight: 700 }}>{value || "—"}</Typography>
     </Paper>)}
   </Box>;
@@ -143,8 +143,8 @@ function Hourly({ data, blocks, district }: { data: AgMfy; blocks: AgHourlyBlock
             <Td>{hm(r.inside_s)}</Td>
           </tr>)}
           {!b.rows.length && <tr><Td /><Td /><Td left>Бу кун учун ТЕХ СВОДКА да МФЙ йўқ</Td><Td cs={cps.length + 5} /></tr>}
-          <tr><Td cs={3} left bold bg={TOT}>Жами (туман)</Td><Td bg={TOT} /><PctTd bold c={b.total.yesterday} />
-            {b.total.cps.map((v, q) => <PctTd key={q} bold c={v} />)}<PctTd bold c={b.total.day} />
+          <tr><Td cs={3} left bold bg={TOT}>Жами (туман)</Td><Td bg={TOT} /><PctTd bold bg={TOT} c={b.total.yesterday} />
+            {b.total.cps.map((v, q) => <PctTd key={q} bold bg={TOT} c={v} />)}<PctTd bold bg={TOT} c={b.total.day} />
             <Td bold bg={TOT}>{hm(b.total.outside_s)}</Td><Td bold bg={TOT}>{hm(b.total.inside_s)}</Td></tr>
         </tbody>
       </Box>
@@ -188,7 +188,7 @@ function Week({ w, vmax }: { w: AgWeek; vmax: number }) {
           </tr>)}
           <tr><Td bg={TOT} sx={sticky(0)} /><Td left bold bg={TOT} sx={sticky(36)}>Жами</Td>
             <Td bold bg={TOT}>{w.total.jami}</Td><Td bold bg={TOT}>{w.total.cov}</Td><Td bold bg={TOT}>{w.total.unc}</Td>
-            <Td bold bg={TOT}>{w.total.fast}</Td><PctTd bold c={w.total.pct} />{w.total.days.map((v, j) => <PctTd key={j} bold c={v} />)}
+            <Td bold bg={TOT}>{w.total.fast}</Td><PctTd bold bg={TOT} c={w.total.pct} />{w.total.days.map((v, j) => <PctTd key={j} bold bg={TOT} c={v} />)}
             <Td bg={TOT} /><Td bg={TOT} /></tr>
         </tbody>
       </Box>
