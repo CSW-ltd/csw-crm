@@ -10,6 +10,7 @@ import RedIcon from "@mui/icons-material/AssignmentLate";
 import ScheduleIcon from "@mui/icons-material/CalendarMonth";
 import TruckIcon from "@mui/icons-material/LocalShipping";
 import YellowIcon from "@mui/icons-material/AssignmentTurnedIn";
+import SiteIcon from "@mui/icons-material/Storefront";
 import ArrowDownIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpIcon from "@mui/icons-material/ArrowUpward";
 import ExpandIcon from "@mui/icons-material/ExpandMore";
@@ -24,6 +25,7 @@ import { ObjectsTab } from "./ObjectsTab";
 import { ScheduleSection } from "./ScheduleSection";
 import { TexnikaTab } from "./TexnikaTab";
 import { LocationsTab } from "./LocationsTab";
+import { SitesTab } from "./SitesTab";
 import { errorCode, errorMessage } from "@/api/client";
 import { OrderPaperDialog } from "@/components/OrderPaper";
 import { beep, SoundToggle, useAlertSound, useNewItemsSignal, useNow } from "@/components/Stage";
@@ -44,7 +46,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "cov" | "alerts" | "red" | "yellow" | "schedule" | "obj" | "tex" | "live" | "locations";
+type GpsSection = "cov" | "alerts" | "red" | "yellow" | "schedule" | "obj" | "tex" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; divider?: boolean }[] = [
   { id: "cov", label: "cov_title", icon: <CoverageIcon fontSize="small" /> },
@@ -56,6 +58,7 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; divider?: boo
   { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" /> },
   { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, divider: true },
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" /> },
+  { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" /> },
 ];
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
@@ -249,6 +252,8 @@ export function GpsHome() {
       {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
         initialSelected={liveVehicle} />}
       {tab === "locations" && sel != null && <Box sx={{ maxWidth: 1100 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} /></Box>}
+      {tab === "sites" && sel != null && districts && <Box sx={{ maxWidth: 1100 }}><SitesTab key={String(sel)} districtId={one} districts={districts}
+        canEdit={canAck} /></Box>}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}
     </Stack>
     </SideNav>

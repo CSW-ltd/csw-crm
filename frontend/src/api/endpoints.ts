@@ -1,9 +1,17 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { ContractStatus, CustomerKind, CustomerPhoto,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatDrill, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
 
+export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
+/** D3b: bozor nuqtalari — ko'rish (legal tanlaydi), yaratish / ko'chirish — GPS */
+export const sitesApi = {
+  list: (district_id?: number) => api.get<Site[]>("/sites", { params: { district_id } }).then((r) => r.data),
+  get: (id: number) => api.get<SiteDetail>(`/sites/${id}`).then((r) => r.data),
+  create: (body: SiteBody) => api.post<Site>("/sites", body).then((r) => r.data),
+  update: (id: number, body: SiteBody) => api.put<Site>(`/sites/${id}`, body).then((r) => r.data),
+};
 export const locationsApi = {
   queue: (district_id?: number) => api.get<LocationQueueItem[]>("/gps/locations", { params: { district_id } }).then((r) => r.data),
   confirm: (customerId: number, body: { lat: number; lng: number; geofence: Geofence; cadastre?: string | null; comment?: string | null }) =>

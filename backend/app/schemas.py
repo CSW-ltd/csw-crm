@@ -245,6 +245,7 @@ class CustomerOut(ORM):
     kind: str = "legal"  # D2b: legal | self_employed
     pinfl: str | None = None
     parent_id: int | None = None  # D3a: filial — bosh tashkilot
+    site_id: int | None = None  # D3b: bozor nuqtasi
     name: str
     brand: str | None = None
     director: str | None

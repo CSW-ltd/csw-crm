@@ -186,6 +186,8 @@ class Customer(TimestampMixin, Base):
     # D3a: filial — bosh tashkilot (bitta STIR, bitta hisob) ostida; STIR va bank rekvizitlari bosh tashkilotda, filialda — o'z manzili,
     # joylashuvi, tumani, maxsus raqami, shartnomasi va hisob-kitobi. Bir pog'onali (filialning filiali yo'q).
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id"), index=True)
+    # D3b: bozor (umumiy nuqta) ichidagi korxona — joylashuv nuqtadan olinadi (GPS bir marta tasdiqlaydi), shartnoma — o'ziniki
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     name_key: Mapped[str] = mapped_column(String(200))  # birlashtirish uchun normallashtirilgan nom
     brand: Mapped[str | None] = mapped_column(String(150))  # D1: ko'chadagi (brend) nomi, ixtiyoriy
@@ -233,6 +235,20 @@ class Customer(TimestampMixin, Base):
     def missing_fields(self) -> list[str]:
         """Mashina biriktirish uchun yetishmayotgan ma'lumot: amaldagi shartnoma (STIR o'rniga maxsus raqam ishlatiladi)."""
         return [] if self.active_contract() is not None else ["contract"]
+
+
+class Site(TimestampMixin, Base):
+    """D3b: umumiy nuqta (bozor) — bir nechta korxona bitta idish/maydondan foydalanadi. GPS yaratadi va joylashuvini belgilaydi;
+    legal korxonani shartnomada nuqtaga bog'laydi. Hajm korxonalarga taqsimlanmaydi (har korxona o'z shartnomasi bo'yicha)."""
+    __tablename__ = "sites"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="market", server_default="market")
+    name: Mapped[str] = mapped_column(String(200))
+    lat: Mapped[float] = mapped_column(Float)
+    lng: Mapped[float] = mapped_column(Float)
+    geofence: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
 class CustomerPhoto(Base):

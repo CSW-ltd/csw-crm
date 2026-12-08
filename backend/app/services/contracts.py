@@ -20,9 +20,9 @@ from sqlalchemy.orm import selectinload
 from app.core.config import get_settings
 from app.core.errors import AppError, conflict, invalid, not_found
 from app.db.base import utcnow
-from app.models import Appeal, Contract, ContractEvent, ContractRequest, Customer, District, Provider, User
+from app.models import Appeal, Contract, ContractEvent, ContractRequest, Customer, District, Provider, Site, User
 from app.models.enums import AppealStatus, ContractType, LocationStatus
-from app.services import access, billing, contract_tpl, tariffs
+from app.services import access, billing, contract_tpl, sites, tariffs
 from app.services.geo import coords_error, geofence_error
 from app.services.billing import local_day
 from app.services.customer_service import _check_stir
@@ -68,6 +68,7 @@ class Requisites(BaseModel):
     lat: float | None = Field(None, ge=-90, le=90)
     lng: float | None = Field(None, ge=-180, le=180)
     geofence: dict | None = None  # {"type": "circle", "radius": m} | {"type": "polygon", "points": [[lat, lng], ...]} — ixtiyoriy
+    site_id: int | None = None  # D3b: bozor ichida — joylashuv nuqtadan (o'sha tumandagi nuqta)
 
 
 class ExistingMeta(BaseModel):
@@ -194,6 +195,10 @@ async def validate(db: AsyncSession, actor: User, body: ContractDraftIn, own_id:
             errs.append(_err(f, "required"))
     if len(phone_digits(r.phone or "")) != 9:
         errs.append(_err("phone", "phone"))
+    if r.site_id is not None:
+        site = await db.get(Site, r.site_id)
+        if not site or site.district_id != cust.district_id:
+            errs.append(_err("site_id", "site_district"))
     if (r.account or not se) and (not r.account or not re.fullmatch(r"\d{20}", r.account)):
         errs.append(_err("account", "account"))
     if (r.mfo or not se) and (not r.mfo or not re.fullmatch(r"\d{5}", r.mfo)):
@@ -307,7 +312,7 @@ def _apply_location(cust: Customer, lat: float | None, lng: float | None, geofen
         cust.location_status, cust.location_source = LocationStatus.pending, "legal"
 
 
-def _apply(cust: Customer, ct: Contract, body: ContractDraftIn) -> None:
+def _apply(cust: Customer, ct: Contract, body: ContractDraftIn, site: Site | None = None) -> None:
     """Kontragent rekvizitlari (nom, STIR/JSHSHIR, rahbar, yuridik manzil, bank) — kontragentga: filialda (D3a) bosh tashkilotga;
     obyekt (manzil, brend, kadastr, joylashuv, telefon) — xizmat ko'rsatiladigan joyga (filialning o'ziga)."""
     r = body.requisites
@@ -324,7 +329,11 @@ def _apply(cust: Customer, ct: Contract, body: ContractDraftIn) -> None:
     for f in ("brand", "address", "cadastre"):
         setattr(cust, f, (getattr(r, f) or "").strip() or None)
     cust.is_rented = r.is_rented
-    _apply_location(cust, r.lat, r.lng, r.geofence)
+    if site is not None:  # D3b: bozor ichida — joylashuv nuqtadan, tasdiqlangan
+        sites.apply_to(cust, site)
+    else:
+        cust.site_id = None
+        _apply_location(cust, r.lat, r.lng, r.geofence)
     ct.draft_data = None
     ct.type, ct.price, ct.annual_volume, ct.annual_trips = body.type, body.price, body.annual_volume, body.annual_trips
     ct.valid_from, ct.valid_to, ct.place, ct.sign_method = body.valid_from, body.valid_to, (body.place or "").strip(), body.sign_method
@@ -346,7 +355,7 @@ async def create(db: AsyncSession, actor: User, body: ContractDraftIn) -> Contra
     number = await next_number(db, prov.code if prov else "SH", body.valid_from.year)
     ct = Contract(customer_id=cust.id, number=number, status="draft", is_active=False, created_by_id=actor.id, events=[],
                   type=body.type, valid_from=body.valid_from, valid_to=body.valid_to)
-    _apply(cust, ct, body)
+    _apply(cust, ct, body, await db.get(Site, body.requisites.site_id) if body.requisites.site_id else None)
     _event(ct, actor, "created")
     db.add(ct)
     await db.flush()
@@ -369,7 +378,7 @@ async def create_existing(db: AsyncSession, storage: Storage, actor: User, body:
     ct = Contract(customer_id=cust.id, number=(ex.number or "").strip(), status="draft", is_active=False, created_by_id=actor.id, events=[],
                   type=body.type, valid_from=body.valid_from, valid_to=body.valid_to, source="manual", signed_on=ex.signed_on,
                   platform=(ex.platform or "other") if pid else None, platform_id=pid)
-    _apply(cust, ct, body)
+    _apply(cust, ct, body, await db.get(Site, body.requisites.site_id) if body.requisites.site_id else None)
     _event(ct, actor, "imported")
     db.add(ct)
     await db.flush()
@@ -442,7 +451,7 @@ async def update(db: AsyncSession, actor: User, contract_id: int, body: Contract
     cust, errs = await validate(db, actor, body, own_id=ct.id, existing_src=ct.source in ("manual", "import"),
                                 fresh=not ct.number and ct.source not in ("manual", "import"))
     _raise(errs)
-    _apply(cust, ct, body)
+    _apply(cust, ct, body, await db.get(Site, body.requisites.site_id) if body.requisites.site_id else None)
     if not ct.number:  # tugallanmagan loyiha — raqam tekshiruvdan o'tgach beriladi
         prov = await _provider(db, cust.district_id)
         ct.number = await next_number(db, prov.code if prov else "SH", body.valid_from.year)
@@ -993,7 +1002,7 @@ def out(ct: Contract, used: float | None = None, with_events: bool = False) -> d
          "has_scan": bool(ct.scan_key), "return_comment": ct.return_comment, "signed_at": ct.signed_at, "approved_at": ct.approved_at,
          "created_at": ct.created_at, "total": float(t["total"]), "vat": float(t["vat"]), "is_active": ct.is_active,
          "customer": {"id": c.id, "name": h.name, "brand": c.brand, "code": c.code, "stir": h.stir, "kind": h.kind, "pinfl": h.pinfl,
-                      "parent_id": c.parent_id, "branch_name": c.name if c.parent_id else None,
+                      "parent_id": c.parent_id, "branch_name": c.name if c.parent_id else None, "site_id": c.site_id,
                       "district_id": c.district_id, "director": h.director,
                       "phone": c.phone, "legal_address": h.legal_address, "address": c.address, "bank": h.bank, "mfo": h.mfo,
                       "account": h.account, "oked": h.oked, "cadastre": c.cadastre, "is_rented": c.is_rented,

@@ -81,6 +81,12 @@ export interface GpsDriver {
 export type LocationStatus = "none" | "pending" | "confirmed";
 
 export type CustomerKind = "legal" | "self_employed";
+/** D3b: umumiy nuqta (bozor) */
+export interface Site { id: number; district_id: number; kind: string; name: string; lat: number; lng: number; geofence: Geofence;
+  created_at: string; customers: number; active_contracts: number; month_m3: number }
+export interface SiteDetail extends Site {
+  customers_list: { id: number; name: string; brand: string | null; code: string | null;
+    contract: { id: number; number: string; status: ContractStatus; active: boolean } | null }[] }
 /** D2c: bino rasmi (JPEG, serverda o'tkazilgan) */
 export interface CustomerPhoto { id: number; width: number; height: number; size: number; created_at: string }
 export interface Customer {
@@ -93,6 +99,7 @@ export interface Customer {
   kind?: CustomerKind;
   pinfl?: string | null;
   parent_id?: number | null;
+  site_id?: number | null;
   name: string;
   brand?: string | null;
   director: string | null;
@@ -411,7 +418,7 @@ export interface ProviderReq { id: number; name: string; code: string; region_id
 
 /** «Yangi shartnoma» jarayoni */
 export type ContractStatus = "draft" | "review" | "ready" | "sent" | "signed" | "returned" | "approved";
-export interface Requisites { name: string; brand?: string | null; kind?: CustomerKind; pinfl?: string | null; stir: string | null; director: string | null; phone: string | null; legal_address: string | null;
+export interface Requisites { name: string; brand?: string | null; kind?: CustomerKind; site_id?: number | null; pinfl?: string | null; stir: string | null; director: string | null; phone: string | null; legal_address: string | null;
   address: string | null; bank: string | null; mfo: string | null; account: string | null; oked: string | null; cadastre: string | null;
   is_rented?: boolean; lat?: number | null; lng?: number | null; geofence?: Geofence | null }
 

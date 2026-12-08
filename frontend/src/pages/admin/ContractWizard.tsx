@@ -7,7 +7,7 @@ import FactCheckIcon from "@mui/icons-material/FactCheck";
 import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
 import DescriptionIcon from "@mui/icons-material/Description";
 import DrawIcon from "@mui/icons-material/Draw";
-import { contractsApi, customersApi, tariffsApi } from "@/api/endpoints";
+import { contractsApi, customersApi, sitesApi, tariffsApi } from "@/api/endpoints";
 import { onlyDigits } from "@/components/DigitsField";
 import { errorCode, errorMessage } from "@/api/client";
 import { CoordFields } from "@/components/CoordFields";
@@ -19,7 +19,7 @@ import { CustomerPhotos } from "@/components/CustomerPhotos";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { Appeal, ContractCheck, ContractDraft, ContractItem, ContractType, District, Requisites, StirLookup, PaperReason } from "@/types";
+import type { Appeal, ContractCheck, ContractDraft, ContractItem, ContractType, District, Requisites, Site, StirLookup, PaperReason } from "@/types";
 import { fmtMoney } from "./CompaniesTab";
 import { ExistingImport } from "./ExistingContracts";
 
@@ -28,7 +28,7 @@ const MapEditor = lazy(() => import("@/components/MapEditor"));  // Leaflet — 
 const TYPES: ContractType[] = ["by_volume", "per_trip", "monthly", "one_off"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const yearEnd = () => `${todayIso().slice(0, 4)}-12-31`;
-const EMPTY_REQ: Requisites = { name: "", brand: "", kind: "legal", pinfl: "", stir: "", director: "", phone: "", legal_address: "", address: "", bank: "", mfo: "", account: "",
+const EMPTY_REQ: Requisites = { name: "", brand: "", kind: "legal", site_id: null, pinfl: "", stir: "", director: "", phone: "", legal_address: "", address: "", bank: "", mfo: "", account: "",
   oked: "", cadastre: "", is_rented: false, lat: null, lng: null, geofence: null };
 type ReqText = Exclude<keyof Requisites, "is_rented" | "lat" | "lng" | "geofence" | "kind">;
 const REQ_FIELDS: { k: ReqText; span: number; digits?: number }[] = [
@@ -137,6 +137,15 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
       if (r.customer) await pickCustomer(r.customer.id); else startNew(stir);  // shartnomasiz korxona (masalan, tashlab ketilgan loyiha)
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
+  // D3b: bozor nuqtalari (korxona tumanida) — legal tanlaydi
+  const siteDistrict = customer?.district_id ?? (cpDistrict !== "" ? cpDistrict : null);
+  const [sites, setSites] = useState<Site[]>([]);
+  const [inMarket, setInMarket] = useState(false);
+  useEffect(() => {
+    if (siteDistrict == null) { setSites([]); return; }
+    sitesApi.list(siteDistrict).then(setSites).catch(() => setSites([]));
+  }, [siteDistrict]);
+  useEffect(() => { if (form.requisites.site_id != null) setInMarket(true); }, [form.requisites.site_id]);
   // STIR (9) — biroz kutib (JSHSHIR yozilayotgan bo'lishi mumkin), JSHSHIR (14) — darhol
   useEffect(() => {
     if (busy || stirInput === pendingStir || (stirInput.length !== 9 && stirInput.length !== 14)) return;
@@ -150,7 +159,7 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const fromCustomer = (c: Partial<Requisites> & { name: string }) => ({ ...EMPTY_REQ, ...Object.fromEntries(Object.entries(c)
-    .filter(([k]) => k in EMPTY_REQ).map(([k, v]) => [k, k === "is_rented" ? !!v : k === "lat" || k === "lng" || k === "geofence" ? v ?? null : v ?? ""])) } as Requisites);
+    .filter(([k]) => k in EMPTY_REQ).map(([k, v]) => [k, k === "is_rented" ? !!v : k === "lat" || k === "lng" || k === "geofence" || k === "site_id" ? v ?? null : v ?? ""])) } as Requisites);
   const fromContract = useCallback((c: ContractItem) => {
     setCt(c);
     if (c.customer) {
@@ -285,6 +294,12 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
   const priceOff = (vol || tariff != null) && form.price != null && form.price > 0 && (tariff == null || Number(form.price) !== Number(tariff));
   const unitLabel = t(`tf_unit_${form.type}` as MessageKey);
   const se = form.requisites.kind === "self_employed";
+  const onSite = form.requisites.site_id != null;
+  const pickSite = (x: Site | null) => {
+    setForm((f) => ({ ...f, requisites: { ...f.requisites, site_id: x?.id ?? null,
+      ...(x ? { lat: x.lat, lng: x.lng, geofence: x.geofence } : {}) } }));
+    setChecked(null);
+  };
   const setReq = (k: ReqText, v: string) => { setForm({ ...form, requisites: { ...form.requisites, [k]: v } }); setChecked(null); };
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => { setForm({ ...form, [k]: v }); setChecked(null); };
   const helper = (f: string, hint?: string) => {
@@ -370,13 +385,25 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
               inputProps={f.digits ? { inputMode: "numeric", maxLength: f.digits } : undefined}
               InputProps={stirLock && f.k === (se ? "pinfl" : "stir") ? { readOnly: true } : undefined}
               sx={{ gridColumn: { md: `span ${f.span}` } }} />)}
-            <CoordFields lat={form.requisites.lat} lng={form.requisites.lng} error={errOf("coords") ? helper("coords") : undefined}
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }} sx={{ gridColumn: "1 / -1" }} id="ctr-site">
+              <FormControlLabel sx={{ mr: 0, whiteSpace: "nowrap" }} label={t("site_in_market")} control={<Checkbox size="small" name="in_market"
+                checked={inMarket} onChange={(e) => { setInMarket(e.target.checked); if (!e.target.checked) pickSite(null); }} />} />
+              {inMarket && (sites.length
+                ? <TextField select size="small" name="site_id" label={t("site_pick")} value={form.requisites.site_id ?? ""} sx={{ minWidth: 280 }}
+                  error={!!errOf("site_id")} helperText={errOf("site_id") ? helper("site_id") : undefined}
+                  onChange={(e) => pickSite(sites.find((x) => x.id === Number(e.target.value)) ?? null)}>
+                  {sites.map((x) => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
+                </TextField>
+                : <Typography variant="body2" color="warning.main" id="site-none">{t("site_pick_none")}</Typography>)}
+            </Stack>
+            {onSite ? <Alert severity="success" variant="outlined" sx={{ gridColumn: "1 / -1" }} id="ctr-site-loc">{t("site_loc_from")}</Alert>
+              : <CoordFields lat={form.requisites.lat} lng={form.requisites.lng} error={errOf("coords") ? helper("coords") : undefined}
               status={coordStatus()}
-              onChange={(lat, lng) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat, lng } })); setChecked(null); }} />
+              onChange={(lat, lng) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat, lng } })); setChecked(null); }} />}
             <Suspense fallback={<Typography variant="caption" color="text.secondary" sx={{ gridColumn: "1 / -1" }}>…</Typography>}>
               <MapEditor value={{ lat: form.requisites.lat ?? null, lng: form.requisites.lng ?? null, geofence: form.requisites.geofence ?? null }}
                 error={errOf("geofence") ? helper("geofence") : undefined}
-                onChange={(v) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat: v.lat, lng: v.lng, geofence: v.geofence } })); setChecked(null); }} />
+                onChange={onSite ? undefined : (v) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat: v.lat, lng: v.lng, geofence: v.geofence } })); setChecked(null); }} />
             </Suspense>
             <Box sx={{ gridColumn: "1 / -1" }}>
               {customer ? <CustomerPhotos customerId={customer.id} editable={can("customers.contract")} />
