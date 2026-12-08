@@ -25,6 +25,18 @@ def test_window_and_weeks():
     r = st.window("range", date(2026, 3, 1), date(2026, 3, 31))
     assert (r.days, r.prev().d0) == (31, date(2026, 1, 29)) and st._grain(r) == "day"
     assert st._grain(st.window("today", now=now)) == "hour" and st._grain(st.window("range", date(2026, 1, 1), date(2026, 12, 31))) == "month"
+    # S6-filtr: tanlangan oy / yil (from); joriysida bugungacha; kelajak — bad_month
+    import pytest
+    from app.core.errors import AppError
+    now2 = st._utc(date(2026, 12, 9)) + timedelta(hours=7)
+    m = st.window("month", date(2024, 2, 15), now=now2)
+    assert (m.d0, m.d1, m.days) == (date(2024, 2, 1), date(2024, 3, 1), 29)
+    assert st.window("month", date(2026, 12, 1), now=now2).d1 == date(2026, 12, 10)
+    y = st.window("year", date(2025, 6, 1), now=now2)
+    assert (y.d0, y.d1, st._grain(y)) == (date(2025, 1, 1), date(2026, 1, 1), "month")
+    assert st.window("year", now=now2).d0 == date(2026, 1, 1)
+    with pytest.raises(AppError):
+        st.window("month", date(2027, 1, 1), now=now2)
     assert st._week_idx(date(2026, 3, 29), date(2026, 3, 28)) == 7 and st._week_idx(date(2026, 3, 29), date(2026, 3, 22)) == 7
     assert st._week_idx(date(2026, 3, 29), date(2026, 3, 21)) == 6 and st._week_idx(date(2026, 3, 29), date(2026, 2, 1)) == 0 and st._week_idx(date(2026, 3, 29), date(2026, 1, 31)) is None
 

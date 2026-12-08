@@ -3,7 +3,7 @@
  * Excel fon ranglari yo'q, % — rangli raqam + chiziq, «o'zgarmagan» — qizil «—». «Соатлик»da bir vaqtda bitta kun — kunlar lentasi + ‹ ›.
  * Ma'lumot serverda Excel bilan bitta manbadan (coverage_view.hourly_table / weeks_data). Qamrov'da KPI kartalari yo'q (qaror 2026-12-09). */
 import { useEffect, useState } from "react";
-import { Alert, Box, Button, CircularProgress, IconButton, MenuItem, Stack, Tab, Tabs, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, IconButton, Stack, Tab, Tabs, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import PrevIcon from "@mui/icons-material/ChevronLeft";
@@ -26,16 +26,19 @@ const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const thisMonth = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7);
 const cellPct = (c: AgCell, title: string) => c == null ? null : "same" in c ? <Pct v={null} same sameTitle={title} /> : <Pct v={c.v} />;
 
-export function AgentMfy({ districts, initialDistrict }: { districts: { id: number; name: string }[]; initialDistrict?: number }) {
+/** Tuman va oy — Statistika tepasidagi yagona filtrdan (S6-filtr): months — bitta oy yoki yil tanlanganda yilning oylari (tab). */
+export function AgentMfy({ district, districtName, months }: { district: number | null; districtName: string; months: string[] }) {
   const { t, tErr } = useI18n();
-  const [district, setDistrict] = useState<number | "">(initialDistrict ?? districts[0]?.id ?? "");
-  const [month, setMonth] = useState(thisMonth());
+  const last = months[months.length - 1] ?? thisMonth();
+  const [month, setMonth] = useState(last);
   const [sheet, setSheet] = useState("hourly");
   const [data, setData] = useState<AgMfy | null>(null);
   const [loading, setLoading] = useState(false);
-  useEffect(() => { if (initialDistrict) setDistrict(initialDistrict); }, [initialDistrict]);
+  const monthsKey = months.join(",");
+  useEffect(() => { setMonth(last); setSheet("hourly"); }, [monthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSheet("hourly"); }, [district]);
   useEffect(() => {
-    if (district === "") return;
+    if (district == null) { setData(null); return; }
     setLoading(true);
     topicsApi.agentMfy({ district_id: district, month, sheet })
       .then((r) => { setData(r); if (r.sheet !== sheet) setSheet(r.sheet); })
@@ -45,30 +48,28 @@ export function AgentMfy({ districts, initialDistrict }: { districts: { id: numb
       })
       .finally(() => setLoading(false));
   }, [district, month, sheet, tErr]);
-  const dName = districts.find((d) => d.id === district)?.name ?? "";
   const download = () => data && gpsApi.coverageExport(data.day, data.district_id).catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error"));
+  const names = t("st3_months").split(",");
+  const tabSx = { borderBottom: 1, borderColor: "divider", minHeight: 36, "& .MuiTab-root": { minHeight: 36, textTransform: "none", fontSize: 13 } };
 
+  if (district == null) return <Alert severity="info" id="ag-mfy">{t("ag_pick_district")}</Alert>;
   return (
     <Stack spacing={1.5} id="ag-mfy">
-      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-        <TextField select size="small" label={t("ag_district")} value={district} sx={{ minWidth: 200 }} id="ag-district"
-          onChange={(e) => { setDistrict(Number(e.target.value)); setSheet("hourly"); }}>
-          {districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
-        </TextField>
-        <TextField size="small" type="month" label={t("ag_month")} value={month} id="ag-month" InputLabelProps={{ shrink: true }}
-          inputProps={{ max: thisMonth() }} onChange={(e) => { if (e.target.value) { setMonth(e.target.value); setSheet("hourly"); } }} />
-        {loading && <CircularProgress size={18} />}
-        <Box sx={{ flex: 1 }} />
-        <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={download} disabled={!data} id="ag-xlsx">{t("ag_download")}</Button>
-      </Stack>
-      {district === "" ? <Alert severity="info">{t("ag_pick_district")}</Alert> : !data ? <CircularProgress size={24} /> : <>
-        <Tabs value={data.sheets.some((s) => s.key === sheet) ? sheet : false} onChange={(_, v: string) => setSheet(v)} variant="scrollable"
-          scrollButtons="auto" id="ag-sheets" sx={{ borderBottom: 1, borderColor: "divider", minHeight: 36,
-            "& .MuiTab-root": { minHeight: 36, textTransform: "none", fontFamily: "ui-monospace, monospace", fontSize: 13 } }}>
-          {data.sheets.map((s) => <Tab key={s.key} value={s.key} label={s.label} data-sheet={s.key} />)}
-        </Tabs>
+      {months.length > 1 && <Tabs value={month} onChange={(_, v: string) => { setMonth(v); setSheet("hourly"); }} variant="scrollable"
+        scrollButtons="auto" id="ag-months" sx={{ ...tabSx, "& .MuiTab-root": { ...tabSx["& .MuiTab-root"], fontWeight: 700 } }}>
+        {months.map((m) => <Tab key={m} value={m} label={names[Number(m.slice(5)) - 1]} data-month={m} />)}
+      </Tabs>}
+      {!data ? <CircularProgress size={24} /> : <>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Tabs value={data.sheets.some((s) => s.key === sheet) ? sheet : false} onChange={(_, v: string) => setSheet(v)} variant="scrollable"
+            scrollButtons="auto" id="ag-sheets" sx={{ ...tabSx, flex: 1, "& .MuiTab-root": { ...tabSx["& .MuiTab-root"], fontFamily: "ui-monospace, monospace" } }}>
+            {data.sheets.map((s) => <Tab key={s.key} value={s.key} label={s.label} data-sheet={s.key} />)}
+          </Tabs>
+          {loading && <CircularProgress size={18} />}
+          <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={download} id="ag-xlsx">{t("ag_download")}</Button>
+        </Stack>
         <Box sx={{ opacity: loading ? 0.55 : 1, transition: "opacity .2s" }}>
-          {data.sheet === "hourly" && data.hourly ? <Hourly key={`${district}-${month}`} data={data} blocks={data.hourly} district={dName} />
+          {data.sheet === "hourly" && data.hourly ? <Hourly key={`${district}-${month}`} data={data} blocks={data.hourly} district={districtName} />
             : data.week ? <Week w={data.week} vmax={data.vmax} /> : null}
         </Box>
       </>}

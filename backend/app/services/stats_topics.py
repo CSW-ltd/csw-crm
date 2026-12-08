@@ -115,10 +115,14 @@ def window(period: str, d_from: date | None = None, d_to: date | None = None, no
         return Window(today, today + timedelta(days=1))
     if period == "week":
         return Window(today - timedelta(days=today.weekday()), today + timedelta(days=1))
-    if period == "month":
-        return Window(today.replace(day=1), today + timedelta(days=1))
-    if period == "year":
-        return Window(today.replace(month=1, day=1), today + timedelta(days=1))
+    if period in ("month", "year"):
+        # from — tanlangan oy / yil (ixtiyoriy, S6-filtr): oyning / yilning boshidan oxirigacha, joriysida bugungacha
+        anchor = d_from or today
+        d0 = anchor.replace(day=1) if period == "month" else anchor.replace(month=1, day=1)
+        if d0 > today:
+            raise invalid("bad_month", "Kelajak davr")
+        nxt = (d0 + timedelta(days=32)).replace(day=1) if period == "month" else d0.replace(year=d0.year + 1)
+        return Window(d0, min(nxt, today + timedelta(days=1)))
     if period == "range":
         if not d_from or not d_to or d_to < d_from or (d_to - d_from).days > MAX_RANGE_DAYS:
             raise invalid("bad_range", f"Oraliq: from ≤ to, ko'pi bilan {MAX_RANGE_DAYS} kun")

@@ -2498,10 +2498,13 @@ export const MESSAGES = {
   err_order_required: ["Ta'rif buyruq asosida o'zgaradi — buyruq raqami va sanasini kiriting", "Тариф меняется по приказу — укажите номер и дату приказа",
     "Tariffs change by order — enter the order number and date"],
   // S6: agent Excel jadvallari statistikada
-  ag_district: ["Tuman", "Район", "District"],
-  ag_month: ["Oy", "Месяц", "Month"],
   ag_download: ["Excel (agent)", "Excel (агент)", "Excel (agent)"],
-  ag_pick_district: ["Jadval uchun tumanni tanlang", "Выберите район", "Pick a district"],
+  ag_pick_district: ["Jadval uchun yuqoridan tumanni tanlang", "Выберите район в фильтре сверху", "Pick a district in the filter above"],
+  st3_prev: ["Oldingi", "Предыдущий", "Previous"],
+  st3_next: ["Keyingi", "Следующий", "Next"],
+  st3_months: ["Yanvar,Fevral,Mart,Aprel,May,Iyun,Iyul,Avgust,Sentabr,Oktabr,Noyabr,Dekabr",
+    "Январь,Февраль,Март,Апрель,Май,Июнь,Июль,Август,Сентябрь,Октябрь,Ноябрь,Декабрь",
+    "January,February,March,April,May,June,July,August,September,October,November,December"],
   ag_empty: ["Bu oyda ma'lumot yo'q", "Нет данных за месяц", "No data for this month"],
   err_bad_month: ["Oy noto'g'ri", "Неверный месяц", "Invalid month"],
   // backend xato kodlari
