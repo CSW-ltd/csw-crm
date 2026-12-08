@@ -25,6 +25,8 @@ class TariffIn(BaseModel):
     type: ContractType = ContractType.by_volume
     price: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     valid_from: date
+    order_no: str | None = Field(None, max_length=50)  # buyruq raqami — majburiy (servisda order_required)
+    order_date: date | None = None
     note: str | None = Field(None, max_length=255)
 
 
@@ -49,7 +51,8 @@ async def price(district_id: int, day: date | None = None, type: ContractType = 
 
 @router.post("", status_code=201)
 async def set_price(body: TariffIn, user: User = Editor, db: AsyncSession = DB) -> dict:
-    t = await svc.set_price(db, user, body.region_id, body.district_id, body.price, body.valid_from, body.note, body.type)
+    t = await svc.set_price(db, user, body.region_id, body.district_id, body.price, body.valid_from, body.note, body.type,
+                            body.order_no, body.order_date)
     return {"id": t.id, "type": t.type.value, "price": float(t.price), "valid_from": t.valid_from}
 
 

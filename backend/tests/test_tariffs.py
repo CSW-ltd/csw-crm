@@ -28,13 +28,13 @@ async def test_tariff_hierarchy_permissions_and_lock(world, client_factory, sess
     a, b = world["districts"]["a"], world["districts"]["b"]
     y0 = date(T.year - 1, 1, 1)
     # Viloyat ta'rifi — faqat admin
-    assert (await mgr.post("/api/v1/tariffs", json={"region_id": ra, "price": 80000, "valid_from": str(y0)})).status_code == 403
-    assert (await admin.post("/api/v1/tariffs", json={"region_id": ra, "price": 80000, "valid_from": str(y0)})).status_code == 201
+    assert (await mgr.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "price": 80000, "valid_from": str(y0)})).status_code == 403
+    assert (await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "price": 80000, "valid_from": str(y0)})).status_code == 201
     assert (await legal.get("/api/v1/tariffs/price", params={"district_id": a})).json()["price"] == 80000
     # Manager — o'z tumani (tuman ta'rifi viloyatnikidan ustun), boshqa tuman — 403
-    r = await mgr.post("/api/v1/tariffs", json={"district_id": a, "price": 85000, "valid_from": str(T - timedelta(days=10))})
+    r = await mgr.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": a, "price": 85000, "valid_from": str(T - timedelta(days=10))})
     assert r.status_code == 201, r.text
-    assert (await mgr.post("/api/v1/tariffs", json={"district_id": b, "price": 1, "valid_from": str(T)})).status_code == 403
+    assert (await mgr.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": b, "price": 1, "valid_from": str(T)})).status_code == 403
     assert (await legal.get("/api/v1/tariffs/price", params={"district_id": a})).json()["price"] == 85000
     assert (await legal.get("/api/v1/tariffs/price", params={"district_id": a, "day": str(T - timedelta(days=20))})).json()["price"] == 80000
     ov = (await mgr.get("/api/v1/tariffs")).json()
@@ -45,14 +45,14 @@ async def test_tariff_hierarchy_permissions_and_lock(world, client_factory, sess
     # Admin managerga yopadi: tuman, keyin viloyat
     assert (await mgr.put("/api/v1/tariffs/lock", json={"district_id": a, "locked": True})).status_code == 403
     assert (await admin.put("/api/v1/tariffs/lock", json={"district_id": a, "locked": True})).status_code == 204
-    r = await mgr.post("/api/v1/tariffs", json={"district_id": a, "price": 86000, "valid_from": str(T)})
+    r = await mgr.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": a, "price": 86000, "valid_from": str(T)})
     assert r.status_code == 403
     await admin.put("/api/v1/tariffs/lock", json={"district_id": a, "locked": False})
     await admin.put("/api/v1/tariffs/lock", json={"region_id": ra, "locked": True})
-    assert (await mgr.post("/api/v1/tariffs", json={"district_id": a, "price": 86000, "valid_from": str(T)})).status_code == 403
+    assert (await mgr.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": a, "price": 86000, "valid_from": str(T)})).status_code == 403
     await admin.put("/api/v1/tariffs/lock", json={"region_id": ra, "locked": False})
     # Kelajakdagi ta'rifni o'chirish mumkin, kuchga kirganini — yo'q
-    fut = (await mgr.post("/api/v1/tariffs", json={"district_id": a, "price": 90000, "valid_from": str(T + timedelta(days=30))})).json()
+    fut = (await mgr.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": a, "price": 90000, "valid_from": str(T + timedelta(days=30))})).json()
     assert (await mgr.delete(f"/api/v1/tariffs/{fut['id']}")).status_code == 204
     hist = next(x for x in (await admin.get("/api/v1/tariffs")).json()["regions"] if x["region_id"] == ra)["districts"][0]["history"]
     assert [h["price"] for h in hist] == [85000]
@@ -68,8 +68,8 @@ async def test_billing_uses_tariff_on_closing_day(world, client_factory, session
     cid = await _setup(world, sessionmaker, price=50_000)  # kub; 2 varaqa: 40 kun oldin 5 m³, 10 kun oldin 3 m³
     admin, acc = await client_factory("admin"), await client_factory("buxgalter")
     ra, _ = await _region_ids(sessionmaker, world)
-    await admin.post("/api/v1/tariffs", json={"region_id": ra, "price": 60000, "valid_from": str(T - timedelta(days=100))})
-    await admin.post("/api/v1/tariffs", json={"district_id": world["districts"]["a"], "price": 70000, "valid_from": str(T - timedelta(days=20))})
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "price": 60000, "valid_from": str(T - timedelta(days=100))})
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": world["districts"]["a"], "price": 70000, "valid_from": str(T - timedelta(days=20))})
     row = next(r for r in (await acc.get("/api/v1/accounting/companies")).json()["items"] if r["customer_id"] == cid)
     assert row["debit"] == 5 * 60000 + 3 * 70000  # shartnomadagi 50 000 emas — o'sha kundagi ta'rif
 
@@ -211,11 +211,11 @@ async def test_manager_tariff_permission_toggle(world, client_factory, sessionma
     admin = await client_factory("admin")
     uid, mgr = await _manager(world, client_factory, admin)
     a = world["districts"]["a"]
-    assert (await mgr.post("/api/v1/tariffs", json={"district_id": a, "price": 85000, "valid_from": str(T)})).status_code == 201
+    assert (await mgr.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": a, "price": 85000, "valid_from": str(T)})).status_code == 201
     perms = (await admin.get(f"/api/v1/admin/users/{uid}/access")).json()["permissions"]
     assert "settings.tariff" in perms
     await admin.put(f"/api/v1/admin/users/{uid}/access", json={"permissions": [p for p in perms if p != "settings.tariff"]})
-    assert (await mgr.post("/api/v1/tariffs", json={"district_id": a, "price": 86000, "valid_from": str(T)})).status_code == 403
+    assert (await mgr.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": a, "price": 86000, "valid_from": str(T)})).status_code == 403
     d = next(x for r in (await mgr.get("/api/v1/tariffs")).json()["regions"] for x in r["districts"] if x["district_id"] == a)
     assert not d["can_edit"]
 
@@ -314,8 +314,8 @@ async def _billing_case(world, client_factory, sessionmaker, *, price, source, v
         await s_.commit()
     admin, acc = await client_factory("admin"), await client_factory("buxgalter")
     ra, _ = await _region_ids(sessionmaker, world)
-    await admin.post("/api/v1/tariffs", json={"region_id": ra, "price": 60000, "valid_from": str(T - timedelta(days=100))})
-    await admin.post("/api/v1/tariffs", json={"district_id": world["districts"]["a"], "price": 70000, "valid_from": str(T - timedelta(days=20))})
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "price": 60000, "valid_from": str(T - timedelta(days=100))})
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": world["districts"]["a"], "price": 70000, "valid_from": str(T - timedelta(days=20))})
     row = next(r for r in (await acc.get("/api/v1/accounting/companies")).json()["items"] if r["customer_id"] == cid)
     forms = []
     for d in (40, 10):
@@ -355,11 +355,11 @@ async def test_tariff_per_contract_type(world, client_factory, sessionmaker):
     ra, _ = await _region_ids(sessionmaker, world)
     a = world["districts"]["a"]
     y0 = str(date(T.year - 1, 1, 1))
-    assert (await admin.post("/api/v1/tariffs", json={"region_id": ra, "price": 84000, "valid_from": y0})).json()["type"] == "by_volume"
+    assert (await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "price": 84000, "valid_from": y0})).json()["type"] == "by_volume"
     for tp, p in (("per_trip", 150000), ("monthly", 300000), ("one_off", 500000)):
-        r = await admin.post("/api/v1/tariffs", json={"region_id": ra, "type": tp, "price": p, "valid_from": y0})
+        r = await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "type": tp, "price": p, "valid_from": y0})
         assert r.status_code == 201 and r.json()["type"] == tp
-    await admin.post("/api/v1/tariffs", json={"district_id": a, "type": "per_trip", "price": 160000, "valid_from": y0})
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": a, "type": "per_trip", "price": 160000, "valid_from": y0})
     price = lambda tp=None: legal.get("/api/v1/tariffs/price", params={"district_id": a} | ({"type": tp} if tp else {}))
     assert (await price()).json()["price"] == 84000
     assert (await price("per_trip")).json()["price"] == 160000  # tuman ta'rifi viloyatnikidan ustun — faqat o'z turida
@@ -393,9 +393,9 @@ async def test_billing_per_trip_and_monthly_use_type_tariff(world, client_factor
     cid = await _setup(world, sessionmaker, ctype=ContractType.per_trip, price=100_000)  # 2 reys: 40 va 10 kun oldin
     admin, acc = await client_factory("admin"), await client_factory("buxgalter")
     ra, _ = await _region_ids(sessionmaker, world)
-    await admin.post("/api/v1/tariffs", json={"region_id": ra, "price": 60000, "valid_from": str(T - timedelta(days=100))})  # kub — ta'sir qilmaydi
-    await admin.post("/api/v1/tariffs", json={"region_id": ra, "type": "per_trip", "price": 120000, "valid_from": str(T - timedelta(days=100))})
-    await admin.post("/api/v1/tariffs", json={"district_id": world["districts"]["a"], "type": "per_trip", "price": 130000,
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "price": 60000, "valid_from": str(T - timedelta(days=100))})  # kub — ta'sir qilmaydi
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "type": "per_trip", "price": 120000, "valid_from": str(T - timedelta(days=100))})
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": world["districts"]["a"], "type": "per_trip", "price": 130000,
                                               "valid_from": str(T - timedelta(days=20))})
     row = lambda r: next(x for x in r.json()["items"] if x["customer_id"] == cid)
     assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 120000 + 130000  # har reys — o'sha kundagi reys ta'rifi
@@ -410,5 +410,18 @@ async def test_billing_per_trip_and_monthly_use_type_tariff(world, client_factor
                                                                                     valid_from=T.replace(day=1)))
         await s.commit()
     assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 100_000
-    await admin.post("/api/v1/tariffs", json={"region_id": ra, "type": "monthly", "price": 250000, "valid_from": str(T - timedelta(days=100))})
+    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "type": "monthly", "price": 250000, "valid_from": str(T - timedelta(days=100))})
     assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 250000
+
+
+async def test_tariff_order_required(world, client_factory):
+    """Ta'rif buyruq asosida: raqam va sana majburiy, tarixda ko'rinadi."""
+    admin = await client_factory("admin")
+    a = world["districts"]["a"]
+    base = {"district_id": a, "price": 91000, "valid_from": str(T)}
+    for extra in ({}, {"order_no": " ", "order_date": "2026-01-05"}, {"order_no": "12-b"}):
+        r = await admin.post("/api/v1/tariffs", json={**base, **extra})
+        assert r.json()["error"]["code"] == "order_required"
+    assert (await admin.post("/api/v1/tariffs", json={**base, "order_no": " 12-b ", "order_date": "2026-01-05"})).status_code == 201
+    d = next(x for r in (await admin.get("/api/v1/tariffs")).json()["regions"] for x in r["districts"] if x["district_id"] == a)
+    assert (d["history"][0]["order_no"], d["history"][0]["order_date"]) == ("12-b", "2026-01-05")

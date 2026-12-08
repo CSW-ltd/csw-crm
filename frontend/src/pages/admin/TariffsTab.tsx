@@ -41,10 +41,11 @@ export function TariffsTab(_: RefData) {
   const History = ({ id, rows }: { id: string; rows: TariffHist[] }) => (
     <Collapse in={hist === id} unmountOnExit>
       <Table size="small" sx={{ my: 1 }}>
-        <TableHead><TableRow><TableCell>{t("tf_from")}</TableCell><TableCell align="right">{t("tf_price")}</TableCell><TableCell>{t("tf_note")}</TableCell>
+        <TableHead><TableRow><TableCell>{t("tf_from")}</TableCell><TableCell align="right">{t("tf_price")}</TableCell><TableCell>{t("tf_order")}</TableCell><TableCell>{t("tf_note")}</TableCell>
           <TableCell>{t("tf_by")}</TableCell><TableCell /></TableRow></TableHead>
         <TableBody>{rows.map((h) => <TableRow key={h.id} data-hist={h.id}>
-          <TableCell>{h.valid_from}</TableCell><TableCell align="right">{fmtMoney(h.price)}</TableCell><TableCell>{h.note ?? ""}</TableCell>
+          <TableCell>{h.valid_from}</TableCell><TableCell align="right">{fmtMoney(h.price)}</TableCell>
+          <TableCell data-order={h.order_no ?? ""}>{h.order_no ? t("tf_order_val", { no: h.order_no, d: h.order_date ?? "" }) : "—"}</TableCell><TableCell>{h.note ?? ""}</TableCell>
           <TableCell>{h.by ?? "—"}</TableCell>
           <TableCell>{h.valid_from > (data?.today ?? "") && <IconButton size="small" onClick={() => remove(h)} aria-label={t("delete")}><DeleteIcon fontSize="small" /></IconButton>}</TableCell>
         </TableRow>)}
@@ -115,11 +116,14 @@ function TariffDialog({ target, type, onClose, onSaved, fail }: { target: Target
   const [price, setPrice] = useState(target.current ? String(target.current) : "");
   const [from, setFrom] = useState(todayIso());
   const [note, setNote] = useState("");
+  const [orderNo, setOrderNo] = useState("");
+  const [orderDate, setOrderDate] = useState("");
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      await tariffsApi.set({ region_id: target.region_id, district_id: target.district_id, type, price: Number(price), valid_from: from, note: note.trim() || null });
+      await tariffsApi.set({ region_id: target.region_id, district_id: target.district_id, type, price: Number(price), valid_from: from,
+        order_no: orderNo.trim(), order_date: orderDate, note: note.trim() || null });
       toast(t("tf_saved"), "success");
       onSaved();
     } catch (e) { fail(e); } finally { setBusy(false); }
@@ -135,12 +139,18 @@ function TariffDialog({ target, type, onClose, onSaved, fail }: { target: Target
             helperText={t("tf_vat_incl")} />
           <TextField name="tariff_from" type="date" label={t("tf_from")} value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }}
             helperText={t("tf_from_hint")} />
+          <Stack direction="row" spacing={1.5}>
+            <TextField name="tariff_order_no" label={t("tf_order_no")} value={orderNo} onChange={(e) => setOrderNo(e.target.value)} required
+              inputProps={{ maxLength: 50 }} sx={{ flex: 1 }} />
+            <TextField name="tariff_order_date" type="date" label={t("tf_order_date")} value={orderDate} onChange={(e) => setOrderDate(e.target.value)}
+              required InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
+          </Stack>
           <TextField name="tariff_note" label={t("tf_note")} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("tf_note_ph")} />
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t("cancel")}</Button>
-        <Button id="tariff-save" variant="contained" disableElevation disabled={busy || !(Number(price) > 0) || !from} onClick={save}>{t("save")}</Button>
+        <Button id="tariff-save" variant="contained" disableElevation disabled={busy || !(Number(price) > 0) || !from || !orderNo.trim() || !orderDate} onClick={save}>{t("save")}</Button>
       </DialogActions>
     </Dialog>
   );

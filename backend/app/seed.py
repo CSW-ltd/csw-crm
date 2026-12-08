@@ -82,7 +82,8 @@ async def seed(db: AsyncSession, creds: dict[str, str]) -> bool:
         await db.flush()
         # DEMO ta'riflar (1 m³, QQS bilan): viloyat bo'yicha, yil boshidan
         db.add(Tariff(region_id=region.id, price={"BTE": 84000, "BTK": 179312}.get(code, 150000),
-                      valid_from=date(date.today().year, 1, 1), note="Demo ta'rif"))
+                      valid_from=date(date.today().year, 1, 1), note="Demo ta'rif",
+                      order_no="DEMO-1", order_date=date(date.today().year - 1, 12, 20)))
         # DEMO rekvizitlar (haqiqiy emas) — admin «Sozlamalar»da almashtiriladi
         k = len(district_ids) + 1
         db.add(Provider(name=prov_name, code=code, region_id=region.id, full_name=f'"{prov_name}" MChJ (demo)',
@@ -96,7 +97,7 @@ async def seed(db: AsyncSession, creds: dict[str, str]) -> bool:
             await db.flush()
             if d_name == "Andijon shahri":  # demo: shahar uchun alohida ta'rif
                 db.add(Tariff(region_id=region.id, district_id=d.id, price=90000, valid_from=date(date.today().year, 1, 1),
-                              note="Demo: shahar ta'rifi"))
+                              note="Demo: shahar ta'rifi", order_no="DEMO-2", order_date=date(date.today().year - 1, 12, 20)))
             district_ids.append(d.id)
             demo_here = d_name == DEMO_DISTRICT
             if demo_here:

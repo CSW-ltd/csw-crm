@@ -79,7 +79,8 @@ async def overview(db: AsyncSession, user: User, today: date, ctype: ContractTyp
                                      .order_by(Tariff.valid_from.desc(), Tariff.id.desc()))).scalars())
 
     def hist(region_id, district_id):
-        return [{"id": t.id, "price": float(t.price), "valid_from": t.valid_from, "note": t.note, "created_at": t.created_at,
+        return [{"id": t.id, "price": float(t.price), "valid_from": t.valid_from, "order_no": t.order_no, "order_date": t.order_date,
+                 "note": t.note, "created_at": t.created_at,
                  "by": t.created_by.full_name if t.created_by else None}
                 for t in tariffs if t.region_id == region_id and t.district_id == district_id][:20]
 
@@ -111,9 +112,12 @@ async def overview(db: AsyncSession, user: User, today: date, ctype: ContractTyp
 
 
 async def set_price(db: AsyncSession, user: User, region_id: int | None, district_id: int | None, price: Decimal, valid_from: date,
-                    note: str | None, ctype: ContractType = VOL) -> Tariff:
+                    note: str | None, ctype: ContractType = VOL, order_no: str | None = None, order_date: date | None = None) -> Tariff:
     if price <= 0:
         raise invalid("bad_price", "Narx musbat bo'lsin")
+    order_no = (order_no or "").strip()
+    if not order_no or order_date is None:
+        raise invalid("order_required", "Ta'rif buyruq asosida: buyruq raqami va sanasi majburiy")
     district = await db.get(District, district_id) if district_id else None
     if district_id and not district:
         raise not_found("district")
@@ -122,11 +126,12 @@ async def set_price(db: AsyncSession, user: User, region_id: int | None, distric
         raise not_found("region")
     _can_edit(user, region, district)
     t = Tariff(region_id=region.id, district_id=district.id if district else None, type=ctype, price=price, valid_from=valid_from,
-               note=(note or "").strip() or None, created_by_id=user.id)
+               order_no=order_no, order_date=order_date, note=(note or "").strip() or None, created_by_id=user.id)
     db.add(t)
-    situation.activity(db, "act_tariff_set", f"Ta'rif: {(district or region).name} — {price} so'm/{UNIT[ctype]}, {valid_from} dan"
-                       + (f" ({t.note})" if t.note else ""), params={"place": (district or region).name, "price": float(price),
-                       "from": str(valid_from), "note": t.note, "type": ctype.value, "unit": UNIT[ctype]},
+    situation.activity(db, "act_tariff_set", f"Ta'rif: {(district or region).name} — {price} so'm/{UNIT[ctype]}, {valid_from} dan, "
+                       f"buyruq № {order_no} ({order_date})" + (f" ({t.note})" if t.note else ""),
+                       params={"place": (district or region).name, "price": float(price), "from": str(valid_from), "note": t.note,
+                               "type": ctype.value, "unit": UNIT[ctype], "order_no": order_no, "order_date": str(order_date)},
                        district_id=district.id if district else None, actor_id=user.id)
     await db.commit()
     return t

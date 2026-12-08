@@ -2490,6 +2490,13 @@ export const MESSAGES = {
   k_act_site_created: ["Yangi bozor nuqtasi", "Новая точка рынка", "New market point"],
   k_act_site_moved: ["Bozor nuqtasi ko'chirildi", "Точка рынка перенесена", "Market point moved"],
   ctr_f_site_id: ["Bozor nuqtasi", "Точка рынка", "Market point"],
+  // Ta'rif buyruq asosida
+  tf_order: ["Buyruq", "Приказ", "Order"],
+  tf_order_no: ["Buyruq raqami", "Номер приказа", "Order number"],
+  tf_order_date: ["Buyruq sanasi", "Дата приказа", "Order date"],
+  tf_order_val: ["№ {no}, {d}", "№ {no} от {d}", "No. {no}, {d}"],
+  err_order_required: ["Ta'rif buyruq asosida o'zgaradi — buyruq raqami va sanasini kiriting", "Тариф меняется по приказу — укажите номер и дату приказа",
+    "Tariffs change by order — enter the order number and date"],
   // backend xato kodlari
   err_single_template: ["Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi", "Шаблон единый по республике — шаблон области не создаётся", "Template is nationwide — regional templates are not created"],
   err_template_archived: ["Arxivdagi shablon tahrirlanmaydi", "Шаблон в архиве не редактируется", "Archived template cannot be edited"],
