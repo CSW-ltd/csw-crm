@@ -3,6 +3,7 @@ import { Alert, Box, CircularProgress } from "@mui/material";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { rememberPath } from "@/hooks/usePersisted";
 import { DriverLayout } from "@/components/DriverLayout";
+import { VersionBanner } from "@/components/VersionBanner";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { closeSocket, getSocket } from "@/lib/socket";
@@ -83,6 +84,7 @@ export function App() {
 
   return (
     <BrowserRouter>
+      <VersionBanner />
       <PathMemory />
       <Routes>
         <Route path="/login" element={<LoginPage />} />

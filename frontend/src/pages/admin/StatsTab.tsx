@@ -12,6 +12,7 @@ import { getSocket } from "@/lib/socket";
 import { Paged, usePaged } from "@/components/Pager";
 import { VehiclesTab } from "./VehiclesTab";
 import { AgentMfy } from "./stats/AgentMfy";
+import { ContractsPanel } from "./ContractsTab";
 import { DragRow } from "@/components/DragRow";
 import { PeriodFilter, todayIso, usePeriod } from "@/components/PeriodFilter";
 import type { MessageKey } from "@/i18n/messages";
@@ -93,6 +94,9 @@ const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const dt = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
+/** Boshqa bo'limdan Statistikaning ma'lum mavzusini ochish (sessionStorage, bir martalik). */
+export const STATS_GO = "csw:stats-go";
+
 export function StatsTab(ref: RefData) {
   const allDistricts = ref.districts;
   const { t, tErr } = useI18n();
@@ -133,7 +137,10 @@ export function StatsTab(ref: RefData) {
     topicsApi.list().then((r) => {
       setTopicList(r.topics);
       setRoleList(r.roles ?? []);
-      const first = r.topics.find((x) => x.ready);  // birinchi tayyor mavzu: legal — Shartnomalar, buxgalter — Tushum
+      // «#contracts» havolasidan kelgan (admin/manager) — Shartnomalar mavzusi; aks holda birinchi tayyor mavzu
+      let go: string | null = null;
+      try { go = sessionStorage.getItem(STATS_GO); sessionStorage.removeItem(STATS_GO); } catch { /* */ }
+      const first = r.topics.find((x) => x.ready && x.key === go) ?? r.topics.find((x) => x.ready);
       if (first) setTopic(first.key);
     }).catch(fail);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -264,12 +271,14 @@ export function StatsTab(ref: RefData) {
           <Typography variant="h6" sx={{ color: TOPIC_COLOR[topic], fontWeight: 800 }}>{t(`st3_t_${topic}` as MessageKey)}</Typography>
           <Typography variant="body2" color="text.secondary">{dmy(data.from)} — {dmy(data.to)}</Typography>
         </Stack>
-        {topic !== "cov" && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+        {/* S8b: Shartnomalar — ish paneli (toifalar va jadval) tepada, ostida grafiklar va OKED qamrovi; davr va tuman — tepadagi filtr */}
+        {topic === "ctr" && <Box sx={{ mb: 2 }}><ContractsPanel districts={allDistricts} ext={{ params: per.params, district }} /></Box>}
+        {topic !== "cov" && topic !== "ctr" && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
           <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
             sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }}
             onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />
         </Paper>}
-        {topic !== "cov" && <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(3, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" }, mb: 2 }}>
+        {topic !== "cov" && topic !== "ctr" && <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(3, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" }, mb: 2 }}>
           {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
             onClick={() => setSortKey(dcolsOf(topic, data).some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>}

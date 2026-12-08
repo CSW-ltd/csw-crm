@@ -76,18 +76,26 @@ type Kpis = Awaited<ReturnType<typeof contractsApi.kpis>>;
 /** «Shartnomalar» — barcha rollar uchun bitta panel: tepada davr filtri (Statistikadagi kabi) va tuman, «Kiritilgan» bloki,
  *  bosqich toifalari (bosilsa — jadval shu toifaga), ostida jadval (XTable). Amallar (tasdiq, qaytarish) — shartnoma oynasida. */
 export function ContractsTab({ districts }: RefData) {
+  return <ContractsPanel districts={districts} />;
+}
+
+/** ext — Statistika › Shartnomalar ichida: davr va tuman tepadagi umumiy filtrdan (o'z filtrlari yashiriladi). */
+export function ContractsPanel({ districts, ext }: { districts: RefData["districts"];
+  ext?: { params: { period: string; from?: string; to?: string }; district: number | "" } }) {
   const { t, tErr } = useI18n();
   const can = useCan();
   const isLegal = can("customers.contract");
   const isAcc = can("accounting.payments");
   const role = useAppSelector((st) => st.auth.user?.role);  // legal uchun «Yangi shartnoma» yorliqlar qatorida turadi
-  const per = usePeriod("month");
+  const ownPer = usePeriod("month");
+  const params = ext?.params ?? ownPer.params;
   const [cat, setCat] = usePersisted<string>("ctr.cat", "");
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [data, setData] = useState<{ items: ContractItem[]; total: number } | null>(null);
   const [kp, setKp] = useState<Kpis | null>(null);
-  const [district, setDistrict] = usePersisted<number | "">("ctr.district", "");
+  const [ownDistrict, setDistrict] = usePersisted<number | "">("ctr.district", "");
+  const district = ext ? ext.district : ownDistrict;
   const [source, setSource] = usePersisted<"" | "flow" | "existing">("ctr.source", "");
   const [sign, setSign] = usePersisted<"" | "electronic" | "paper">("ctr.sign", "");
   const [page, setPage] = useState(0);
@@ -96,12 +104,12 @@ export function ContractsTab({ districts }: RefData) {
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
 
   useEffect(() => { const h = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(h); }, [q]);
-  useEffect(() => { setPage(0); }, [cat, query, district, source, sign, per.params]);
+  useEffect(() => { setPage(0); }, [cat, query, district, source, sign, params]);
   const load = useCallback(() => {
     const f = { q: query || undefined, district_id: district === "" ? undefined : district, source: source || undefined, sign: sign || undefined };
-    contractsApi.list({ ...f, ...per.params, cat: cat || undefined, limit: PAGE, offset: page * PAGE }).then(setData).catch(fail);
-    contractsApi.kpis({ ...f, ...per.params }).then(setKp).catch(() => undefined);
-  }, [cat, query, district, source, sign, page, per.params, fail]);
+    contractsApi.list({ ...f, ...params, cat: cat || undefined, limit: PAGE, offset: page * PAGE }).then(setData).catch(fail);
+    contractsApi.kpis({ ...f, ...params }).then(setKp).catch(() => undefined);
+  }, [cat, query, district, source, sign, page, params, fail]);
   useEffect(() => {
     load();
     window.addEventListener(CONTRACTS_CHANGED, load);
@@ -113,12 +121,12 @@ export function ContractsTab({ districts }: RefData) {
     <Stack spacing={2} id="contracts">
       {/* filtrlar: davr (Statistikadagi kabi), tuman, manba, imzo, qidiruv */}
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
-        <PeriodFilter p={per} id="ctr-period" />
-        <TextField select size="small" label={t("district")} value={district} id="ctr-f-district" sx={{ minWidth: 170 }}
+        {!ext && <PeriodFilter p={ownPer} id="ctr-period" />}
+        {!ext && <TextField select size="small" label={t("district")} value={district} id="ctr-f-district" sx={{ minWidth: 170 }}
           onChange={(e) => setDistrict(e.target.value === "" ? "" : Number(e.target.value))}>
           <MenuItem value="">{t("all_districts")}</MenuItem>
           {districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
-        </TextField>
+        </TextField>}
         <TextField select size="small" label={t("ctr_fl_source")} value={source} id="ctr-f-source" sx={{ minWidth: 140 }}
           onChange={(e) => setSource(e.target.value as typeof source)}>
           <MenuItem value="">{t("gf_all")}</MenuItem>

@@ -30,7 +30,7 @@ import { PaymentsTab } from "./PaymentsTab";
 import { ContractWizard } from "./ContractWizard";
 import { ContractsTab } from "./ContractsTab";
 import NoteAddIcon from "@mui/icons-material/NoteAdd";
-import { StatsTab } from "./StatsTab";
+import { STATS_GO, StatsTab } from "./StatsTab";
 import { DistrictsTab } from "./DistrictsTab";
 import { SettingsTab } from "./SettingsTab";
 import { SituationTab } from "./SituationTab";
@@ -75,6 +75,7 @@ export function AdminHome() {
     .filter((x) => x === "situation" ? role === "admin" || role === "manager" || role === "accountant"  // o'z tumanlari
       : x === "gpswatch" ? role === "admin" || role === "manager"  // GPS nazorat (PR-G3) — manager o'z tumanlari
       : x === "stats" ? statsOnly || can("stats.view")  // Statistika v3: legal — Shartnomalar, Murojaatlar; buxgalter — Tushum (o'z mavzulari)
+      : x === "contracts" && (role === "admin" || (role === "manager" && can("stats.view"))) ? false  // S8b: Statistika › Shartnomalar ichida
       : x === "vehicles" ? !can("stats.view") && can("vehicles.view")  // S2: mashinalar Statistika › Texnika'da; statistikasizlarga — zaxira
       : TAB_PERM[x] === "admin" ? role === "admin" : (TAB_PERM[x] as string[]).some(can));
   const [newContract, setNewContract] = useState(false);
@@ -85,6 +86,13 @@ export function AdminHome() {
   const hash = loc.hash === "#companies" && !statsOnly ? "#customers" : loc.hash === "#customers" && statsOnly ? "#companies" : loc.hash;
   // Legal/buxgalter uchun Statistika — qo'shimcha; kirganda avvalgidek ish bo'limi ochiladi
   const tab: TabId | undefined = tabs.find((x) => hash === `#${x}`) ?? (statsOnly ? tabs.find((x) => x !== "stats") : undefined) ?? tabs[0];
+  // S8b: admin/manager uchun «#contracts» (bildirishnoma, eski havola) → Statistika › Shartnomalar
+  useEffect(() => {
+    if (loc.hash === "#contracts" && !tabs.includes("contracts") && tabs.includes("stats")) {
+      try { sessionStorage.setItem(STATS_GO, "ctr"); } catch { /* */ }
+      nav({ hash: "#stats" }, { replace: true });
+    }
+  }, [loc.hash]); // eslint-disable-line react-hooks/exhaustive-deps
   const [regions, setRegions] = useState<Region[]>([]);
   const [districts, setDistricts] = useState<District[]>([]);
 
