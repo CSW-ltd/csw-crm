@@ -172,10 +172,22 @@ function ListTh({ open, onClick, w, id, children }: { open: boolean; onClick: ()
   </XTh>;
 }
 
+/** Yig'iq ustunning birlashgan katagi (barcha qatorlar): och fon, vertikal «▸ ёйиш»; bosilsa ochiladi. */
+function Folded({ rs, onClick }: { rs: number; onClick: () => void }) {
+  return <XTd rs={rs} sx={{ p: 0, width: 34, maxWidth: 34, bgcolor: (th: Theme) => `${th.palette.action.hover} !important`, verticalAlign: "top" }}>
+    <Box component="button" type="button" onClick={onClick} className="ag-folded"
+      sx={{ all: "unset", cursor: "pointer", display: "flex", justifyContent: "center", width: "100%", height: "100%", minHeight: 80, pt: 1.5,
+        color: "text.secondary", "&:hover": { color: "primary.main" } }}>
+      <Box sx={{ writingMode: "vertical-rl", whiteSpace: "nowrap", fontSize: 12, fontWeight: 700, letterSpacing: ".05em" }}>▸ ёйиш</Box>
+    </Box>
+  </XTd>;
+}
+
 function Week({ w, vmax, sel, onPick }: { w: AgWeek; vmax: number } & Pick) {
   // Ro'yxat ustunlari (tayoqcha raqamlari) — doim yig'iq ochiladi: tor, vertikal sarlavha; sarlavha bosilsa ochiladi / yig'iladi
   const [open, setOpen] = useState({ fast: false, unc: false });
   const flip = (k: "fast" | "unc") => () => setOpen((o) => ({ ...o, [k]: !o[k] }));
+  const span = w.rows.length + 1;  // yig'iq ustun — barcha qatorlar va «Жами» bitta katakda
   const sticky = (left: number) => ({ position: "sticky", left, zIndex: 1, bgcolor: "background.paper" }) as const;
   return <Stack spacing={1.5}>
     <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
@@ -195,18 +207,21 @@ function Week({ w, vmax, sel, onPick }: { w: AgWeek; vmax: number } & Pick) {
         <tr>{w.days.map((d) => <XTh key={d.date} num w={56}>{`${d.wd}\n${dmy(d.date).slice(0, 5)}`}</XTh>)}</tr>
       </thead>
       <tbody>
-        {w.rows.map((r) => <tr key={r.n} data-mfy={r.name}>
+        {w.rows.map((r, i) => <tr key={r.n} data-mfy={r.name}>
           <XTd num sx={sticky(0)}>{r.n}</XTd><XTd sx={{ ...sticky(36), ...selSx(sel === r.id) }}><MahName id={r.id} name={r.name} sel={sel} onPick={onPick} /></XTd>
           <XTd num>{r.jami}</XTd><XTd num>{r.cov}</XTd><XTd num>{r.unc}</XTd><XTd num>{r.fast}</XTd>
           <XTd num><Pct v={r.pct} /></XTd>
           {r.days.map((c, j) => <XTd key={j} num>{cellPct(c, SAME_W)}</XTd>)}
-          {open.fast ? <XTd sx={{ fontSize: 13, color: "text.secondary", verticalAlign: "top" }}>{r.fast_ids ?? ""}</XTd> : <XTd />}
-          {open.unc ? <XTd sx={{ fontSize: 13, color: "text.secondary", verticalAlign: "top", maxWidth: 420 }}>{r.unc_ids ?? ""}</XTd> : <XTd />}
+          {open.fast ? <XTd sx={{ fontSize: 13, color: "text.secondary", verticalAlign: "top" }}>{r.fast_ids ?? ""}</XTd>
+            : i === 0 && <Folded rs={span} onClick={flip("fast")} />}
+          {open.unc ? <XTd sx={{ fontSize: 13, color: "text.secondary", verticalAlign: "top", maxWidth: 420 }}>{r.unc_ids ?? ""}</XTd>
+            : i === 0 && <Folded rs={span} onClick={flip("unc")} />}
         </tr>)}
         <tr className="xt-total"><XTd sx={sticky(0)} /><XTd sx={sticky(36)}>Жами</XTd>
           <XTd num>{w.total.jami}</XTd><XTd num>{w.total.cov}</XTd><XTd num>{w.total.unc}</XTd><XTd num>{w.total.fast}</XTd>
           <XTd num><Pct v={w.total.pct} /></XTd>{w.total.days.map((v, j) => <XTd key={j} num><Pct v={v} /></XTd>)}
-          <XTd /><XTd /></tr>
+          {open.fast ? <XTd /> : !w.rows.length && <Folded rs={1} onClick={flip("fast")} />}
+          {open.unc ? <XTd /> : !w.rows.length && <Folded rs={1} onClick={flip("unc")} />}</tr>
       </tbody>
     </XTable>
   </Stack>;
