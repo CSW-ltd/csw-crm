@@ -35,6 +35,17 @@ async def set_order(body: OrderIn, user: User = Viewer, db: AsyncSession = DB) -
     return await svc.set_order(db, user, body.kind, body.keys)
 
 
+class CovKpisIn(BaseModel):
+    sub: str = Field(pattern="^(mfy|msp|kon)$")
+    keys: list[str] = Field(max_length=8)
+
+
+@router.put("/stats/topics/kpis")
+async def set_cov_kpis(body: CovKpisIn, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """Qamrov: tepadagi KPI kartalari (jadval ustunlaridan) — har foydalanuvchiga o'zi uchun (users.prefs)."""
+    return await svc.set_cov_kpis(db, user, body.sub, body.keys)
+
+
 @router.get("/stats/topics/ctr/uncovered")
 async def uncovered(district_id: int | None = None, sector: int | None = Query(None, ge=0, le=9),
                     section: str | None = Query(None, pattern="^[A-U?]$"), region_id: int | None = None, user: User = Viewer,

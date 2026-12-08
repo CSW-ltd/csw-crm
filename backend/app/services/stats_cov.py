@@ -180,15 +180,16 @@ async def topic(db: AsyncSession, scope, w, now, h) -> dict:
     ncp = len(cps)
     p = w.prev()
     dist, regs = await h._units(db, scope)
-    raw, prv, series_c, series_p = {}, _raw(ncp), defaultdict(lambda: [0, 0]), defaultdict(lambda: [0, 0])
+    raw, raw_p, prv = {}, {}, _raw(ncp)
+    series_c, series_p = defaultdict(lambda: [0, 0]), defaultdict(lambda: [0, 0])
     trend: dict[int, list[int]] = {}
     for u in dist:
         raw[u.id], per_d = await _district_raw(db, u.id, w.d0, w.d1, ncp, now)
         for d, (a, b) in per_d.items():
             series_c[d][0] += a
             series_c[d][1] += b
-        pr, per_dp = await _district_raw(db, u.id, p.d0, p.d1, ncp, now)
-        _merge(prv, pr)
+        raw_p[u.id], per_dp = await _district_raw(db, u.id, p.d0, p.d1, ncp, now)
+        _merge(prv, raw_p[u.id])
         for d, (a, b) in per_dp.items():
             series_p[d][0] += a
             series_p[d][1] += b
@@ -220,11 +221,13 @@ async def topic(db: AsyncSession, scope, w, now, h) -> dict:
     series = {"grain": grain, "labels": [lab(k) for k in ck], "cur": cv, "prev": [pv[i] if i < len(pv) else None for i in range(len(cv))]}
 
     def unit_vals(u):
-        r = _raw(ncp)
+        r, q = _raw(ncp), _raw(ncp)
         for i in u.ids:
             if i in raw:
                 _merge(r, raw[i])
-        return {"values": values(r), "trend": h._tsum(trend, u.ids)}
+                _merge(q, raw_p[i])
+        # prev — o'tgan davr (KPI kartalaridagi o'zgarish har pog'onada: viloyat / tuman)
+        return {"values": values(r), "prev": values(q), "trend": h._tsum(trend, u.ids)}
     rows = [h._urow(u, unit_vals(u)) for u in dist]
     return {"kpis": kpis, "series": series, "checkpoints": cps,
             "charts": {"mfy": [{"name": r["name"], "parts": [r["values"]["c_passed"], r["values"]["c_left"]]} for r in rows],
@@ -235,15 +238,26 @@ async def topic(db: AsyncSession, scope, w, now, h) -> dict:
 
 # ---------------------------------------------------------------- drill
 async def staff(db: AsyncSession, district_id: int, w, sub: str, now: datetime) -> list[dict]:
+    """Tuman → MFY'lar / obyektlar; har qatorda prev — o'tgan davr qiymatlari (KPI kartalari mahalla / obyekt pog'onasida)."""
+    rows = await _staff(db, district_id, w.d0, w.d1, sub, now)
+    p = w.prev()
+    prev = {r["user_id"]: r["values"] for r in await _staff(db, district_id, p.d0, p.d1, sub, now)}
+    empty = dict.fromkeys(rows[0]["values"], None) if rows else {}
+    for r in rows:
+        r["prev"] = prev.get(r["user_id"], empty)
+    return rows
+
+
+async def _staff(db: AsyncSession, district_id: int, d0: date, d1: date, sub: str, now: datetime) -> list[dict]:
     """Tuman → MFY'lar (haftalik varaq + «Соатлик» og'irlikli) yoki obyektlar (МСП / konteyner haftalik varag'i)."""
     if sub in KINDS:
-        _, per_o, _ = await _objects(db, district_id, w.d0, w.d1)
+        _, per_o, _ = await _objects(db, district_id, d0, d1)
         return sorted(({"user_id": p["id"], "name": name, "role": None, "model": None,
                         "values": {o: p[o] for o in OBJ} | {"pct": _pct(p["done"], p["plan"])}}
                        for (k, name), p in per_o.items() if k == sub and p["id"] is not None), key=lambda x: x["name"])
     ncp = len((await cov_settings.get(db))["checkpoints"])
-    weeks = await _weeks(db, district_id, w.d0, w.d1)
-    _, per_m, _ = await _hourly(db, district_id, w.d0, w.d1, ncp, now)
+    weeks = await _weeks(db, district_id, d0, d1)
+    _, per_m, _ = await _hourly(db, district_id, d0, d1, ncp, now)
     names = {m.id: m.name for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == district_id))).scalars()}
     zn = {z.id: z.name for z in (await db.execute(select(Geozone).where(
         Geozone.id.in_([g for a in weeks.values() for g in a["jami"]] or [-1])))).scalars()}

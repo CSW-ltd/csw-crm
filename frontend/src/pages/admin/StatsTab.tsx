@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
+import { Alert, Box, Breadcrumbs, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   Tab, TableHead, TableRow, TableSortLabel, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import PersonIcon from "@mui/icons-material/Person";
+import PinIcon from "@mui/icons-material/PushPinOutlined";
+import PinnedIcon from "@mui/icons-material/PushPin";
+import AddIcon from "@mui/icons-material/Add";
+import CloseIcon from "@mui/icons-material/Close";
 import { Link as RouterLink } from "react-router-dom";
 import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
@@ -116,6 +120,10 @@ export function StatsTab(ref: RefData) {
   const [drillData, setDrillData] = useState<StatDrill | null>(null);
   const [exporting, setExporting] = useState(false);
   const [sub, setSub] = useState<StatCovSub>("mfy");
+  // Qamrov: tepadagi KPI kartalari (har tabga), viloyatga o'tish (filtr tozalangach), tanlangan tumanning MFY / obyekt qatorlari
+  const [covKpis, setCovKpis] = useState<Partial<Record<StatCovSub, string[]>>>({});
+  const [pendingRegion, setPendingRegion] = useState<number | null>(null);
+  const [covStaff, setCovStaff] = useState<StatStaffRow[] | null>(null);
   const [live, setLive] = useState(0);  // B3: shartnoma o'zgarsa — jonli qayta yuklash
   const [liveAt, setLiveAt] = useState<Date | null>(null);
 
@@ -137,6 +145,7 @@ export function StatsTab(ref: RefData) {
     topicsApi.list().then((r) => {
       setTopicList(r.topics);
       setRoleList(r.roles ?? []);
+      setCovKpis(r.cov_kpis ?? {});
       // «#contracts» havolasidan kelgan (admin/manager) — Shartnomalar mavzusi; aks holda birinchi tayyor mavzu
       let go: string | null = null;
       try { go = sessionStorage.getItem(STATS_GO); sessionStorage.removeItem(STATS_GO); } catch { /* */ }
@@ -170,8 +179,19 @@ export function StatsTab(ref: RefData) {
     if (district !== "" && data?.districts.length === 1 && !drill.d) setDrill({ r: data.regions[0] ?? null, d: data.districts[0], s: null });
   }, [district, data, drill.d]);
 
+  // Filtrda viloyat tanlandi yoki breadcrumb'da tumandan viloyatga qaytildi: tuman filtri tozalanadi, viloyat pog'onasi ochiladi
+  useEffect(() => {
+    if (pendingRegion == null || !data || district !== "") return;
+    const r = data.regions.find((x) => x.region_id === pendingRegion);
+    if (r) setDrill({ r, d: null, s: null });
+    setPendingRegion(null);
+  }, [data, pendingRegion, district]);
+  useEffect(() => { setCovStaff(null); }, [topic, sub, drill.d?.district_id, q]);
+  useEffect(() => { if (topic === "cov" && drillData?.level === "staff") setCovStaff(drillData.rows as StatStaffRow[]); }, [topic, drillData]);
+
   useEffect(() => {
     if (!drill.d || !ready) { setDrillData(null); return; }
+    if (topic === "cov" && sub === "mfy" && drill.s) return;  // mahalla tanlandi — agent jadvallari qoladi, KPI — covStaff'dan
     setDrillData(null);
     topicsApi.drill(topic, { ...q, district_id: drill.d.district_id, ...(drill.s ? { staff_id: drill.s.user_id } : {}), ...(topic === "cov" ? { sub } : {}) })
       .then(setDrillData).catch(fail);
@@ -201,6 +221,31 @@ export function StatsTab(ref: RefData) {
     try { await (agent ? topicsApi.agentExport(q, topic === "cov" ? "cov" : "tex") : topicsApi.export(topic, q)); } catch (e) { fail(e); } finally { setExporting(false); }
   };
 
+  // Qamrov: jadval pog'onasi va tepadagi filtr — bitta holat (tumanga kirish filtrni ham o'zgartiradi, viloyatga qaytish — tozalaydi)
+  const goDrill = (v: Drill) => {
+    if (topic === "cov") {
+      const did = v.d?.district_id ?? "";
+      if (did !== district) {
+        setDistrict(did);
+        if (!v.d && v.r) setPendingRegion(v.r.region_id);
+      }
+    }
+    setDrill(v);
+  };
+  const saveCovKpis = (keys: string[]) => {
+    const prev = covKpis;
+    setCovKpis({ ...prev, [sub]: keys });
+    topicsApi.covKpis(sub, keys).then((r) => setCovKpis(r.cov_kpis ?? {})).catch((e) => { setCovKpis(prev); fail(e); });
+  };
+  const togglePin = (k: string) => {
+    const cur = covKpis[sub] ?? [];
+    if (cur.includes(k)) saveCovKpis(cur.filter((x) => x !== k));
+    else if (cur.length < COV_KPI_MAX) saveCovKpis([...cur, k]);
+    else toast(t("st3_kpi_add_hint"), "warning");
+  };
+  const pickMahalla = (id: number, name: string) => setDrill({ ...drill,
+    s: drill.s?.user_id === id ? null : covStaff?.find((x) => x.user_id === id) ?? { user_id: id, name, role: null, values: {} } });
+
   // S7: orolcha tartibi — darhol ko'rinadi, serverga saqlanadi (xato bo'lsa — avvalgi tartib)
   const reorder = (keys: StatTopic[]) => {
     const prev = byStaff ? roleList : topicList;
@@ -227,10 +272,22 @@ export function StatsTab(ref: RefData) {
       {/* filtrlar */}
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
         <PeriodFilter p={per} hide={topic === "cov" ? ["week"] : []} />
-        <TextField select size="small" value={district === "" ? "" : String(district)} sx={{ minWidth: 200 }} id="stats-district"
-          onChange={(e) => setDistrict(e.target.value === "" ? "" : Number(e.target.value))} SelectProps={{ displayEmpty: true }}>
+        <TextField select size="small" sx={{ minWidth: 200 }} id="stats-district"
+          value={district !== "" ? String(district) : drill.r && topic !== "ctr" ? `r${drill.r.region_id}` : ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v.startsWith("r")) {  // viloyat: tuman filtri tozalanadi, jadval viloyat tumanlarini ko'rsatadi
+              const rid = Number(v.slice(1));
+              if (district !== "") { setDistrict(""); setPendingRegion(rid); }
+              else { const r = data?.regions.find((x) => x.region_id === rid); if (r) setDrill({ r, d: null, s: null }); }
+              return;
+            }
+            setDistrict(v === "" ? "" : Number(v));
+            if (v === "") setDrill({ r: null, d: null, s: null });
+          }} SelectProps={{ displayEmpty: true }}>
           <MenuItem value="">{t("st3_all_districts")}</MenuItem>
-          {regionOpts.flatMap((r) => [<ListSubheader key={`r${r.id}`} sx={{ lineHeight: "30px", fontWeight: 700 }}>{r.name}</ListSubheader>,
+          {regionOpts.flatMap((r) => [topic === "ctr" ? <ListSubheader key={`r${r.id}`} sx={{ lineHeight: "30px", fontWeight: 700 }}>{r.name}</ListSubheader>
+            : <MenuItem key={`r${r.id}`} value={`r${r.id}`} sx={{ fontWeight: 700 }} data-region={r.id}>{t("st3_region_all", { name: r.name })}</MenuItem>,
             ...districtOpts.filter((d) => d.region_id === r.id).map((d) => <MenuItem key={d.id} value={String(d.id)} sx={{ pl: 3 }}>{d.name}</MenuItem>)])}
         </TextField>
         <Box sx={{ flex: 1 }} />
@@ -283,15 +340,20 @@ export function StatsTab(ref: RefData) {
             onClick={() => setSortKey(dcolsOf(topic, data).some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>}
         {topic === "cov" && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }} id="stats-cov-books">
-          {/* S6a: agent Excel varaqlari — MFY; МСП va konteyner S6b'da shu ko'rinishga o'tadi (hozircha tuman → obyekt jadvali) */}
+          {/* Uchala tab: Viloyat → Tuman → (MFY: agent varaqlari, mahalla bosiladi | МСП / konteyner: obyektlar → kunlar); tepada — tanlangan KPI'lar */}
           <Tabs value={sub} onChange={(_, v: StatCovSub) => { setSub(v); setDrill({ ...drill, s: null }); }} id="stats-cov-tabs"
             sx={{ mb: 1.5, borderBottom: 1, borderColor: "divider", "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
             <Tab value="mfy" label={t("st3_cov_mfy")} /><Tab value="msp" label="МСП" /><Tab value="kon" label={t("obj_kind_kon")} />
           </Tabs>
-          {sub === "mfy" ? <AgentMfy district={district === "" ? null : district} districtName={districtOpts.find((d) => d.id === district)?.name ?? ""} months={agMonths} />
-            : <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
-              sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }} hideSub
-              onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />}
+          <CovKpis sub={sub} keys={covKpis[sub] ?? []} setKeys={saveCovKpis} data={data} fmt={fmt} sortKey={sortKey} onSort={setSortKey}
+            level={covLevel(t, data, drill, sub, covStaff)} />
+          <DrillTable topic={topic} data={data} drill={drill} setDrill={goDrill} drillData={drillData} fmt={fmt}
+            sortKey={drill.d && sortKey ? sortKey.replace(/^(msp|kon)_/, "") : sortKey}
+            sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }} hideSub
+            pinned={covKpis[sub] ?? []} onPin={togglePin}
+            body={sub === "mfy" && drill.d ? <AgentMfy district={drill.d.district_id} districtName={drill.d.name} months={agMonths}
+              sel={drill.s?.user_id ?? null} onPick={pickMahalla} /> : undefined}
+            onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />
         </Paper>}
         <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />
         {topic === "tex" && <FleetBlock {...ref} />}
@@ -304,12 +366,12 @@ type Fmt = (v: number | null | undefined, unit: StatUnit | "h") => string;
 /** Jadval pog'onalari: Viloyat → Tuman → Xodim (Texnika'da mashina) → Yozuvlar. */
 type Drill = { r: StatRegionRow | null; d: StatDistrictRow | null; s: StatStaffRow | null };
 
-function KpiCard({ k, lead, sel, fmt, data, onClick }: { k: StatKpi; lead: boolean; sel: boolean; fmt: Fmt; data: StatTopicData; onClick: () => void }) {
+function KpiCard({ k, lead, sel, fmt, data, onClick, na }: { k: StatKpi; lead: boolean; sel: boolean; fmt: Fmt; data: StatTopicData; onClick: () => void; na?: boolean }) {
   const { t } = useI18n();
   const d = k.value != null && k.prev != null && k.prev !== 0 ? Math.round(((k.value - k.prev) / Math.abs(k.prev)) * 1000) / 10 : null;
   const good = d == null || d === 0 ? null : (d > 0) === k.good_up;
   return (
-    <Tooltip title={t("st3_prev_was", { from: dmy(data.prev_from), to: dmy(data.prev_to), v: fmt(k.prev, k.unit) })}>
+    <Tooltip title={na ? t("st3_kpi_na") : t("st3_prev_was", { from: dmy(data.prev_from), to: dmy(data.prev_to), v: fmt(k.prev, k.unit) })}>
       <Paper variant="outlined" onClick={onClick} data-kpi={k.key} sx={{ p: 1.25, cursor: "pointer", bgcolor: lead ? "#e8eff8" : undefined,
         borderColor: sel ? "primary.main" : lead ? "transparent" : "divider", outline: sel ? "2px solid" : "none", outlineColor: "primary.main",
         "&:hover": { borderColor: "primary.main" } }}>
@@ -322,6 +384,68 @@ function KpiCard({ k, lead, sel, fmt, data, onClick }: { k: StatKpi; lead: boole
       </Paper>
     </Tooltip>
   );
+}
+
+const COV_KPI_MAX = 8;
+const covSubOf = (k: string): StatCovSub => k.startsWith("msp_") ? "msp" : k.startsWith("kon_") ? "kon" : "mfy";
+type CovLevel = { name: string; values: Record<string, number | null> | null; prev: Record<string, number | null> };
+
+/** KPI kartalari qaysi pog'onani ko'rsatadi: mahalla / obyekt → tuman → viloyat → doira (respublika yoki o'z viloyati). */
+function covLevel(t: T, data: StatTopicData, drill: Drill, sub: StatCovSub, staff: StatStaffRow[] | null): CovLevel {
+  // МСП / konteyner obyekt qatorlarida kalitlar prefiksisiz (plan, done, …) — KPI kalitlariga moslanadi
+  const pre = (v?: Record<string, number | null>) => !v ? {} : sub === "mfy" ? v : Object.fromEntries(Object.entries(v).map(([k, x]) => [`${sub}_${k}`, x]));
+  if (drill.s) {
+    const r = staff?.find((x) => x.user_id === drill.s!.user_id);
+    return { name: drill.s.name, values: staff ? pre(r?.values) : null, prev: pre(r?.prev) };
+  }
+  if (drill.d) {
+    const r = data.districts.find((x) => x.district_id === drill.d!.district_id) ?? drill.d;
+    return { name: r.name, values: r.values, prev: r.prev ?? {} };
+  }
+  if (drill.r) {
+    const r = data.regions.find((x) => x.region_id === drill.r!.region_id) ?? drill.r;
+    return { name: r.name, values: r.values, prev: r.prev ?? {} };
+  }
+  return { name: data.regions.length === 1 ? data.regions[0].name : t("st3_republic"),
+    values: Object.fromEntries(data.kpis.map((k) => [k.key, k.value])), prev: Object.fromEntries(data.kpis.map((k) => [k.key, k.prev])) };
+}
+
+/** Qamrov: foydalanuvchi tanlagan KPI kartalari (jadval ustunlaridan) — sudrab tartiblash, × olib tashlash, «KPI» menyusi. */
+function CovKpis({ sub, keys, setKeys, data, level, fmt, sortKey, onSort }: { sub: StatCovSub; keys: string[]; setKeys: (k: string[]) => void;
+  data: StatTopicData; level: CovLevel; fmt: Fmt; sortKey: string | null; onSort: (k: string | null) => void }) {
+  const { t } = useI18n();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const meta = new Map(data.kpis.map((k) => [k.key, k]));
+  const opts = covCols(data.checkpoints).filter(([k]) => covSubOf(k) === sub && meta.has(k)).map(([k]) => k);
+  const shown = keys.filter((k) => meta.has(k));
+  return <Box sx={{ mb: 1.5 }} id="cov-kpis">
+    <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: shown.length ? 1 : 0 }}>
+      <Typography variant="caption" color="text.secondary" id="cov-kpi-level">{t("st3_kpi_level", { name: level.name })}</Typography>
+      {!shown.length && <Typography variant="caption" color="text.disabled">· {t("st3_kpi_empty")}</Typography>}
+      <Box sx={{ flex: 1 }} />
+      <Tooltip title={t("st3_kpi_add_hint")}><Button size="small" variant="outlined" startIcon={<AddIcon />} id="cov-kpi-add"
+        onClick={(e) => setAnchor(e.currentTarget)}>{t("st3_kpi_add")}</Button></Tooltip>
+    </Stack>
+    <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} slotProps={{ paper: { sx: { maxHeight: 420 } } }}>
+      {opts.map((k) => { const on = keys.includes(k);
+        return <MenuItem key={k} dense data-opt={k} disabled={!on && keys.length >= COV_KPI_MAX}
+          onClick={() => setKeys(on ? keys.filter((x) => x !== k) : [...keys, k])}>
+          <Checkbox size="small" checked={on} sx={{ p: 0.25, mr: 1 }} /><ListItemText primary={kLabel(t, k, data.checkpoints)} />
+        </MenuItem>; })}
+    </Menu>
+    {shown.length > 0 && <DragRow keys={shown} onReorder={setKeys} title={t("st3_drag_hint")}
+      sx={{ gap: 1.25, overflowX: "auto", pb: 0.5 }}
+      render={(k) => {
+        const m = meta.get(k)!;
+        const na = level.values != null && !(k in level.values);
+        const kk: StatKpi = { ...m, value: level.values?.[k] ?? null, prev: level.prev[k] ?? null };
+        return <Box sx={{ position: "relative", flex: "0 0 auto", width: 180, "&:hover .kx": { opacity: 1 } }}>
+          <KpiCard k={kk} lead={false} sel={sortKey === k} fmt={fmt} data={data} na={na} onClick={() => onSort(sortKey === k ? null : k)} />
+          <IconButton size="small" className="kx" aria-label="remove" data-unpin={k} onClick={(e) => { e.stopPropagation(); setKeys(keys.filter((x) => x !== k)); }}
+            sx={{ position: "absolute", top: 2, right: 2, p: 0.25, opacity: 0, transition: "opacity .15s" }}><CloseIcon sx={{ fontSize: 14 }} /></IconButton>
+        </Box>;
+      }} />}
+  </Box>;
 }
 
 function Card({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
@@ -697,15 +821,18 @@ function ObjDays({ recs }: { recs: StatRecord[] }) {
   </>;
 }
 
-function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll, sub, setSub, hideSub }: {
+function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onAll, sub, setSub, hideSub, pinned, onPin, body }: {
   topic: StatTopic; data: StatTopicData; drill: Drill;
   setDrill: (v: Drill) => void; drillData: StatDrill | null; sortKey: string | null; fmt: Fmt; onAll: () => void;
-  sub: StatCovSub; setSub: (v: StatCovSub) => void; hideSub?: boolean }) {
+  sub: StatCovSub; setSub: (v: StatCovSub) => void; hideSub?: boolean;
+  /** Qamrov: tepadagi KPI'lar (📌) va tuman pog'onasidagi o'z jadvali (MFY — agent varaqlari) */
+  pinned?: string[]; onPin?: (k: string) => void; body?: ReactNode }) {
   const { t } = useI18n();
   const [sort, setSort] = useState<{ key: string; asc: boolean } | null>(null);
   useEffect(() => { if (sortKey) setSort({ key: sortKey, asc: !BAD_UP.has(sortKey) }); }, [sortKey]);
   const cov = topic === "cov";
-  const dcols = dcolsOf(topic, data);
+  // Qamrov: har tab faqat o'z ustunlari (MFY / МСП / konteyner)
+  const dcols = cov ? dcolsOf(topic, data).filter(([k]) => covSubOf(k) === sub) : dcolsOf(topic, data);
   const role = isRole(topic);
   const scols: [string, StatUnit | "h"][] = role ? (topic === "r_all" ? (RCOLS.r_all ?? []).slice(1) : RCOLS[topic] ?? []) : !cov ? SCOLS[topic] ?? [] : sub === "mfy"
     ? [["c_sticks", "cnt"], ["c_passed", "cnt"], ["c_left", "cnt"], ["c_fast", "cnt"], ["c_pct", "pct"], ["c_y", "pct"],
@@ -716,13 +843,13 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const multi = data.regions.length > 1;
   const region = drill.r ?? (multi ? null : data.regions[0] ?? null);
   const atRegions = multi && !drill.r && !drill.d;
-  const hint = atRegions ? t("st3_hint_reg") : !drill.d ? t("st3_hint_d") : !drill.s ? t(cov ? "st3_cov_hint_m" : topic === "wrk" ? "st3_hint_w" : role ? "st3_hint_role" : "st3_hint_s") : t("st3_hint_r");
+  const hint = atRegions ? t("st3_hint_reg") : !drill.d ? t("st3_hint_d") : body ? t("st3_pick_mahalla") : !drill.s ? t(cov ? "st3_cov_hint_m" : topic === "wrk" ? "st3_hint_w" : role ? "st3_hint_role" : "st3_hint_s") : t("st3_hint_r");
   const crumb = (label: string, active: boolean, go: () => void) => active ? <Link component="button" onClick={go}>{label}</Link>
     : <Typography fontWeight={700} fontSize={14}>{label}</Typography>;
   const crumbs = <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
     <Breadcrumbs sx={{ flex: 1, fontSize: 14 }}>
       {multi && crumb(t("st3_all_regions"), !atRegions, onAll)}
-      {region && crumb(region.name, !!drill.d, () => { if (!multi) onAll(); else setDrill({ r: region, d: null, s: null }); })}
+      {region && crumb(region.name, !!drill.d, () => { if (!multi && !cov) onAll(); else setDrill({ r: region, d: null, s: null }); })}
       {drill.d && crumb(drill.d.name, !!drill.s, () => setDrill({ r: drill.r, d: drill.d, s: null }))}
       {drill.s && <Typography fontWeight={700} fontSize={14}>{drill.s.name}</Typography>}
     </Breadcrumbs>
@@ -733,12 +860,24 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
     </ToggleButtonGroup>}
     <Typography variant="caption" color="text.secondary">{hint}</Typography>
   </Stack>;
+  // 📌 — Qamrovda ustunni tepaga KPI qilish (МСП / konteyner obyektlari jadvalida kalit tab prefiksisiz)
+  const pin = (key: string) => {
+    if (!onPin) return null;
+    const k = cov && sub !== "mfy" && !key.startsWith(`${sub}_`) ? `${sub}_${key}` : key;
+    const on = !!pinned?.includes(k);
+    return <Tooltip title={t(on ? "st3_kpi_unpin" : "st3_kpi_pin")}><IconButton size="small" className={on ? "pin on" : "pin"} data-pin={k}
+      onClick={(e) => { e.stopPropagation(); onPin(k); }} sx={{ p: 0.25, ml: 0.25, color: on ? "primary.main" : "text.disabled" }}>
+      {on ? <PinnedIcon sx={{ fontSize: 15 }} /> : <PinIcon sx={{ fontSize: 15 }} />}</IconButton></Tooltip>;
+  };
   const head = (key: string, label: string) => <TableCell align="right" sortDirection={sort?.key === key ? (sort.asc ? "asc" : "desc") : false}>
     <TableSortLabel active={sort?.key === key} direction={sort?.key === key && !sort.asc ? "desc" : "asc"}
-      onClick={() => setSort((s) => ({ key, asc: s?.key === key ? !s.asc : true }))}>{label}</TableSortLabel></TableCell>;
+      onClick={() => setSort((s) => ({ key, asc: s?.key === key ? !s.asc : true }))}>{label}</TableSortLabel>{pin(key)}</TableCell>;
   const order = <T,>(rows: T[], val: (r: T) => number | string | null) => !sort ? rows : [...rows].sort((a, b) => {
     const p = val(a), q = val(b); const c = p == null ? 1 : q == null ? -1 : p < q ? -1 : p > q ? 1 : 0; return sort.asc ? c : -c; });
-  const sx = { "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" } };
+  const sx = { "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" },
+    "& th .pin:not(.on)": { opacity: 0 }, "& th:hover .pin": { opacity: 1 } };
+  const colLabel = (k: string) => cov && sub !== "mfy" ? t(OBJ_LABEL[k.replace(/^(msp|kon)_/, "") as (typeof OBJ_K)[number]]) : kLabel(t, k, data.checkpoints);
+  if (drill.d && body) return <>{crumbs}{body}</>;
 
   if (!drill.d) {
     type U = { key: number; name: string; sub?: number; values: Record<string, number | null>; trend: number[]; go: () => void };
@@ -750,7 +889,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
     return <>{crumbs}<TableContainer><Table size="small" sx={sx} id={atRegions ? "stats-regions" : "stats-districts"}>
       <TableHead><TableRow><TableCell><TableSortLabel active={sort?.key === "name"} direction={sort?.key === "name" && !sort.asc ? "desc" : "asc"}
         onClick={() => setSort((s) => ({ key: "name", asc: s?.key === "name" ? !s.asc : true }))}>{t(atRegions ? "st3_region" : "st3_district")}</TableSortLabel></TableCell>
-        {dcols.map(([k]) => head(k, kLabel(t, k, data.checkpoints)))}<TableCell>{t("st3_trend8")}</TableCell></TableRow></TableHead>
+        {dcols.map(([k]) => head(k, colLabel(k)))}<TableCell>{t("st3_trend8")}</TableCell></TableRow></TableHead>
       <TableBody>{rows.map((r) => { const mx = Math.max(1, ...r.trend);
         return <TableRow key={r.key} hover sx={{ cursor: "pointer" }} onClick={r.go} data-row={r.name}>
           <TableCell sx={{ fontWeight: 600, color: "primary.main", whiteSpace: "nowrap" }}>{r.name}
@@ -758,7 +897,14 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
           {dcols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace", bgcolor: sort?.key === k ? alpha(color, 0.06) : undefined }}>{fmt(r.values[k], u)}</TableCell>)}
           <TableCell><Stack direction="row" spacing={0.3} alignItems="flex-end" sx={{ height: 20 }}>
             {r.trend.map((v, i) => <Box key={i} sx={{ width: 6, height: Math.max(1, (v / mx) * 20), bgcolor: color, opacity: 0.8, borderRadius: 0.3 }} />)}</Stack></TableCell>
-        </TableRow>; })}</TableBody></Table></TableContainer></>;
+        </TableRow>; })}
+        {cov && rows.length > 1 && (() => {  // «Jami» — shu pog'ona (viloyat qatori yoki doira bo'yicha KPI qiymatlari)
+          const tot = !atRegions && region ? data.regions.find((x) => x.region_id === region.region_id)?.values ?? {}
+            : Object.fromEntries(data.kpis.map((k) => [k.key, k.value]));
+          return <TableRow id="stats-total" sx={{ "& td": { fontWeight: 800, borderTop: 2, borderColor: "divider" } }}>
+            <TableCell>{t("st3_total")}</TableCell>
+            {dcols.map(([k, u]) => <TableCell key={k} align="right" sx={{ fontFamily: "monospace" }}>{fmt(tot[k], u)}</TableCell>)}<TableCell /></TableRow>;
+        })()}</TableBody></Table></TableContainer></>;
   }
   if (!drillData) return <>{crumbs}<CircularProgress size={20} /></>;
   if (cov && drillData.level === "staff") {

@@ -1,10 +1,10 @@
 /** S6a: MFY qamrovi — Windows agenti Excel'idagi varaqlar brauzerda: «Соатлик» va haftalik varaqlar tab ko'rinishida.
  * Ustunlar va ularning tartibi Excel'dagidek (sarlavhalar kirill — Excel'dagidek); ko'rinish — yagona jadval dizayni (components/XTable):
  * Excel fon ranglari yo'q, % — rangli raqam + chiziq, «o'zgarmagan» — qizil «—». «Соатлик»da bir vaqtda bitta kun — kunlar lentasi + ‹ ›.
- * Ma'lumot serverda Excel bilan bitta manbadan (coverage_view.hourly_table / weeks_data). Qamrov'da KPI kartalari yo'q (qaror 2026-12-09). */
+ * Ma'lumot serverda Excel bilan bitta manbadan (coverage_view.hourly_table / weeks_data). Qamrov KPI kartalari — faqat foydalanuvchi tanlagani (users.prefs, StatsTab CovKpis); mahalla nomi bosilsa KPI shu mahallaga o'tadi. */
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, CircularProgress, IconButton, Stack, Tab, Tabs, Typography } from "@mui/material";
-import { alpha } from "@mui/material/styles";
+import { alpha, type Theme } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import PrevIcon from "@mui/icons-material/ChevronLeft";
 import NextIcon from "@mui/icons-material/ChevronRight";
@@ -27,7 +27,10 @@ const thisMonth = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(
 const cellPct = (c: AgCell, title: string) => c == null ? null : "same" in c ? <Pct v={null} same sameTitle={title} /> : <Pct v={c.v} />;
 
 /** Tuman va oy — Statistika tepasidagi yagona filtrdan (S6-filtr): months — bitta oy yoki yil tanlanganda yilning oylari (tab). */
-export function AgentMfy({ district, districtName, months }: { district: number | null; districtName: string; months: string[] }) {
+/** sel / onPick — mahalla tanlash (nomini bosish): Statistika tepasidagi KPI kartalari shu mahallaga o'tadi; qayta bosish — tuman jamisi. */
+type Pick = { sel?: number | null; onPick?: (id: number, name: string) => void };
+
+export function AgentMfy({ district, districtName, months, sel, onPick }: { district: number | null; districtName: string; months: string[] } & Pick) {
   const { t, tErr } = useI18n();
   const last = months[months.length - 1] ?? thisMonth();
   const [month, setMonth] = useState(last);
@@ -69,13 +72,22 @@ export function AgentMfy({ district, districtName, months }: { district: number 
           <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={download} id="ag-xlsx">{t("ag_download")}</Button>
         </Stack>
         <Box sx={{ opacity: loading ? 0.55 : 1, transition: "opacity .2s" }}>
-          {data.sheet === "hourly" && data.hourly ? <Hourly key={`${district}-${month}`} data={data} blocks={data.hourly} district={districtName} />
-            : data.week ? <Week w={data.week} vmax={data.vmax} /> : null}
+          {data.sheet === "hourly" && data.hourly ? <Hourly key={`${district}-${month}`} data={data} blocks={data.hourly} district={districtName} sel={sel} onPick={onPick} />
+            : data.week ? <Week w={data.week} vmax={data.vmax} sel={sel} onPick={onPick} /> : null}
         </Box>
       </>}
     </Stack>
   );
 }
+
+/** Mahalla nomi: bosiladigan (onPick bo'lsa), tanlangani — qalin va fon bilan (selSx — katak foni). */
+function MahName({ id, name, sel, onPick }: { id: number; name: string } & Pick) {
+  if (!onPick) return <>{name}</>;
+  return <Box component="button" type="button" onClick={() => onPick(id, name)} data-mahalla={id}
+    sx={{ all: "unset", cursor: "pointer", color: "primary.main", fontWeight: sel === id ? 800 : 600, "&:hover": { textDecoration: "underline" } }}>{name}</Box>;
+}
+// fon — gradient (sticky ustunda ostidagi qatorlar ko'rinmasligi uchun bgcolor o'zgarmaydi)
+const selSx = (on: boolean) => on ? { backgroundImage: (th: Theme) => `linear-gradient(${alpha(th.palette.primary.main, 0.16)}, ${alpha(th.palette.primary.main, 0.16)})` } : {};
 
 /** Kunlar lentasi: har chipda sana, hafta kuni va o'sha kunning «Кунлик қамров %»; ‹ › — oldingi / keyingi kun. */
 function DayStrip({ blocks, sel, onSel }: { blocks: AgHourlyBlock[]; sel: number; onSel: (i: number) => void }) {
@@ -101,7 +113,7 @@ function DayStrip({ blocks, sel, onSel }: { blocks: AgHourlyBlock[]; sel: number
   </Stack>;
 }
 
-function Hourly({ data, blocks, district }: { data: AgMfy; blocks: AgHourlyBlock[]; district: string }) {
+function Hourly({ data, blocks, district, sel: pick, onPick }: { data: AgMfy; blocks: AgHourlyBlock[]; district: string } & Pick) {
   const { t } = useI18n();
   const [sel, setSel] = useState(0);
   const cps = data.checkpoints;
@@ -130,7 +142,7 @@ function Hourly({ data, blocks, district }: { data: AgMfy; blocks: AgHourlyBlock
           {r.vehicle && <><XTd rs={r.vehicle.span} num>{r.vehicle.n}</XTd>
             <XTd rs={r.vehicle.span} sx={{ color: r.vehicle.linked ? undefined : "error.main", whiteSpace: "nowrap" }}
               title={r.vehicle.linked ? undefined : "SmartGPS'да йўқ"}>{r.vehicle.plate}{r.vehicle.linked ? "" : " ⚠"}</XTd></>}
-          {r.mahalla && <XTd rs={r.mahalla.span}>{r.mahalla.name}</XTd>}
+          {r.mahalla && <XTd rs={r.mahalla.span} sx={selSx(pick === r.mahalla.id)}><MahName id={r.mahalla.id} name={r.mahalla.name} sel={pick} onPick={onPick} /></XTd>}
           <XTd num>{r.first_in ?? ""}</XTd>
           {r.mahalla && <><XTd rs={r.mahalla.span} num><Pct v={r.mahalla.yesterday} /></XTd>
             {r.mahalla.cps.map((c, q) => <XTd key={q} rs={r.mahalla!.span} num>{cellPct(c, SAME)}</XTd>)}
@@ -147,7 +159,7 @@ function Hourly({ data, blocks, district }: { data: AgMfy; blocks: AgHourlyBlock
   </Stack>;
 }
 
-function Week({ w, vmax }: { w: AgWeek; vmax: number }) {
+function Week({ w, vmax, sel, onPick }: { w: AgWeek; vmax: number } & Pick) {
   const sticky = (left: number) => ({ position: "sticky", left, zIndex: 1, bgcolor: "background.paper" }) as const;
   return <Stack spacing={1.5}>
     <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
@@ -167,7 +179,7 @@ function Week({ w, vmax }: { w: AgWeek; vmax: number }) {
       </thead>
       <tbody>
         {w.rows.map((r) => <tr key={r.n} data-mfy={r.name}>
-          <XTd num sx={sticky(0)}>{r.n}</XTd><XTd sx={sticky(36)}>{r.name}</XTd>
+          <XTd num sx={sticky(0)}>{r.n}</XTd><XTd sx={{ ...sticky(36), ...selSx(sel === r.id) }}><MahName id={r.id} name={r.name} sel={sel} onPick={onPick} /></XTd>
           <XTd num>{r.jami}</XTd><XTd num>{r.cov}</XTd><XTd num>{r.unc}</XTd><XTd num>{r.fast}</XTd>
           <XTd num><Pct v={r.pct} /></XTd>
           {r.days.map((c, j) => <XTd key={j} num>{cellPct(c, SAME_W)}</XTd>)}

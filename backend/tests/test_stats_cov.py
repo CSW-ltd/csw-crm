@@ -86,3 +86,43 @@ async def test_cov_topic_drill_and_zip(world, client_factory, sessionmaker):
     names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
     assert any(n.endswith("қамрови.xlsx") and "МСП" not in n for n in names) and any("МСП қамрови" in n for n in names)
     assert (await legal.get("/api/v1/stats/topics/cov/agent-export", params=P)).status_code == 403
+
+
+async def test_cov_levels_prev_and_kpi_prefs(world, client_factory, sessionmaker):
+    """Qamrov ierarxiyasi: viloyat / tuman / MFY / obyekt qatorlarida prev (o'tgan davr) — KPI kartalari o'zgarishi uchun;
+    agent jadvallarida mahalla id; KPI tanlovi — har foydalanuvchiga, har tabga alohida."""
+    admin, a, mid, msp = await _data(world, client_factory, sessionmaker)
+    nxt = {"period": "range", "from": (TUE + timedelta(days=1)).isoformat(), "to": (TUE + timedelta(days=2)).isoformat()}
+    d = (await admin.get("/api/v1/stats/topics/cov", params=nxt)).json()  # o'tgan davr — MON..TUE
+    row = next(x for x in d["districts"] if x["district_id"] == a)
+    assert row["prev"]["c_passed"] == 2 and row["prev"]["msp_done"] == 1
+    assert d["regions"][0]["prev"]["c_pct"] == 100.0
+    s = (await admin.get("/api/v1/stats/topics/cov/drill", params={**nxt, "district_id": a})).json()
+    assert all("prev" in r for r in s["rows"])
+    s = (await admin.get("/api/v1/stats/topics/cov/drill", params={**P, "district_id": a})).json()
+    m = next(r for r in s["rows"] if r["user_id"] == mid)
+    assert m["values"]["cp2"] is not None and m["prev"]["c_passed"] in (0, None)
+    o = next(r for r in (await admin.get("/api/v1/stats/topics/cov/drill", params={**P, "district_id": a, "sub": "msp"})).json()["rows"]
+             if r["user_id"] == msp)
+    assert set(o["prev"]) == set(o["values"])
+    # agent jadvallari: mahalla id (mahalla tanlansa KPI shu mahallaga o'tadi)
+    g = (await admin.get("/api/v1/stats/topics/cov/agent/mfy", params={"district_id": a, "month": MON.strftime("%Y-%m")})).json()
+    assert any(r["mahalla"] and r["mahalla"]["id"] == mid for b in g["hourly"] for r in b["rows"])
+    w = (await admin.get("/api/v1/stats/topics/cov/agent/mfy", params={"district_id": a, "month": MON.strftime("%Y-%m"),
+                                                                       "sheet": g["sheets"][1]["key"]})).json()
+    assert w["week"]["rows"][0]["id"] == mid
+
+    # KPI tanlovi
+    assert (await admin.get("/api/v1/stats/topics")).json()["cov_kpis"] == {}
+    r = await admin.put("/api/v1/stats/topics/kpis", json={"sub": "mfy", "keys": ["c_pct", "cp2", "c_out"]})
+    assert r.status_code == 200, r.text
+    r = await admin.put("/api/v1/stats/topics/kpis", json={"sub": "msp", "keys": ["msp_pct"]})
+    assert r.json()["cov_kpis"] == {"mfy": ["c_pct", "cp2", "c_out"], "msp": ["msp_pct"]}
+    for bad in ({"sub": "mfy", "keys": ["msp_pct"]}, {"sub": "msp", "keys": ["kon_pct"]}, {"sub": "kon", "keys": ["kon_pct", "kon_pct"]},
+                {"sub": "mfy", "keys": ["cp9"]}):
+        assert (await admin.put("/api/v1/stats/topics/kpis", json=bad)).status_code == 422, bad
+    assert (await admin.put("/api/v1/stats/topics/kpis", json={"sub": "x", "keys": []})).status_code == 422
+    other = await client_factory("manager")
+    assert (await other.get("/api/v1/stats/topics")).json()["cov_kpis"] == {}
+    legal = await client_factory("legal")
+    assert (await legal.put("/api/v1/stats/topics/kpis", json={"sub": "mfy", "keys": []})).status_code == 403

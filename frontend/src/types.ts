@@ -543,8 +543,10 @@ export type StatPeriod3 = "today" | "week" | "month" | "year" | "range";
 export type StatUnit = "cnt" | "pct" | "som" | "day" | "n1" | "km" | "l" | "dur" | "kmh";
 export interface StatKpi { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }
 export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[]; cur: number[]; prev: (number | null)[] }
-export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>; trend: number[] }
-export interface StatRegionRow { region_id: number; name: string; districts: number; values: Record<string, number | null>; trend: number[] }
+export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>;
+  prev?: Record<string, number | null>; trend: number[] }
+export interface StatRegionRow { region_id: number; name: string; districts: number; values: Record<string, number | null>;
+  prev?: Record<string, number | null>; trend: number[] }
 /** B4: Tuman × OKED — katak [reestrda, imzolangan, jarayonda]. */
 export interface StatOkedTRow { kind: "district" | "region" | "total"; id?: number; region_id?: number; name: string; has_reg: boolean;
   cells: Record<string, [number, number, number]> }
@@ -565,18 +567,22 @@ export interface StatOked { total: number; contracted: number; in_process?: numb
 export interface StatUncovered { total: number; limit: number; rows: { id: number; district: string; stir: string; name: string; oked: string | null;
   sector: number | null; address: string | null; phone: string | null; director: string | null; employees: number | null; in_process?: boolean }[] }
 export interface StatStaffRow { user_id: number; name: string; role: string | null; model?: string | null; values: Record<string, number | null>;
+  prev?: Record<string, number | null>;
   week?: string | null; left_ids?: string; fast_ids?: string; last?: string | null }
 export type StatRecord = Record<string, string | number | boolean | null | { since: string | null; days: number | null } | unknown[]>;
 export type StatCovSub = "mfy" | "msp" | "kon";
+/** Statistika: ochiq mavzular, rol ko'rinishlari va Qamrov KPI tanlovi (users.prefs) */
+export interface StatOverview { topics: { key: StatTopic; ready: boolean }[]; roles: { key: StatTopic; ready: boolean }[];
+  cov_kpis?: Partial<Record<StatCovSub, string[]>> }
 /** S6a: MFY qamrovi — agent Excel varaqlari brauzerda (ulushlar 0..1) */
 export type AgCell = { v: number } | { same: true } | null;
 export interface AgHourlyRow { first_in: string | null; inside_s: number | null;
   vehicle: { n: number; plate: string; linked: boolean; outside_s: number | null; span: number } | null;
-  mahalla: { name: string; yesterday: number | null; cps: AgCell[]; day: number | null; span: number } | null }
+  mahalla: { id: number; name: string; yesterday: number | null; cps: AgCell[]; day: number | null; span: number } | null }
 export interface AgHourlyBlock { day: string; wd: string; computed_at: string | null; final: boolean; workday: string; mahallas: number;
   rows: AgHourlyRow[]; total: { cps: (number | null)[]; day: number | null; yesterday: number | null; outside_s: number | null; inside_s: number | null } }
 export interface AgWeek { key: string; label: string; from: string; to: string; days: { date: string; wd: string }[];
-  rows: { n: number; name: string; jami: number; cov: number; unc: number; fast: number; pct: number | null; days: AgCell[];
+  rows: { n: number; id: number; name: string; jami: number; cov: number; unc: number; fast: number; pct: number | null; days: AgCell[];
     fast_ids: string | null; unc_ids: string | null }[];
   total: { jami: number; cov: number; unc: number; fast: number; pct: number | null; days: (number | null)[] } }
 export interface AgMfy { district_id: number; month: string; day: string; sheets: { key: string; label: string }[]; sheet: string;

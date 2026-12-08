@@ -864,8 +864,31 @@ def _ordered(keys: list[str], order: object) -> list[str]:
 async def overview(user: User) -> dict:
     from app.services.stats_roles import READY as RV
     p = _prefs(user)
+    ck = p.get(COV_KPIS)
     return {"topics": [{"key": t, "ready": t in READY} for t in _ordered(topics_for(user), p.get("stats_topics"))], "periods": list(PERIODS),
-            "roles": [{"key": v, "ready": v in RV} for v in _ordered(views_for(user), p.get("stats_roles"))]}
+            "roles": [{"key": v, "ready": v in RV} for v in _ordered(views_for(user), p.get("stats_roles"))],
+            "cov_kpis": {k: v for k, v in ck.items() if k in COV_SUBS and isinstance(v, list)} if isinstance(ck, dict) else {}}
+
+
+COV_KPIS, COV_SUBS, COV_KPI_MAX = "stats_cov_kpis", ("mfy", "msp", "kon"), 8
+
+
+async def set_cov_kpis(db: AsyncSession, user: User, sub: str, keys: list[str]) -> dict:
+    """Qamrov: jadval ustunlaridan tepaga chiqarilgan KPI kartalari — har foydalanuvchiga, har tabga (mfy / msp / kon) alohida."""
+    from app.services import stats_cov
+    _check(user, "cov")
+    if sub not in COV_SUBS:
+        raise invalid("bad_sub", "sub: mfy, msp, kon")
+    ncp = len((await cov_settings.get(db))["checkpoints"])
+    allowed = [k for k, _, _ in stats_cov.kpis_keys(ncp) if (k.startswith(f"{sub}_") if sub != "mfy" else not k.startswith(stats_cov.KINDS))]
+    if len(keys) > COV_KPI_MAX or len(set(keys)) != len(keys) or any(k not in allowed for k in keys):
+        raise invalid("bad_kpi", "Noma'lum, takroriy yoki ko'p KPI")
+    p = _prefs(user)
+    ck = p.get(COV_KPIS) if isinstance(p.get(COV_KPIS), dict) else {}
+    p[COV_KPIS] = ck | {sub: keys}
+    user.prefs = json.dumps(p)
+    await db.commit()
+    return await overview(user)
 
 
 async def set_order(db: AsyncSession, user: User, kind: str, keys: list[str]) -> dict:

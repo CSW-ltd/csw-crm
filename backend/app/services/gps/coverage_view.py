@@ -282,7 +282,7 @@ async def weeks_data(db: AsyncSession, district_id: int, day: date) -> dict:
             cov &= jami
             unc = [i for i in jami if i not in cov]
             fast_unc = [i for i in unc if i in fast]
-            rows.append({"n": nn, "name": names.get(k, f"#{k}"), "jami": len(jami), "cov": len(cov), "unc": len(unc),
+            rows.append({"n": nn, "id": k, "name": names.get(k, f"#{k}"), "jami": len(jami), "cov": len(cov), "unc": len(unc),
                          "fast": len(fast_unc), "pct": (len(jami) - len(unc)) / len(jami) if jami else None, "days": cells,
                          "fast_ids": label(fast_unc), "unc_ids": label(unc)})
         tj, tu = sum(x["jami"] for x in rows), sum(x["unc"] for x in rows)
@@ -321,7 +321,7 @@ def hourly_table(h: dict) -> dict:
                 vrow["span"] += 1
             if g["mahalla_id"] != prev_k:
                 jj = g["total"]
-                m = {"name": g["name"], "yesterday": None, "cps": [None] * n, "day": None, "span": 1}
+                m = {"id": g["mahalla_id"], "name": g["name"], "yesterday": None, "cps": [None] * n, "day": None, "span": 1}
                 if g["end"] is not None:
                     for q, cp in enumerate(g["checkpoints"]):
                         if cp is not None:
