@@ -2658,9 +2658,7 @@ export const MESSAGES = {
   gr_map_hint: ["Mahallani bosib mashina tanlang. Chip'larni jadvaldagi mashina qatoriga sudrab tashlash ham mumkin.", "Нажмите на махаллю и выберите машину. Чипы можно перетаскивать на строку машины.", "Click a mahalla to pick a vehicle. Chips can also be dragged onto a vehicle row."],
   gr_drop_mfy: ["MFY faqat jismoniy xizmatdagi mashinaga biriktiriladi", "МФЙ закрепляется только за машиной физ. лиц", "MFY can only go to an individual-service vehicle"],
   gr_drop_obj: ["Obyekt faqat ishga chiqadigan mashinaga biriktiriladi", "Объект закрепляется только за работающей машиной", "Objects can only go to a working vehicle"],
-  bk_m_month_hint: ["Har hafta — haftalik varaq ustunlari; «Ой якуни» — oxirgi hisoblangan hafta", "Каждая неделя — столбцы недельного листа; «Итог месяца» — последняя рассчитанная неделя", "Each week — weekly sheet columns; month result — last computed week"],
-  bk_m_notyet: ["hisoblanmagan", "не рассчитана", "not computed"],
-  bk_m_ids_week: ["Tayoqcha raqamlari — hafta:", "Номера тайокча — неделя:", "Stick numbers — week:"],
+  bk_m_wk_sum: ["{n} ta MFY", "{n} МФЙ", "{n} MFY"],
   // backend xato kodlari
   err_single_template: ["Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi", "Шаблон единый по республике — шаблон области не создаётся", "Template is nationwide — regional templates are not created"],
   err_template_archived: ["Arxivdagi shablon tahrirlanmaydi", "Шаблон в архиве не редактируется", "Archived template cannot be edited"],
