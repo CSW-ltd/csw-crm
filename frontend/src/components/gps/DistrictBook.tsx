@@ -13,7 +13,7 @@ import { Pct, XTable, XTd, XTh } from "@/components/XTable";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import { AgentMfy } from "@/pages/admin/stats/AgentMfy";
+import { BookHourly, BookMfy } from "./BookMfy";
 import type { BookGroups, BookMatrix, BookObjCell, BookObjects, BookRow, CoverageMahalla, ObjectStatus, StickStatus } from "@/types";
 import { GroupsGrid } from "./BookTex";
 import { BookPeriodBar, useBookPeriod } from "./bookPeriod";
@@ -22,7 +22,7 @@ import { useStatFmt } from "./statFmt";
 
 const CoverageMap = lazy(() => import("@/components/CoverageMap"));  // Leaflet — alohida bo'lak
 
-type Tab3 = "mfy" | "msp" | "kon" | "groups";
+type Tab3 = "mfy" | "msp" | "kon" | "groups" | "hourly";
 type Sel = { t: "mah"; id: number; name: string } | { t: "obj"; kind: "msp" | "kon"; row: number; day: number | null } | null;
 const dm = (s: string) => s.slice(8, 10) + "." + s.slice(5, 7);
 const dmy = (s: string) => s.split("-").reverse().join(".");
@@ -55,7 +55,7 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { distri
 
   // tablar ma'lumoti
   const [objs, setObjs] = useState<BookObjects | null>(null);
-  useEffect(() => { setSel(null); }, [qk, tab, district]);
+  useEffect(() => { setSel(keepSel); setKeepSel(null); }, [qk, tab, district]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gk, setGk] = useState<"msp" | "kon">("msp");
   const [grp, setGrp] = useState<BookGroups | null>(null);
   useEffect(() => {
@@ -65,9 +65,15 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { distri
   const [exporting, setExporting] = useState(false);
   const doExport = async () => {
     setExporting(true);
-    try { await gpsApi.objectsExport(tab === "kon" || (tab === "groups" && gk === "kon") ? "kon" : "msp", lastDay, district); }
+    try {
+      await (tab === "mfy" || tab === "hourly" ? gpsApi.coverageExport(lastDay, district)
+        : gpsApi.objectsExport(tab === "kon" || (tab === "groups" && gk === "kon") ? "kon" : "msp", lastDay, district));
+    }
     catch (e) { fail(e); } finally { setExporting(false); }
   };
+  const selMah = sel?.t === "mah" ? sel.id : null;
+  const pickMah = (id: number, n: string) => setSel(sel?.t === "mah" && sel.id === id ? null : { t: "mah", id, name: n });
+  const [keepSel, setKeepSel] = useState<Sel>(null);  // «Bugungi Соатлик →»: tab almashganda mahalla tanlovi saqlanadi
   const [mah, setMah] = useState<CoverageMahalla | null>(null);
   useEffect(() => {
     setMah(null);
@@ -94,21 +100,22 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { distri
     <Tabs value={tab} onChange={(_, v: Tab3) => setTab(v)} id="book-tabs" variant="scrollable" scrollButtons="auto"
       sx={{ flex: 1, minWidth: 0, "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
       <Tab value="mfy" label={t("st3_cov_mfy")} /><Tab value="msp" label="МСП" /><Tab value="kon" label={t("obj_kind_kon")} />
-      <Tab value="groups" label={t("bk_g_title")} />
+      <Tab value="groups" label={t("bk_g_title")} /><Tab value="hourly" label="Соатлик" />
     </Tabs>
-      {tab !== "mfy" && <Tooltip title={t("bk_xlsx_hint")}><span><Button size="small" variant="outlined" startIcon={<DownloadIcon />}
+      {<Tooltip title={t("bk_xlsx_hint")}><span><Button size="small" variant="outlined" startIcon={<DownloadIcon />}
         disabled={exporting} onClick={doExport} id="book-xlsx">{t("bk_xlsx")}</Button></span></Tooltip>}
     </Stack>
     <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: sel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
-        {tab === "mfy" ? <AgentMfy book district={district} districtName={name} months={[mfyMonth]} sheet0={mode === "week" ? ws : "hourly"}
-          sel={sel?.t === "mah" ? sel.id : null} onPick={(id, n) => setSel(sel?.t === "mah" && sel.id === id ? null : { t: "mah", id, name: n })} />
+        {tab === "mfy" ? <BookMfy district={district} month={mfyMonth} week={mode === "week" ? ws : null} sel={selMah} onPick={pickMah} />
+          : tab === "hourly" ? <BookHourly district={district} name={name} month={mfyMonth} sel={selMah} onPick={pickMah} />
           : tab === "groups" ? <GroupsGrid d={grp} kind={gk} setKind={setGk} />
           : !objs ? <CircularProgress size={24} />
           : <ObjGrid d={objs} sel={sel?.t === "obj" ? sel : null} onSel={(row, day) => setSel({ t: "obj", kind: tab, row, day })} />}
       </Paper>
       {sel && <SidePanel onClose={() => setSel(null)} title={sel.t === "mah" ? sel.name : objs?.rows[sel.row]?.name ?? ""}>
-        {sel.t === "mah" ? <MahPanel m={mah} onOpenVehicle={onOpenVehicle} />
+        {sel.t === "mah" ? <MahPanel m={mah} onOpenVehicle={onOpenVehicle}
+          onHourly={tab === "hourly" ? undefined : () => { setKeepSel(sel); setTab("hourly"); }} />
           : objs && <ObjPanel d={objs} row={sel.row} day={sel.day} />}
       </SidePanel>}
     </Box>
@@ -126,7 +133,7 @@ function SidePanel({ title, onClose, children }: { title: string; onClose: () =>
 }
 
 /** Mahalla: biriktirilgan mashinalar, tayoqchalar holati, qamrab olinmaganlar, 14 kunlik kunlik qamrov %. */
-function MahPanel({ m, onOpenVehicle }: { m: CoverageMahalla | null; onOpenVehicle?: (id: number) => void }) {
+function MahPanel({ m, onOpenVehicle, onHourly }: { m: CoverageMahalla | null; onOpenVehicle?: (id: number) => void; onHourly?: () => void }) {
   const { t } = useI18n();
   const [map, setMap] = useState(false);
   if (!m) return <CircularProgress size={22} />;
@@ -152,6 +159,17 @@ function MahPanel({ m, onOpenVehicle }: { m: CoverageMahalla | null; onOpenVehic
       <Chip size="small" sx={{ color: "#8e24aa", borderColor: "#8e24aa" }} variant="outlined" label={`${t("bk_p_fast")} ${m.counts.tez}`} />
       <Chip size="small" variant="outlined" label={`${t("bk_p_total")} ${m.total}`} />
     </Stack>
+    {m.total > 0 && <Box id="book-stick-bar">
+      <Box sx={{ display: "flex", height: 12, borderRadius: 1, overflow: "hidden", bgcolor: "action.hover" }}>
+        {([[m.counts.ok + m.counts.prev, "#2e7d32"], [m.counts.yoq, "#d32f2f"], [m.counts.tez, "#8e24aa"]] as [number, string][]).map(([n, c], i) => n > 0 &&
+          <Box key={i} sx={{ width: `${(100 * n) / m.total}%`, bgcolor: c, backgroundImage: i === 2 ? "repeating-linear-gradient(90deg, transparent 0 4px, rgba(255,255,255,.55) 4px 6px)" : undefined }} />)}
+      </Box>
+      <Stack direction="row" spacing={1.5} sx={{ fontSize: 11.5, color: "text.secondary", mt: 0.5 }}>
+        <span><Box component="i" sx={{ display: "inline-block", width: 10, height: 3, bgcolor: "#2e7d32", mr: 0.5, verticalAlign: "middle" }} />{t("bk_p_ok")}</span>
+        <span><Box component="i" sx={{ display: "inline-block", width: 10, height: 3, bgcolor: "#d32f2f", mr: 0.5, verticalAlign: "middle" }} />{t("bk_p_left")}</span>
+        <span><Box component="i" sx={{ display: "inline-block", width: 10, height: 0, borderTop: "3px dotted #8e24aa", mr: 0.5, verticalAlign: "middle" }} />{t("bk_p_fast")}</span>
+      </Stack>
+    </Box>}
     <Box>
       <Typography variant="caption" color="text.secondary">{t("bk_p_unc", { n: unc.length })}</Typography>
       <Typography variant="body2" sx={{ fontFamily: "ui-monospace, monospace" }} id="book-unc">{unc.map((s) => s.name).join(", ") || "—"}</Typography>
@@ -167,6 +185,7 @@ function MahPanel({ m, onOpenVehicle }: { m: CoverageMahalla | null; onOpenVehic
       <Stack direction="row" justifyContent="space-between" sx={{ fontSize: 11, color: "text.secondary" }}>
         <span>{m.history[0] && dm(m.history[0].day)}</span><span>{m.history.length > 0 && dm(m.history[m.history.length - 1].day)}</span></Stack>
     </Box>
+    {onHourly && <Link component="button" onClick={onHourly} sx={{ alignSelf: "flex-start", fontWeight: 600 }} id="book-to-hourly">{t("bk_p_hourly")} →</Link>}
   </Stack>;
 }
 
