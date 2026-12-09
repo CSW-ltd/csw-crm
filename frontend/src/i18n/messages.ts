@@ -2610,6 +2610,8 @@ export const MESSAGES = {
   bk_t_shift_line: ["Smena chizig'i", "Линия смены", "Shift line"],
   bk_p_hourly: ["Bugungi «Соатлик»", "Сегодняшний «Почасовой»", "Today's hourly sheet"],
   bk_m_missing: ["Bu hafta uchun MFY qamrovi hali hisoblanmagan", "Охват МФЙ за эту неделю ещё не рассчитан", "MFY coverage for this week is not computed yet"],
+  bk_m_week: ["Haftalik", "Недельный", "Weekly"],
+  bk_m_hourly: ["Soatlik", "Почасовой", "Hourly"],
   // backend xato kodlari
   err_single_template: ["Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi", "Шаблон единый по республике — шаблон области не создаётся", "Template is nationwide — regional templates are not created"],
   err_template_archived: ["Arxivdagi shablon tahrirlanmaydi", "Шаблон в архиве не редактируется", "Archived template cannot be edited"],

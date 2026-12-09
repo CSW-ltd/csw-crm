@@ -3,7 +3,7 @@
  * МСП · Konteyner (obyekt × kun) · Guruhlar tekshiruvi; o'ng panel — tanlangan mahalla / obyekt / katak, KPI shu tanlovga o'tadi.
  * Texnika — alohida panel (TexBook). onOpenVehicle — dispatch jonli xaritasi. */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Link, Paper, Stack, Tab, Tabs,  Tooltip, Typography } from "@mui/material";
+import { Box, Breadcrumbs, ToggleButton, ToggleButtonGroup, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Link, Paper, Stack, Tab, Tabs,  Tooltip, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import DownloadIcon from "@mui/icons-material/Download";
 import MapIcon from "@mui/icons-material/Map";
@@ -22,7 +22,7 @@ import { useStatFmt } from "./statFmt";
 
 const CoverageMap = lazy(() => import("@/components/CoverageMap"));  // Leaflet — alohida bo'lak
 
-type Tab3 = "mfy" | "msp" | "kon" | "groups" | "hourly";
+type Tab3 = "mfy" | "msp" | "kon" | "groups";
 type Sel = { t: "mah"; id: number; name: string } | { t: "obj"; kind: "msp" | "kon"; row: number; day: number | null } | null;
 const dm = (s: string) => s.slice(8, 10) + "." + s.slice(5, 7);
 const dmy = (s: string) => s.split("-").reverse().join(".");
@@ -55,7 +55,7 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { distri
 
   // tablar ma'lumoti
   const [objs, setObjs] = useState<BookObjects | null>(null);
-  useEffect(() => { setSel(keepSel); setKeepSel(null); }, [qk, tab, district]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSel(null); }, [qk, tab, district]);
   const [gk, setGk] = useState<"msp" | "kon">("msp");
   const [grp, setGrp] = useState<BookGroups | null>(null);
   useEffect(() => {
@@ -66,14 +66,14 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { distri
   const doExport = async () => {
     setExporting(true);
     try {
-      await (tab === "mfy" || tab === "hourly" ? gpsApi.coverageExport(lastDay, district)
+      await (tab === "mfy" ? gpsApi.coverageExport(lastDay, district)
         : gpsApi.objectsExport(tab === "kon" || (tab === "groups" && gk === "kon") ? "kon" : "msp", lastDay, district));
     }
     catch (e) { fail(e); } finally { setExporting(false); }
   };
   const selMah = sel?.t === "mah" ? sel.id : null;
   const pickMah = (id: number, n: string) => setSel(sel?.t === "mah" && sel.id === id ? null : { t: "mah", id, name: n });
-  const [keepSel, setKeepSel] = useState<Sel>(null);  // «Bugungi Соатлик →»: tab almashganda mahalla tanlovi saqlanadi
+  const [mfyView, setMfyView] = useState<"week" | "hourly">("week");
   const [mah, setMah] = useState<CoverageMahalla | null>(null);
   useEffect(() => {
     setMah(null);
@@ -100,22 +100,28 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { distri
     <Tabs value={tab} onChange={(_, v: Tab3) => setTab(v)} id="book-tabs" variant="scrollable" scrollButtons="auto"
       sx={{ flex: 1, minWidth: 0, "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
       <Tab value="mfy" label={t("st3_cov_mfy")} /><Tab value="msp" label="МСП" /><Tab value="kon" label={t("obj_kind_kon")} />
-      <Tab value="groups" label={t("bk_g_title")} /><Tab value="hourly" label="Соатлик" />
+      <Tab value="groups" label={t("bk_g_title")} />
     </Tabs>
       {<Tooltip title={t("bk_xlsx_hint")}><span><Button size="small" variant="outlined" startIcon={<DownloadIcon />}
         disabled={exporting} onClick={doExport} id="book-xlsx">{t("bk_xlsx")}</Button></span></Tooltip>}
     </Stack>
     <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: sel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
-        {tab === "mfy" ? <BookMfy district={district} month={mfyMonth} week={mode === "week" ? ws : null} sel={selMah} onPick={pickMah} />
-          : tab === "hourly" ? <BookHourly district={district} name={name} month={mfyMonth} sel={selMah} onPick={pickMah} />
+        {/* MFY qamrovi: Haftalik (agent haftalik varag'i) | Soatlik (qamrovning soatlik o'zgarishi — «Соатлик» varag'i) */}
+        {tab === "mfy" ? <Stack spacing={1.5}>
+          <ToggleButtonGroup size="small" exclusive value={mfyView} onChange={(_, v) => v && setMfyView(v)} id="book-mfy-view" sx={{ alignSelf: "flex-start" }}>
+            <ToggleButton value="week" sx={{ px: 2 }}>{t("bk_m_week")}</ToggleButton><ToggleButton value="hourly" sx={{ px: 2 }}>{t("bk_m_hourly")}</ToggleButton>
+          </ToggleButtonGroup>
+          {mfyView === "week" ? <BookMfy district={district} month={mfyMonth} week={mode === "week" ? ws : null} sel={selMah} onPick={pickMah} />
+            : <BookHourly district={district} name={name} month={mfyMonth} sel={selMah} onPick={pickMah} />}
+        </Stack>
           : tab === "groups" ? <GroupsGrid d={grp} kind={gk} setKind={setGk} />
           : !objs ? <CircularProgress size={24} />
           : <ObjGrid d={objs} sel={sel?.t === "obj" ? sel : null} onSel={(row, day) => setSel({ t: "obj", kind: tab, row, day })} />}
       </Paper>
       {sel && <SidePanel onClose={() => setSel(null)} title={sel.t === "mah" ? sel.name : objs?.rows[sel.row]?.name ?? ""}>
         {sel.t === "mah" ? <MahPanel m={mah} onOpenVehicle={onOpenVehicle}
-          onHourly={tab === "hourly" ? undefined : () => { setKeepSel(sel); setTab("hourly"); }} />
+          onHourly={mfyView === "hourly" ? undefined : () => setMfyView("hourly")} />
           : objs && <ObjPanel d={objs} row={sel.row} day={sel.day} />}
       </SidePanel>}
     </Box>
