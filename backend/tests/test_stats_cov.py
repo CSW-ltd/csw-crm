@@ -227,7 +227,8 @@ async def test_book_tex_and_groups(world, client_factory, sessionmaker):
     assert r[v1]["values"]["km"] == 100 and r[v1]["values"]["poligon"] == 4
     assert x["day_total"][0] == {"km": 100, "went": 1, "computed": True}
     m = (await gps.get("/api/v1/gps/book/matrix", params={**p, "district_id": a})).json()["districts"][0]["values"]
-    assert x["kpi"]["went_avg"] == m["went_avg"] and x["kpi"]["stuck"] == m["stuck"] and x["kpi"]["km"] == 100
+    assert x["kpi"]["went_avg"] == m["went_avg"] and x["kpi"]["stuck"] == m["stuck"] and x["kpi"]["km"] == 100 == m["km"]
+    assert m["poligon"] == 4 and m["nogps"] == x["kpi"]["nogps"]
     t = (await admin.get(f"/api/v1/gps/book/{a}/tex/{v1}", params={"day": d1.isoformat()})).json()
     assert t["row"]["plate"] == "60 101 AB" and t["row"]["went"] and t["row"]["v"]["probeg"] == 100
     assert (await legal.get(f"/api/v1/gps/book/{a}/tex", params=p)).status_code == 403

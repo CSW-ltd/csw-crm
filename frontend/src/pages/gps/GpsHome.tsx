@@ -3,6 +3,7 @@ import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu
 import { SideNav, type SideNavItem } from "@/components/SideNav";
 import AlertsIcon from "@mui/icons-material/NotificationsActive";
 import CoverageIcon from "@mui/icons-material/Insights";
+import TruckIcon from "@mui/icons-material/LocalShipping";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
 import RedIcon from "@mui/icons-material/AssignmentLate";
@@ -21,6 +22,7 @@ import { LiveTab } from "./LiveTab";
 import { ScheduleSection } from "./ScheduleSection";
 import { CovBook } from "@/components/gps/CovBook";
 import { DistrictBook } from "@/components/gps/DistrictBook";
+import { TexBook, TexDistricts } from "@/components/gps/TexBook";
 import { LocationsTab } from "./LocationsTab";
 import { SitesTab } from "./SitesTab";
 import { errorCode, errorMessage } from "@/api/client";
@@ -43,7 +45,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "book" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "book" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W2b: «Qamrov» — bitta kitob (MFY, МСП, konteyner, texnika, guruhlar); 2+ tumanli xodimda avval matritsa
@@ -52,6 +54,7 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "red", label: "gps_tab_red", icon: <RedIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "yellow", label: "gps_tab_yellow", icon: <YellowIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "schedule", label: "gps_tab_schedule", icon: <ScheduleIcon fontSize="small" />, group: "nav_g_plans" },
+  { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" />, group: "nav_g_plans" },  // Qamrovdan alohida panel
   { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, group: "nav_g_map" },
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
   { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" />, group: "nav_g_map" },
@@ -221,10 +224,17 @@ export function GpsHome() {
         ))}
       </Stack>}
 
+      {/* Texnika — alohida panel: barcha tumanlar — tumanlar ro'yxati, tuman — mashina × kun (turib qolgan sana — faqat GPS xodimi) */}
+      {tab === "tex" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}>
+        {sel === "all" ? <TexDistricts onDistrict={(id) => setPicked(id)} />
+          : <TexBook key={sel} district={sel} name={dName(sel)} canEdit={user?.role === "gps"}
+            crumbs={many ? [{ label: t("tex_title"), onClick: () => setPicked("all") }] : []}
+            onOpenVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} />}
+      </Box>}
       {/* W2b: kitob — 2+ tumanli xodim: «Barcha tumanlarim» → matritsa, tuman tanlansa (yuqorida yoki matritsada) — kitob; bitta tumanli — darhol kitob */}
       {tab === "book" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}>
         {sel === "all" ? <CovBook onDistrict={(id) => setPicked(id)} />
-          : <DistrictBook key={sel} district={sel} name={dName(sel)} canEdit={user?.role === "gps"}
+          : <DistrictBook key={sel} district={sel} name={dName(sel)}
             crumbs={many ? [{ label: t("bk_title"), onClick: () => setPicked("all") }] : []}
             onOpenVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} />}
       </Box>}

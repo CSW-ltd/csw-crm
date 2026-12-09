@@ -19,6 +19,7 @@ import { Card, LineChart, StackBars } from "@/components/gps/charts";
 import { useStatFmt, type Fmt } from "@/components/gps/statFmt";
 import { CovBook } from "@/components/gps/CovBook";
 import { DistrictBook } from "@/components/gps/DistrictBook";
+import { TexBook } from "@/components/gps/TexBook";
 import { PeriodFilter, usePeriod } from "@/components/PeriodFilter";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -169,7 +170,7 @@ export function StatsTab(ref: RefData) {
 
   useEffect(() => {
     if (!drill.d || !ready) { setDrillData(null); return; }
-    if (topic === "cov") { setDrillData(null); return; }  // W2: tuman kitobi o'z ma'lumotini o'zi oladi (components/gps/DistrictBook)
+    if (topic === "cov" || topic === "tex") { setDrillData(null); return; }  // qamrov kitobi va Texnika paneli (components/gps) ma'lumotini o'zi oladi
     setDrillData(null);
     topicsApi.drill(topic, { ...q, district_id: drill.d.district_id, ...(drill.s ? { staff_id: drill.s.user_id } : {}) })
       .then(setDrillData).catch(fail);
@@ -295,7 +296,12 @@ export function StatsTab(ref: RefData) {
         </Stack>
         {/* S8b: Shartnomalar — ish paneli (toifalar va jadval) tepada, ostida grafiklar va OKED qamrovi; davr va tuman — tepadagi filtr */}
         {topic === "ctr" && <Box sx={{ mb: 2 }}><ContractsPanel districts={allDistricts} ext={{ params: per.params, district }} /></Box>}
-        {topic !== "cov" && topic !== "ctr" && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+        {/* Texnika: tuman tanlansa — dispatch «Texnika» bo'limi bilan bir xil panel (components/gps/TexBook), davr — tepadagi filtr */}
+        {topic === "tex" && drill.d && <Box sx={{ mb: 2 }}><TexBook key={drill.d.district_id} district={drill.d.district_id} name={drill.d.name}
+          params={per.params} crumbs={[{ label: t("st3_all_districts"), onClick: () => { setDistrict(""); setDrill({ r: null, d: null, s: null }); } },
+            ...data.regions.filter((r) => r.region_id === (drill.d!.region_id ?? drill.r?.region_id)).map((r) => ({ label: r.name,
+              onClick: () => { if (district !== "") { setDistrict(""); setPendingRegion(r.region_id); } else setDrill({ r, d: null, s: null }); } }))]} /></Box>}
+        {topic !== "cov" && topic !== "ctr" && !(topic === "tex" && drill.d) && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
           <DrillTable topic={topic} data={data} drill={drill} setDrill={setDrill} drillData={drillData} sortKey={sortKey} fmt={fmt}
             sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }}
             onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />

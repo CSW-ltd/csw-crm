@@ -20,7 +20,7 @@ from app.models.enums import Role
 COLS = (("c_pct", "pct", True), ("c_day", "pct", True), ("c_left", "cnt", False), ("msp_pct", "pct", True), ("kon_pct", "pct", True),
         ("went_avg", "n1", True), ("fleet", "n1", True), ("stuck", "cnt", False))
 COV_KEYS = ("c_pct", "c_day", "c_left", "msp_pct", "kon_pct")
-TEX_KEYS = ("went_avg", "stuck")
+TEX_KEYS = ("went_avg", "stuck", "km", "poligon", "nogps")  # km / poligon / nogps — Texnika paneli tumanlar ro'yxati uchun (KPI ustuni emas)
 ROLES = (Role.admin, Role.manager, Role.gps)
 PREF = "matrix"
 
