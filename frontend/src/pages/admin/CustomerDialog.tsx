@@ -13,7 +13,8 @@ import { LocationChip, MissingChips } from "./CustomersTab";
 import { StatusChip } from "./ContractWizard";
 import { fmtMoney } from "./CompaniesTab";
 
-const CONTRACT_TYPES: ContractType[] = ["per_trip", "by_volume", "monthly", "one_off"];
+// Oylik tur yopilgan (2026-12-09) — faqat 3 tur
+const CONTRACT_TYPES: ContractType[] = ["by_volume", "per_trip", "one_off"];
 type Card = { name: string; district_id: number | ""; stir: string; director: string; phone: string; address: string; activity_type: string };
 const today = () => new Date().toISOString().slice(0, 10);
 const inForce = (c: { is_active: boolean; valid_from: string; valid_to: string }) => c.is_active && c.valid_from <= today() && today() <= c.valid_to;
@@ -132,7 +133,7 @@ export function CustomerDialog({ id, districts, onClose, onChanged }: Props) {
             <Box>
               <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
                 <Typography variant="subtitle1" fontWeight={600}>{t("contracts")}</Typography>
-                {canContract && !contract && <Button sx={{ ml: "auto" }} onClick={() => setContract({ number: "", type: "monthly", signed_on: today(), price: null,
+                {canContract && !contract && <Button sx={{ ml: "auto" }} onClick={() => setContract({ number: "", type: "by_volume", signed_on: today(), price: null,
                   valid_from: today(), valid_to: `${new Date().getFullYear()}-12-31` })}>{t("add_contract")}</Button>}
               </Stack>
               {cust.contracts.length ? <Table size="small">

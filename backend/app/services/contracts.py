@@ -21,7 +21,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError, conflict, invalid, not_found
 from app.db.base import utcnow
 from app.models import Appeal, Contract, ContractEvent, ContractRequest, Customer, District, Provider, Site, User
-from app.models.enums import AppealStatus, ContractType, LocationStatus
+from app.models.enums import AppealStatus, CLOSED_CONTRACT_TYPES, ContractType, LocationStatus
 from app.services import access, billing, contract_tpl, sites, tariffs
 from app.services.geo import coords_error, geofence_error
 from app.services.billing import local_day
@@ -236,6 +236,9 @@ async def validate(db: AsyncSession, actor: User, body: ContractDraftIn, own_id:
             errs.append(_err("platform_id", "required"))
         if pid and (await db.execute(select(Contract.id).where(Contract.platform_id == pid, Contract.id != (own_id or -1)))).first():
             errs.append(_err("platform_id", "platform_id_taken"))
+    if body.type in CLOSED_CONTRACT_TYPES and (not own_id or (await db.execute(
+            select(Contract.type).where(Contract.id == own_id))).scalar_one_or_none() != body.type):
+        errs.append(_err("type", "type_closed"))  # oylik — faqat mavjud oylik shartnoma o'z turida tahrirlanadi
     if body.type == ContractType.by_volume and not (body.annual_volume and body.annual_volume > 0):
         errs.append(_err("annual_volume", "required"))
     if body.type == ContractType.per_trip and not body.annual_trips:

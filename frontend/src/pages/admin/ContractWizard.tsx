@@ -25,7 +25,8 @@ import { ExistingImport } from "./ExistingContracts";
 
 const PLATFORMS = ["didox", "hujjat", "soliq", "other"] as const;
 const MapEditor = lazy(() => import("@/components/MapEditor"));  // Leaflet — alohida bo'lak (faqat forma ochilganda yuklanadi)
-const TYPES: ContractType[] = ["by_volume", "per_trip", "monthly", "one_off"];
+// Oylik tur yopilgan (2026-12-09): yangi shartnomada 3 tur; mavjud oylik shartnoma o'z turini ko'rsatadi
+const TYPES: ContractType[] = ["by_volume", "per_trip", "one_off"];
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const yearEnd = () => `${todayIso().slice(0, 4)}-12-31`;
 const EMPTY_REQ: Requisites = { name: "", brand: "", kind: "legal", site_id: null, pinfl: "", stir: "", director: "", phone: "", legal_address: "", address: "", bank: "", mfo: "", account: "",
@@ -414,7 +415,7 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
           <Typography variant="subtitle2" color="text.secondary">{t("ctr_terms")}</Typography>
           <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(4, 1fr)" } }}>
             <TextField select size="small" name="type" label={t("contract_type")} value={form.type} onChange={(e) => set("type", e.target.value as ContractType)}>
-              {TYPES.map((x) => <MenuItem key={x} value={x}>{t(`ct_${x}` as MessageKey)}</MenuItem>)}
+              {(form.type === "monthly" ? [...TYPES, form.type] : TYPES).map((x) => <MenuItem key={x} value={x} disabled={x === "monthly"}>{t(`ct_${x}` as MessageKey)}</MenuItem>)}
             </TextField>
             {priceEditable
               ? <TextField size="small" name="price" type="number" label={`${t("ctr_price")} (${t("ctr_vat_incl")})`} value={form.price ?? ""} required

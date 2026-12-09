@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid, not_found
 from app.models import District, Region, Tariff, User
-from app.models.enums import ContractType, Role
+from app.models.enums import CLOSED_CONTRACT_TYPES, ContractType, Role
 from app.services import access, situation
 
 
@@ -115,6 +115,8 @@ async def set_price(db: AsyncSession, user: User, region_id: int | None, distric
                     note: str | None, ctype: ContractType = VOL, order_no: str | None = None, order_date: date | None = None) -> Tariff:
     if price <= 0:
         raise invalid("bad_price", "Narx musbat bo'lsin")
+    if ctype in CLOSED_CONTRACT_TYPES:
+        raise invalid("bad_contract_type", "Bu shartnoma turi yopilgan")
     order_no = (order_no or "").strip()
     if not order_no or order_date is None:
         raise invalid("order_required", "Ta'rif buyruq asosida: buyruq raqami va sanasi majburiy")

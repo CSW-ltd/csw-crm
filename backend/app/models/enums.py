@@ -52,6 +52,11 @@ class ContractType(str, Enum):
     one_off = "one_off"
 
 
+# Yangi shartnoma / ta'rif / importda tanlanmaydi (qaror 2026-12-09: turlar — hajm, reys, bir martalik);
+# mavjud oylik shartnomalar valid_to gacha avvalgidek hisoblanadi
+CLOSED_CONTRACT_TYPES = frozenset({ContractType.monthly})
+
+
 class WasteType(str, Enum):
     household = "household"
     construction = "construction"

@@ -18,7 +18,8 @@ import { fmtMoney } from "./CompaniesTab";
 
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 type Target = { region_id?: number; district_id?: number; name: string; current: number | null };
-export const TARIFF_TYPES: ContractType[] = ["by_volume", "per_trip", "monthly", "one_off"];
+// Oylik tur yopilgan (2026-12-09) — yangi ta'rif kiritilmaydi
+export const TARIFF_TYPES: ContractType[] = ["by_volume", "per_trip", "one_off"];
 
 /** Ta'riflar (QQS bilan), shartnoma turi bo'yicha (D2a): viloyat → tuman/shahar. Admin — hammasi va qulf (barcha turlarga);
  * manager — o'z tumanlari (qulflanmagan bo'lsa). */

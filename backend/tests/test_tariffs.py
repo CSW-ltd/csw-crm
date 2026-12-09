@@ -92,8 +92,11 @@ async def test_draft_lifecycle_and_rented(world, client_factory, sessionmaker):
     assert any(x["id"] == ct["id"] for x in drafts)
     assert (await legal.post(f"/api/v1/contracts/{ct['id']}/sign", data={"signed_on": str(T), "sign_method": "paper"})).json()["error"]["code"] == "contract_incomplete"
     # Narx — shu turdagi ta'rifdan (formadagi narx e'tiborga olinmaydi); oylik ta'rif yo'q — xato
-    chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check", json=body(cid, price=1, type="monthly"))).json()
+    chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check", json=body(cid, price=1, type="one_off"))).json()
     assert {"field": "price", "code": "no_tariff"} in chk["errors"]
+    # Oylik tur yopilgan (2026-12-09) — yangi shartnomada tanlanmaydi
+    chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check", json=body(cid, price=1, type="monthly"))).json()
+    assert {"field": "type", "code": "type_closed"} in chk["errors"]
     full = body(cid, price=1, requisites={**REQ, "cadastre": None, "is_rented": True})
     chk = (await legal.post(f"/api/v1/contracts/{ct['id']}/check", json=full)).json()
     assert chk["ok"] and chk["totals"]["price"] == 84000
@@ -114,7 +117,7 @@ async def test_existing_contract_full_data_and_accountant_approval(world, client
     legal, acc = await client_factory("legal"), await client_factory("buxgalter")
     cid = (await legal.post("/api/v1/customers", json={"name": "Eski MChJ", "district_id": world["districts"]["a"]})).json()["id"]
     meta = {"number": "721", "signed_on": "2026-03-02", "platform": "didox", "platform_id": "e0f94e10"}
-    full = body(cid, type="monthly", price=500000, valid_from="2026-03-01", valid_to="2026-12-31", existing=meta)
+    full = body(cid, type="one_off", price=500000, valid_from="2026-03-01", valid_to="2026-12-31", existing=meta)
     # Rekvizitlar yangi shartnoma bilan bir xil majburiy
     r = await legal.post("/api/v1/contracts/existing", json={**full, "requisites": {"name": "Eski MChJ", "stir": "12"}})
     assert r.json()["error"]["code"] == "contract_invalid"
@@ -145,7 +148,9 @@ async def test_existing_contract_full_data_and_accountant_approval(world, client
             R("Uchinchi MChJ", "301112225", "D", "IMP-4", "84000", "", "", "20208000900123456003"),
             R("Narxsiz MChJ", "301112226", "D", "IMP-5", "", "", "20", "20208000900123456004"),
             R("Sababsiz MChJ", "301112227", "D", "IMP-6", "75000", "", "20", "20208000900123456005"),
-            R("Eski narx MChJ", "301112228", "D", "IMP-7", "75000", "2025 yilgi shartnoma", "20", "20208000900123456006")]
+            R("Eski narx MChJ", "301112228", "D", "IMP-7", "75000", "2025 yilgi shartnoma", "20", "20208000900123456006"),
+            [*R("Oylik MChJ", "301112229", "D", "IMP-8", "300000", "", "", "20208000900123456007")[:13], "oylik",
+             *R("Oylik MChJ", "301112229", "D", "IMP-8", "300000", "", "", "20208000900123456007")[14:]]]
     for r_ in rows:
         ws.append(r_)
     buf = io.BytesIO(); wb.save(buf)
@@ -154,7 +159,7 @@ async def test_existing_contract_full_data_and_accountant_approval(world, client
     dry = (await up(True)).json()
     errs = {e["value"]: e["error"] for e in dry["errors"]}
     assert dry["ok"] == 2 and errs == {"IMP-2": "director_required", "IMP-3": "district_not_found", "IMP-4": "volume_required",
-                                       "IMP-5": "price_required", "IMP-6": "price_reason_required"}, dry
+                                       "IMP-5": "price_required", "IMP-6": "price_reason_required", "IMP-8": "type_closed"}, dry
     assert (await up(False)).json()["created"] == 2
     old = (await acc.get("/api/v1/contracts", params={"q": "IMP-7"})).json()["items"][0]
     assert old["price"] == 75000 and old["tariff_price"] == 84000 and old["price_reason"] == "2025 yilgi shartnoma"
@@ -356,14 +361,15 @@ async def test_tariff_per_contract_type(world, client_factory, sessionmaker):
     a = world["districts"]["a"]
     y0 = str(date(T.year - 1, 1, 1))
     assert (await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "price": 84000, "valid_from": y0})).json()["type"] == "by_volume"
-    for tp, p in (("per_trip", 150000), ("monthly", 300000), ("one_off", 500000)):
+    for tp, p in (("per_trip", 150000), ("one_off", 500000)):
         r = await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "type": tp, "price": p, "valid_from": y0})
         assert r.status_code == 201 and r.json()["type"] == tp
+    r = await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "type": "monthly", "price": 1, "valid_from": y0})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "bad_contract_type"  # oylik tur yopilgan
     await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": a, "type": "per_trip", "price": 160000, "valid_from": y0})
     price = lambda tp=None: legal.get("/api/v1/tariffs/price", params={"district_id": a} | ({"type": tp} if tp else {}))
     assert (await price()).json()["price"] == 84000
     assert (await price("per_trip")).json()["price"] == 160000  # tuman ta'rifi viloyatnikidan ustun — faqat o'z turida
-    assert (await price("monthly")).json()["price"] == 300000
     assert (await price("bad")).status_code == 422
     ov = (await admin.get("/api/v1/tariffs", params={"type": "per_trip"})).json()
     reg = next(x for x in ov["regions"] if x["region_id"] == ra)
@@ -410,7 +416,10 @@ async def test_billing_per_trip_and_monthly_use_type_tariff(world, client_factor
                                                                                     valid_from=T.replace(day=1)))
         await s.commit()
     assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 100_000
-    await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "region_id": ra, "type": "monthly", "price": 250000, "valid_from": str(T - timedelta(days=100))})
+    async with sessionmaker() as s:  # eski oylik ta'rif (tur yopilishidan oldin kiritilgan) — mavjud oylik shartnomalar hisoblanaveradi
+        from app.models import Tariff
+        s.add(Tariff(region_id=ra, type=ContractType.monthly, price=250000, valid_from=T - timedelta(days=100)))
+        await s.commit()
     assert row(await acc.get("/api/v1/accounting/companies"))["debit"] == 250000
 
 

@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, conflict, forbidden, invalid, not_found
 from app.models import Contract, Customer, CustomerContact, District, User
-from app.models.enums import LocationStatus, Role, SituationLevel
+from app.models.enums import CLOSED_CONTRACT_TYPES, LocationStatus, Role, SituationLevel
 from app.repositories import customers as repo
 from app.schemas import (
     ContactIn,
@@ -130,6 +130,8 @@ async def add_contract(db: AsyncSession, customer_id: int, body: ContractIn, act
     cust = await _load(db, customer_id, lock=True, actor=actor)
     if body.valid_to < body.valid_from:
         raise invalid("bad_dates", "Tugash sanasi boshlanish sanasidan oldin bo'lmasin")
+    if body.type in CLOSED_CONTRACT_TYPES:
+        raise invalid("bad_contract_type", "Bu shartnoma turi yopilgan")
     number = body.number.strip()
     if await repo.contract_by_number(db, number):
         raise conflict("contract_number_taken", "Bu raqamli shartnoma bor")

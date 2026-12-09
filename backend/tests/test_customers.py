@@ -109,8 +109,10 @@ async def test_card_editing_rules(world, client_factory):
     assert r.json()["error"]["code"] == "bad_phone"
     r = await legal.post(f"/api/v1/customers/{c['id']}/contacts", json={"name": "Hisobchi", "phone": "+998940000002"})
     assert r.status_code == 201 and len(r.json()["contacts"]) == 1
-    ct = {"number": "SH-2026/0001", "type": "monthly", "valid_from": str(date.today()), "valid_to": str(date.today())}
+    ct = {"number": "SH-2026/0001", "type": "per_trip", "valid_from": str(date.today()), "valid_to": str(date.today())}
     assert (await legal.post(f"/api/v1/customers/{c['id']}/contracts", json=ct)).json()["error"]["code"] == "contract_number_taken"
+    r = await legal.post(f"/api/v1/customers/{c['id']}/contracts", json={**ct, "number": "SH-M", "type": "monthly"})
+    assert r.json()["error"]["code"] == "bad_contract_type"  # oylik tur yopilgan
     bad = {**ct, "number": "SH-X", "valid_to": str(date.today() - timedelta(days=1))}
     assert (await legal.post(f"/api/v1/customers/{c['id']}/contracts", json=bad)).json()["error"]["code"] == "bad_dates"
 

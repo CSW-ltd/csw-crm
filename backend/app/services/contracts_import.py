@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import conflict, invalid, not_found
 from app.db.base import utcnow
 from app.models import Contract, ContractEvent, Customer, District, User
-from app.models.enums import ContractType, LocationStatus
+from app.models.enums import CLOSED_CONTRACT_TYPES, ContractType, LocationStatus
 from app.services import access, situation
 from app.services.geo import coords_error
 from app.services.tariffs import price_for
@@ -174,6 +174,8 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             err = "number_required"
         elif not ctype:
             err = "bad_type"
+        elif ctype in CLOSED_CONTRACT_TYPES:
+            err = "type_closed"
         elif not vf or not vt or not signed:
             err = "bad_date"
         elif ctype == ContractType.by_volume and not volume:
