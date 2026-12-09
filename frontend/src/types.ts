@@ -619,7 +619,8 @@ export interface AgWeek { key: string; label: string; from: string; to: string; 
     fast_ids: string | null; unc_ids: string | null }[];
   total: { jami: number; cov: number; unc: number; fast: number; pct: number | null; days: (number | null)[] } }
 export interface AgMfy { district_id: number; month: string; day: string; sheets: { key: string; label: string }[]; sheet: string;
-  vmax: number; checkpoints: string[]; workday: string; hourly?: AgHourlyBlock[]; week?: AgWeek }
+  vmax: number; checkpoints: string[]; workday: string; hourly?: AgHourlyBlock[]; week?: AgWeek;
+  /** K1: sheet=month — oyning barcha haftalik varaqlari (eng yangisi birinchi) */ weeks_all?: AgWeek[] }
 export interface StatDrill { level: "staff" | "records"; sub?: StatCovSub; rows: (StatStaffRow | StatRecord)[]; limit?: number }
 
 // --- Korxonalar reestri (S1c) ---

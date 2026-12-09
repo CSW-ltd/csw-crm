@@ -41,7 +41,7 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: 
   const fmt = useStatFmt();
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const per = useBookPeriod();
-  const { mode, ws, ym, q, qk, lastDay, wEnd } = per;
+  const { mode, ym, q, qk, lastDay, wEnd } = per;
   const [tab, setTab] = useState<Tab3>("mfy");
   const [sel, setSel] = useState<Sel>(null);
   const mfyMonth = mode === "week" ? wEnd.slice(0, 7) : ym;
@@ -75,7 +75,7 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: 
   };
   const selMah = sel?.t === "mah" ? sel.id : null;
   const pickMah = (id: number, n: string) => setSel(sel?.t === "mah" && sel.id === id ? null : { t: "mah", id, name: n });
-  const [mfyView, setMfyView] = useState<"week" | "hourly">("week");
+  const [mfyView, setMfyView] = useState<"week" | "hourly">("hourly");  // K1: standart — Soatlik
   const [mah, setMah] = useState<CoverageMahalla | null>(null);
   useEffect(() => {
     setMah(null);
@@ -114,9 +114,9 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: 
         {/* MFY qamrovi: Haftalik (agent haftalik varag'i) | Soatlik (qamrovning soatlik o'zgarishi — «Соатлик» varag'i) */}
         {tab === "mfy" ? <Stack spacing={1.5}>
           <ToggleButtonGroup size="small" exclusive value={mfyView} onChange={(_, v) => v && setMfyView(v)} id="book-mfy-view" sx={{ alignSelf: "flex-start" }}>
-            <ToggleButton value="week" sx={{ px: 2 }}>{t("bk_m_week")}</ToggleButton><ToggleButton value="hourly" sx={{ px: 2 }}>{t("bk_m_hourly")}</ToggleButton>
+            <ToggleButton value="hourly" sx={{ px: 2 }}>{t("bk_m_hourly")}</ToggleButton><ToggleButton value="week" sx={{ px: 2 }}>{t("bk_m_week")}</ToggleButton>
           </ToggleButtonGroup>
-          {mfyView === "week" ? <BookMfy district={district} month={mfyMonth} week={mode === "week" ? ws : null} sel={selMah} onPick={pickMah} />
+          {mfyView === "week" ? <BookMfy district={district} month={mfyMonth} sel={selMah} onPick={pickMah} />
             : <BookHourly district={district} name={name} month={mfyMonth} sel={selMah} onPick={pickMah} />}
         </Stack>
           : tab === "groups" ? <GroupsGrid d={grp} kind={gk} setKind={setGk} />

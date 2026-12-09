@@ -996,6 +996,9 @@ async def agent_mfy_data(db: AsyncSession, district_id: int, month: str | None =
            "vmax": wk["vmax"], "checkpoints": st["checkpoints"], "workday": st["workday"]}
     if sheet == "weeks":  # faqat varaqlar ro'yxati (GPS kitobi: Oy rejimida hafta tugmalari)
         return out
+    if sheet == "month":  # K1: oyning barcha haftalik varaqlari (GPS kitobi — mahalla × hafta jadvali)
+        out["weeks_all"] = wk["weeks"]
+        return out
     if sheet == "hourly":
         blocks = []
         for d in reversed(await cv.month_days(db, district_id, day)):

@@ -180,6 +180,8 @@ async def test_book_district_mfy_objects_mahalla(world, client_factory, sessionm
     s = (await admin.get("/api/v1/stats/topics/cov/agent/mfy", params={**q, "district_id": a})).json()
     b = (await gps.get(f"/api/v1/gps/book/{a}/agent-mfy", params=q))
     assert b.status_code == 200 and b.json()["week"] == s["week"]
+    mo = (await gps.get(f"/api/v1/gps/book/{a}/agent-mfy", params={"month": month, "sheet": "month"})).json()
+    assert [w["key"] for w in mo["weeks_all"]] == [x["key"] for x in mo["sheets"] if x["key"] != "hourly"] and mo["weeks_all"][0]["rows"]
     ls = (await gps.get(f"/api/v1/gps/book/{a}/agent-mfy", params={"month": month, "sheet": "weeks"})).json()
     assert MON.isoformat() in [x["key"] for x in ls["sheets"]] and "week" not in ls and "hourly" not in ls
     assert (await legal.get(f"/api/v1/gps/book/{a}/agent-mfy", params=q)).status_code == 403
