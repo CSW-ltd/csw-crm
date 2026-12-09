@@ -8,6 +8,7 @@ from app.core.errors import AppError, conflict, forbidden, invalid, not_found
 from app.db.base import utcnow
 from app.models import Shift, User, Vehicle
 from app.models.enums import Role, ShiftStatus
+from app.services import access
 from app.repositories import requests as req_repo
 from app.repositories import shifts as shift_repo
 from app.services.files import UploadedImage
@@ -21,7 +22,7 @@ async def open_shift(db: AsyncSession, gps_user: User, driver_id: int, vehicle_i
         raise not_found("driver")
     if not vehicle or not vehicle.is_active:
         raise not_found("vehicle")
-    if gps_user.role != Role.admin and driver.district_id not in gps_user.district_ids:
+    if not access.in_scope(gps_user, driver.district_id):
         raise forbidden("Faqat o'z tumaningiz haydovchilariga smena ochasiz")
     if driver.district_id != vehicle.district_id:
         raise invalid("district_mismatch", "Haydovchi va mashina bitta tumanga tegishli bo'lishi kerak")

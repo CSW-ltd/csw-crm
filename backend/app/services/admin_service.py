@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.errors import conflict, forbidden, invalid, not_found
-from app.core.permissions import ALL_CODES, MULTI_DISTRICT_ROLES, SINGLE_DISTRICT_ROLES, STAFF_ROLES, template
+from app.core.permissions import ALL_CODES, HEAD_ROLES, MULTI_DISTRICT_ROLES, SINGLE_DISTRICT_ROLES, STAFF_ROLES, template
 from app.core.security import hash_password
 from app.models import AppSetting, District, Region, User, UserDistrict, UserPermission, Vehicle
 from app.models.enums import Role, SituationLevel
@@ -105,6 +105,15 @@ async def list_users(db: AsyncSession, actor: User, role: Role | None, district_
     return users
 
 
+def _check_head(actor: User, role: Role, is_head: bool) -> None:
+    if not is_head:
+        return
+    if not access.is_admin(actor):
+        raise forbidden("Rol rahbarini faqat admin belgilaydi")
+    if role not in HEAD_ROLES:
+        raise invalid("head_role", "Bu rolda rahbar darajasi yo'q")
+
+
 async def create_user(db: AsyncSession, actor: User, body: UserCreateIn) -> User:
     if not access.is_admin(actor) and body.role not in STAFF_ROLES:
         raise forbidden("Manager faqat GPS xodimi, yurist, operator yoki haydovchi qo'sha oladi")
@@ -112,12 +121,14 @@ async def create_user(db: AsyncSession, actor: User, body: UserCreateIn) -> User
         raise invalid("role_inactive", "Bu rol hozircha faol emas")
     if await users_repo.by_username(db, body.username):
         raise conflict("username_taken", "Bu login band")
-    district_id, district_ids = await _resolve_districts(db, actor, body.role, body.district_id, body.district_ids)
+    _check_head(actor, body.role, body.is_head)
+    district_id, district_ids = ((None, []) if body.is_head else
+                                 await _resolve_districts(db, actor, body.role, body.district_id, body.district_ids))
     check_password_strength(body.password)
     pending = not access.is_admin(actor)
     user = User(username=body.username, full_name=body.full_name.strip(), phone=body.phone, role=body.role,
                 district_id=district_id, language=body.language, password_hash=hash_password(body.password),
-                must_change_password=True, created_by_id=actor.id,
+                must_change_password=True, created_by_id=actor.id, is_head=body.is_head,
                 approval_status="pending" if pending else "approved", is_active=not pending)
     _set_districts(user, district_ids)
     _set_permissions(user, template(body.role), actor)
@@ -162,8 +173,16 @@ async def update_user(db: AsyncSession, actor: User, user_id: int, body: UserUpd
     role = data.get("role") or user.role
     if not access.is_admin(actor) and role not in STAFF_ROLES:
         raise forbidden("Manager faqat GPS xodimi, yurist, operator yoki haydovchi rolini bera oladi")
-    district_changed = "role" in data or "district_id" in data or "district_ids" in data
-    if district_changed:
+    head = data["is_head"] if data.get("is_head") is not None else user.is_head
+    if "is_head" in data and data["is_head"] is not None and data["is_head"] != user.is_head and not access.is_admin(actor):
+        raise forbidden("Rol rahbarini faqat admin belgilaydi")
+    if head and role not in HEAD_ROLES:
+        head = False if "role" in data and data.get("is_head") is None else head
+    _check_head(actor, role, head)
+    district_changed = "role" in data or "district_id" in data or "district_ids" in data or head != user.is_head
+    if district_changed and head:
+        district_id, district_ids = None, []
+    elif district_changed:
         district_id, district_ids = await _resolve_districts(
             db, actor, role, data.get("district_id", user.district_id),
             data["district_ids"] if data.get("district_ids") is not None else [d for d in user.district_ids if d != user.district_id])
@@ -187,6 +206,9 @@ async def update_user(db: AsyncSession, actor: User, user_id: int, body: UserUpd
             names = await _district_names(db)
             changes.append({"field": "districts", "old": [names.get(d, d) for d in old_districts],
                             "new": [names.get(d, d) for d in user.district_ids]})
+    if head != user.is_head:
+        changes.append({"field": "is_head", "old": user.is_head, "new": head})
+        user.is_head = head
     if user.role != old_role:
         _set_permissions(user, template(user.role), actor)  # yangi rol — yangi andoza
 

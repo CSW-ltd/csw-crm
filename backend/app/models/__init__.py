@@ -96,6 +96,7 @@ class User(TimestampMixin, Base):
     totp_secret_enc: Mapped[str | None] = mapped_column(String(255))
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
     totp_last_step: Mapped[int | None] = mapped_column(Integer)
+    is_head: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())  # R1: rol rahbari (doira — respublika, 2FA)
     prefs: Mapped[str | None] = mapped_column(Text)  # JSON: shaxsiy UI sozlamalari (stats_topics / stats_roles — orolcha tartibi)
     district: Mapped[District | None] = relationship()
     # Xodimlar soni kichik (~20) — ruxsat va doira har doim birga yuklanadi

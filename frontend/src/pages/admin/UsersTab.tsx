@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, ListItemText, MenuItem, Paper, Stack, Table, TableBody,
+import { Alert, Button, Checkbox, Chip, Dialog, FormControlLabel, DialogActions, DialogContent, DialogTitle, ListItemText, MenuItem, Paper, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { adminApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
@@ -19,8 +19,10 @@ const ALL_ROLES: Role[] = ["admin", "manager", "operator", "gps", "legal", "acco
 const STAFF_ROLES: Role[] = ["operator", "gps", "legal", "driver"]; // manager boshqara oladigan rollar
 const SINGLE: Role[] = ["driver", "gps"];        // bitta tuman
 const MULTI: Role[] = ["manager", "legal", "operator", "accountant"]; // bir nechta tuman
-type Form = { id?: number; username: string; full_name: string; phone: string; role: Role; district_id: number | ""; district_ids: number[]; password: string };
-const EMPTY: Form = { username: "", full_name: "", phone: "", role: "driver", district_id: "", district_ids: [], password: "" };
+type Form = { id?: number; username: string; full_name: string; phone: string; role: Role; district_id: number | ""; district_ids: number[]; password: string; is_head: boolean };
+/** R1: rahbar darajasi bor rollar (backend HEAD_ROLES) */
+const HEAD_ROLES: Role[] = ["gps", "legal", "operator", "accountant"];
+const EMPTY: Form = { username: "", full_name: "", phone: "", role: "driver", district_id: "", district_ids: [], password: "", is_head: false };
 
 export function UsersTab({ districts }: RefData) {
   const { t, tErr } = useI18n();
@@ -59,15 +61,16 @@ export function UsersTab({ districts }: RefData) {
 
   const save = async () => {
     if (!form) return;
-    const single = SINGLE.includes(form.role), multi = MULTI.includes(form.role);
+    const head = form.is_head && HEAD_ROLES.includes(form.role);
+    const single = !head && SINGLE.includes(form.role), multi = !head && MULTI.includes(form.role);
     const district_id = single && form.district_id !== "" ? form.district_id : null;
-    const extra = form.role === "gps";  // GPS xodimi: asosiy tuman + qo'shimcha tumanlar
+    const extra = !head && form.role === "gps";  // GPS xodimi: asosiy tuman + qo'shimcha tumanlar
     const district_ids = multi ? form.district_ids : extra ? form.district_ids.filter((d) => d !== district_id) : [];
     const done = await run(() => form.id
       ? adminApi.updateUser(form.id, { full_name: form.full_name, phone: form.phone || null, role: form.role, district_id,
-        ...(multi || extra ? { district_ids } : {}) })
+        ...(multi || extra ? { district_ids } : {}), ...(isAdmin ? { is_head: head } : {}) })
       : adminApi.createUser({ username: form.username.trim().toLowerCase(), full_name: form.full_name, phone: form.phone || null, role: form.role,
-        district_id, district_ids, password: form.password }),
+        district_id, district_ids, password: form.password, ...(head ? { is_head: true } : {}) }),
     form.id || isAdmin ? t("saved") : t("sent_for_approval"));
     if (done) setForm(null);
   };
@@ -77,8 +80,9 @@ export function UsersTab({ districts }: RefData) {
     await run(() => adminApi.updateUser(u.id, { is_active: !u.is_active }), t("saved"));
   };
 
-  const single = form ? SINGLE.includes(form.role) : false;
-  const multi = form ? MULTI.includes(form.role) : false;
+  const head = !!form && form.is_head && HEAD_ROLES.includes(form.role);
+  const single = form && !head ? SINGLE.includes(form.role) : false;
+  const multi = form && !head ? MULTI.includes(form.role) : false;
   const formValid = form && form.full_name.trim().length >= 2 && (!single || form.district_id !== "") &&
     (!multi || isAdmin || form.district_ids.length > 0) &&
     (form.id || (/^[a-z0-9_.]{3,50}$/.test(form.username.trim().toLowerCase()) && form.password.length >= 8));
@@ -113,9 +117,9 @@ export function UsersTab({ districts }: RefData) {
               <TableRow key={u.id} data-username={u.username} sx={{ opacity: u.is_active || u.approval_status === "pending" ? 1 : 0.55 }}>
                 <TableCell sx={{ fontFamily: "monospace" }}>{u.username}</TableCell>
                 <TableCell>{u.full_name}{u.phone && <><br /><small>{u.phone}</small></>}</TableCell>
-                <TableCell>{roleLabel(u.role)}</TableCell>
+                <TableCell>{roleLabel(u.role)}{u.is_head && <Chip size="small" color="primary" variant="outlined" label={t("head_badge")} sx={{ ml: 0.5 }} data-head />}</TableCell>
                 <TableCell sx={{ maxWidth: 220 }}>
-                  {u.district_ids.length === 0 ? "—" : u.district_ids.length > 3 && u.district_ids.length === districts.length
+                  {u.is_head ? t("head_scope") : u.district_ids.length === 0 ? "—" : u.district_ids.length > 3 && u.district_ids.length === districts.length
                     ? t("all_districts_count", { n: u.district_ids.length }) : u.district_ids.map(dName).join(", ")}
                 </TableCell>
                 <TableCell>
@@ -125,7 +129,7 @@ export function UsersTab({ districts }: RefData) {
                       : <Chip size="small" color={u.is_active ? "success" : "default"} label={t(u.is_active ? "active" : "inactive")} />}
                     {u.locked_until && new Date(u.locked_until + "Z") > new Date() && <Chip size="small" color="error" label={t("locked")} />}
                     {u.must_change_password && u.approval_status === "approved" && <Chip size="small" color="warning" variant="outlined" label={t("temp_password_pending")} />}
-                    {u.role === "admin" && (u.totp_enabled ? <Chip size="small" color="success" variant="outlined" label={t("mfa_on")} />
+                    {(u.role === "admin" || u.is_head) && (u.totp_enabled ? <Chip size="small" color="success" variant="outlined" label={t("mfa_on")} />
                       : isAdmin2fa() && <Chip size="small" color="warning" variant="outlined" label={t("mfa_off")} />)}
                   </Stack>
                 </TableCell>
@@ -136,10 +140,10 @@ export function UsersTab({ districts }: RefData) {
                   </>}
                   {can("staff.edit") && <Button size="small" onClick={() => setForm({ id: u.id, username: u.username, full_name: u.full_name, phone: u.phone ?? "",
                     role: u.role, district_id: u.district_id ?? "", district_ids: MULTI.includes(u.role) ? u.district_ids : u.role === "gps" ? u.district_ids.filter((d) => d !== u.district_id) : [],
-                    password: "" })}>{t("edit")}</Button>}
+                    password: "", is_head: !!u.is_head })}>{t("edit")}</Button>}
                   {can("staff.view") && u.role !== "admin" && u.id !== me?.id && <Button size="small" onClick={() => setAccessFor(u)}>{t("access")}</Button>}
                   {can("staff.reset_password") && u.approval_status === "approved" && <Button size="small" onClick={() => setReset({ user: u, password: "" })}>{t("reset_password")}</Button>}
-                  {isAdmin && u.role === "admin" && u.totp_enabled && u.id !== me?.id &&
+                  {isAdmin && (u.role === "admin" || u.is_head) && u.totp_enabled && u.id !== me?.id &&
                     <Button size="small" color="warning" onClick={() => setMfaReset({ user: u, reason: "" })}>{t("mfa_reset_btn")}</Button>}
                   {can("staff.deactivate") && u.id !== me?.id && u.approval_status === "approved" &&
                     <Button size="small" color={u.is_active ? "error" : "success"} disabled={busy} onClick={() => toggle(u)}>{t(u.is_active ? "deactivate" : "activate")}</Button>}
@@ -162,6 +166,11 @@ export function UsersTab({ districts }: RefData) {
               onChange={(e) => setForm({ ...form, role: e.target.value as Role, district_id: "", district_ids: [] })}>
               {(formRoles.includes(form.role) ? formRoles : [...formRoles, form.role]).map((r) => <MenuItem key={r} value={r}>{roleLabel(r)}</MenuItem>)}
             </TextField>
+            {isAdmin && HEAD_ROLES.includes(form.role) && <Stack>
+              <FormControlLabel control={<Checkbox checked={form.is_head} id="f-head"
+                onChange={(e) => setForm({ ...form, is_head: e.target.checked, district_id: "", district_ids: [] })} />} label={t("head_label")} />
+              <Typography variant="caption" color="text.secondary">{t("head_hint")}</Typography>
+            </Stack>}
             {single && <TextField id="f-district" select label={t("district")} value={form.district_id} required
               onChange={(e) => setForm({ ...form, district_id: Number(e.target.value),
                 district_ids: form.district_ids.filter((d) => d !== Number(e.target.value)) })}>

@@ -38,6 +38,8 @@ ROLE_TEMPLATES: dict[Role, list[str]] = {
 # Manager o'z doirasida boshqara oladigan rollar ("o'z xodimlari")
 STAFF_ROLES: frozenset[Role] = frozenset({Role.gps, Role.legal, Role.operator, Role.driver})
 # Bitta tumanga bog'lanadigan rollar (users.district_id); qolganlari user_districts orqali bir nechta tumanga
+# R1 (qaror 2026-12-03): rol rahbari — o'sha rol + rahbar darajasi; admin manager'ning rahbari, haydovchida rahbar yo'q
+HEAD_ROLES: frozenset[Role] = frozenset({Role.gps, Role.legal, Role.operator, Role.accountant})
 SINGLE_DISTRICT_ROLES: frozenset[Role] = frozenset({Role.gps, Role.driver})
 MULTI_DISTRICT_ROLES: frozenset[Role] = frozenset({Role.manager, Role.legal, Role.operator, Role.accountant})
 

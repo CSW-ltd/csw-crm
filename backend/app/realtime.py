@@ -66,6 +66,10 @@ async def _user_districts(uid) -> list[int]:
     try:
         async with SessionLocal() as db:
             u = await db.get(User, int(uid))
+            if u and u.is_head:  # R1: rol rahbari — barcha faol tumanlar
+                from sqlalchemy import select
+                from app.models import District
+                return [d for (d,) in (await db.execute(select(District.id).where(District.is_active.is_(True)))).all()]
             return u.district_ids if u else []
     except Exception:  # noqa: BLE001 — baza vaqtincha yo'q bo'lsa
         return []

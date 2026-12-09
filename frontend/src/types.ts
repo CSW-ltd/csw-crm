@@ -17,6 +17,8 @@ export interface User {
   permissions?: string[];
   /** Ishlash doirasi (tumanlar) */
   district_ids?: number[];
+  /** R1: rol rahbari — doirasi respublika, 2FA majburiy */
+  is_head?: boolean;
 }
 
 export interface AdminUser extends User {

@@ -31,7 +31,7 @@ async def touch(db: AsyncSession, user: User, login: bool) -> None:
 
 
 def mfa_required(user: User) -> bool:
-    return user.role == Role.admin and get_settings().admin_2fa_on
+    return (user.role == Role.admin or bool(user.is_head)) and get_settings().admin_2fa_on  # R1: rol rahbari ham
 
 
 def check_not_locked(user: User) -> None:

@@ -139,7 +139,7 @@ async def reset(db: AsyncSession, actor: User | None, user_id: int, reason: str)
         raise not_found("user")
     if actor is not None and actor.id == user.id:
         raise conflict("cannot_reset_own_2fa", "O'z 2FA'ingizni qayta o'rnata olmaysiz — boshqa admin qiladi")
-    if user.role != Role.admin and not user.totp_secret_enc:
+    if user.role != Role.admin and not user.is_head and not user.totp_secret_enc:
         raise conflict("mfa_not_enabled", "Bu xodimda 2FA yo'q")
     _clear(user)
     await db.execute(delete(UserBackupCode).where(UserBackupCode.user_id == user.id))

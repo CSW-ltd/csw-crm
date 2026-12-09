@@ -26,6 +26,7 @@ class UserOut(ORM):
     district_id: int | None
     language: str
     must_change_password: bool = False
+    is_head: bool = False
 
 
 class MeOut(UserOut):
@@ -94,6 +95,7 @@ class UserCreateIn(BaseModel):
     role: Role
     district_id: int | None = None
     district_ids: list[int] = []  # manager/yurist/operator: bir nechta tuman
+    is_head: bool = False  # R1: rol rahbari (faqat admin belgilaydi; tuman kerak emas)
     language: str = Field(default="uz", pattern=r"^(uz|cy|ru|en)$")
     password: str = Field(min_length=1, max_length=128)  # vaqtinchalik — birinchi kirishda almashtiriladi
 
@@ -104,6 +106,7 @@ class UserUpdateIn(BaseModel):
     role: Role | None = None
     district_id: int | None = None
     district_ids: list[int] | None = None
+    is_head: bool | None = None
     language: str | None = Field(default=None, pattern=r"^(uz|cy|ru|en)$")
     is_active: bool | None = None
 

@@ -64,7 +64,8 @@ Muhim: testlar SQLite'da ishlaydi — MySQL'ga xos xatolar ko'rinmaydi. Baza/dra
 
 ## Kod konvensiyalari
 
-- **Migratsiyalar:** `backend/alembic/versions/NNNN_nom.py`, ketma-ket raqam (oxirgisi `0048_vehicle_day_off`, keyingisi `0049_...`). SQLite uchun `batch_alter_table` ishlatiladi.
+- **Migratsiyalar:** `backend/alembic/versions/NNNN_nom.py`, ketma-ket raqam (oxirgisi `0049_user_is_head`, keyingisi `0050_...`). SQLite uchun `batch_alter_table` ishlatiladi.
+- **Rol rahbari (R1, qaror 2026-12-03):** `users.is_head` — o'sha rol + rahbar darajasi (`HEAD_ROLES`: gps, legal, operator, accountant); faqat admin belgilaydi, tuman yo'q, `access.scope` → barcha tumanlar, 2FA majburiy (`mfa_required`). «Boshqaruv» menyusi, funksiya yopish, sozlamalar — keyingi R-bosqichlar.
 - **Huquqlar:** `backend/app/core/permissions.py` — modul/amal katalogi va rol shablonlari (`apply_template`); tekshiruv `actor.can("modul.amal")`, frontendda `useCan`.
 - **i18n:** `frontend/src/i18n/messages.ts`, har kalit `[uz, ru, en]`. Yangi kalitlar `"  // backend xato kodlari\n"` markeridan oldinga qo'shiladi.
 - **Xatolar:** backend mashina o'qiydigan xato kodlari qaytaradi (masalan `reason_required`), frontend ularni i18n orqali ko'rsatadi.

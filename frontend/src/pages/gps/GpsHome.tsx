@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { SideNav, type SideNavItem } from "@/components/SideNav";
 import AlertsIcon from "@mui/icons-material/NotificationsActive";
 import CoverageIcon from "@mui/icons-material/Insights";
@@ -239,7 +239,11 @@ export function GpsHome() {
             onOpenVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} />}
       </Box>}
       {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ maxWidth: 1680 }}>
-        {sel === "all"
+        {sel === "all" && districts!.length > 5  // rol rahbari (respublika): avval tuman tanlanadi
+          ? <Paper variant="outlined" sx={{ p: 2 }} id="schedule-pick"><Typography sx={{ mb: 1 }}>{t("gr_pick_district")}</Typography>
+            <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">{districts!.map((d) =>
+              <Chip key={d.id} label={d.name} clickable onClick={() => setPicked(d.id)} />)}</Stack></Paper>
+          : sel === "all"
           ? <Stack spacing={2}>{districts!.map((d) => <ScheduleSection key={d.id} district={d.id} title={d.name} />)}</Stack>
           : <ScheduleSection key={sel} district={sel} />}
       </Box>}

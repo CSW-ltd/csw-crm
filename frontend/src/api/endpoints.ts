@@ -151,8 +151,8 @@ export const authApi = {
 };
 
 export type UserCreate = { username: string; full_name: string; phone?: string | null; role: Role; district_id?: number | null;
-  district_ids?: number[]; language?: string; password: string };
-export type UserPatch = Partial<Pick<AdminUser, "full_name" | "phone" | "role" | "district_id" | "district_ids" | "language" | "is_active">>;
+  district_ids?: number[]; language?: string; password: string ; is_head?: boolean };
+export type UserPatch = Partial<Pick<AdminUser, "full_name" | "phone" | "role" | "district_id" | "district_ids" | "language" | "is_active" | "is_head">>;
 type Settings = { gps_radius_m: number; districts: DistrictRadius[] };
 
 export const adminApi = {
