@@ -2,7 +2,7 @@ import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
 import type { AgMfy, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
-  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User } from "@/types";
+  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay } from "@/types";
 
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
 /** D3b: bozor nuqtalari — ko'rish (legal tanlaydi), yaratish / ko'chirish — GPS */
@@ -29,9 +29,11 @@ export const gpsApi = {
     api.get<{ customer_has_location: boolean; items: VehicleOption[] }>(`/gps/requests/${requestId}/vehicles`).then((r) => r.data),
   assign: (requestId: number, vehicle_id: number) => api.post<DriverTask>(`/gps/requests/${requestId}/assign`, { vehicle_id }).then((r) => r.data),
   schedule: (day?: string, district_id?: number) => api.get<ScheduleDay>("/gps/schedule", { params: { day, district_id } }).then((r) => r.data),
-  saveSchedule: (rows: ScheduleRow[], day?: string, district_id?: number) => api.put<ScheduleRow[]>("/gps/schedule", {
+  scheduleWeek: (from: string, district_id?: number) =>
+    api.get<ScheduleWeekDay[]>("/gps/schedule/week", { params: { from, district_id } }).then((r) => r.data),
+  saveSchedule: (rows: ScheduleRow[], day?: string, district_id?: number, off?: DayOff[]) => api.put<ScheduleRow[]>("/gps/schedule", {
     rows: rows.map(({ vehicle_id, driver_id, service, mahallas, mahalla_ids, object_ids }) => ({ vehicle_id, driver_id, service, mahallas,
-      mahalla_ids: service === "individual" ? mahalla_ids : [], object_ids })) }, { params: { day, district_id } })
+      mahalla_ids: service === "individual" ? mahalla_ids : [], object_ids })), off }, { params: { day, district_id } })
     .then((r) => r.data),
   // W1: qamrov matritsasi (admin Statistika va dispatch — bir xil)
   bookMatrix: (q: Record<string, string | number | undefined>) => api.get<BookMatrix>("/gps/book/matrix", { params: q }).then((r) => r.data),

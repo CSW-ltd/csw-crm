@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.errors import conflict, invalid, not_found
 from app.db.base import utcnow
-from app.models import (Customer, GpsObject, Mahalla, Request, User, Vehicle, VehiclePosition, WorkSchedule, WorkScheduleMahalla,
+from app.models import (Customer, GpsObject, Mahalla, Request, User, Vehicle, VehicleDayOff, VehiclePosition, WorkSchedule, WorkScheduleMahalla,
                         WorkScheduleObject)
 from app.models.enums import Role
 from app.services import access
@@ -41,6 +41,12 @@ def row_out(r: WorkSchedule, names: dict[int, str] | None = None) -> dict:
     if names is not None:
         out["mahalla_names"] = [names[i] for i in r.mahalla_ids if i in names]
     return out
+
+
+async def day_off(db: AsyncSession, district_id: int, day: date) -> list[VehicleDayOff]:
+    """W3a: shu kuni «Chiqmaydi» mashinalar (sabab bilan)."""
+    return list((await db.execute(select(VehicleDayOff).where(VehicleDayOff.district_id == district_id, VehicleDayOff.day == day)
+                                  .order_by(VehicleDayOff.id))).scalars())
 
 
 async def mahalla_map(db: AsyncSession, district_id: int, active_only: bool = True) -> dict[int, str]:
@@ -73,12 +79,15 @@ def resolve_text(names: dict[int, str], text: str | None) -> tuple[list[int], st
     return list(dict.fromkeys(found)), ", ".join(rest)[:500] or None
 
 
-async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: date, rows: list[dict]) -> list[WorkSchedule]:
+async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: date, rows: list[dict],
+                   off: list[dict] | None = None) -> list[WorkSchedule]:
     """Kunning jadvalini to'liq almashtiradi. Har mashina va har haydovchi kuniga bir marta.
     Qator: mahalla_ids (faqat jismoniy xizmatda, shu tumanning faol mahallalari) va mahallas (izoh). Tashqi integratsiya
     faqat matn yuborsa (mahalla_ids yo'q) — matn mahallalarga moslanadi, topilmagani izohda qoladi.
     object_ids — МСП/konteynerlar (har ikki xizmatda); berilmasa (ТЕХ СВОДКА, tashqi integratsiya) — shu mashinaning
-    shu kundagi eski biriktirishi saqlanadi."""
+    shu kundagi eski biriktirishi saqlanadi.
+    off (W3a Grafik) — «Chiqmaydi» mashinalar [{vehicle_id, reason}]; berilsa kunning ro'yxati to'liq almashtiriladi,
+    berilmasa (ТЕХ СВОДКА, tashqi integratsiya) — ishga qo'yilgan mashina ro'yxatdan chiqadi, qolgani saqlanadi."""
     vehicles = {v.id: v for v in (await db.execute(select(Vehicle).where(Vehicle.district_id == district_id))).scalars()}
     drivers = {u.id: u for u in (await db.execute(select(User).where(User.role == Role.driver, User.district_id == district_id))).scalars()}
     seen_v, seen_d = set(), set()
@@ -98,6 +107,18 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
             seen_d.add(d)
         if r.get("service", "legal") not in SERVICES:
             raise invalid("bad_service", "Xizmat turi: legal yoki individual")
+    off_rows = []
+    for o in off or []:
+        v = vehicles.get(o["vehicle_id"])
+        if not v:
+            raise invalid("bad_vehicle", "Mashina shu tumanga tegishli emas")
+        if o["vehicle_id"] in seen_v:
+            raise conflict("vehicle_off_and_row", f"{v.plate} ham ishda, ham «Chiqmaydi»")
+        reason = (o.get("reason") or "").strip()[:200]
+        if not reason:
+            raise invalid("off_reason_required", f"{v.plate}: chiqmaslik sababi kerak")
+        seen_v.add(o["vehicle_id"])
+        off_rows.append((o["vehicle_id"], reason))
     actor_id = actor.id if actor else None
     names = await mahalla_map(db, district_id)
     prepared = []
@@ -129,6 +150,16 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
         await db.execute(delete(WorkSchedule).where(WorkSchedule.id.in_(old)))
         for w in old_rows:
             db.expunge(w)
+    old_off = list((await db.execute(select(VehicleDayOff).where(VehicleDayOff.district_id == district_id,
+                                                                  VehicleDayOff.day == day))).scalars())
+    if off is None:  # eski ro'yxat saqlanadi, faqat endi ishga qo'yilganlar chiqariladi
+        off_rows = [(o.vehicle_id, o.reason) for o in old_off if o.vehicle_id not in seen_v]
+    if old_off:
+        await db.execute(delete(VehicleDayOff).where(VehicleDayOff.id.in_([o.id for o in old_off])))
+        for o in old_off:
+            db.expunge(o)
+    for vid, reason in off_rows:
+        db.add(VehicleDayOff(day=day, district_id=district_id, vehicle_id=vid, reason=reason, created_by_id=actor_id))
     for r, ids, note, oids in final:
         db.add(WorkSchedule(day=day, district_id=district_id, vehicle_id=r["vehicle_id"], driver_id=r.get("driver_id"),
                             service=r.get("service", "legal"), mahallas=note, created_by_id=actor_id,
@@ -144,7 +175,8 @@ async def copy_day(db: AsyncSession, actor: User, district_id: int, day: date, f
         raise not_found("schedule")
     names = await mahalla_map(db, district_id)  # kechadan beri faolsizlangan mahalla / obyekt ko'chirilmaydi
     objs = {o.id for o in await object_list(db, district_id)}
-    return await save_day(db, actor, district_id, day, [
+    off = [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await day_off(db, district_id, from_day)]
+    return await save_day(db, actor, district_id, day, off=off, rows=[
         {"vehicle_id": r.vehicle_id, "driver_id": r.driver_id, "service": r.service, "mahallas": r.mahallas,
          "mahalla_ids": [i for i in r.mahalla_ids if i in names], "object_ids": [i for i in r.object_ids if i in objs]}
         for r in src if r.vehicle.is_active])

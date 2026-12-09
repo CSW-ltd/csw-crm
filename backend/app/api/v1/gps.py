@@ -2,7 +2,7 @@
 jonli xarita (PR-C). GPS xodimi bir nechta tumanga biriktirilishi mumkin — `district_id` doirada bo'lishi shart."""
 import hashlib
 import json
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -15,13 +15,14 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, mahalla_groups, schedule
-from app.services.gps import alerts_view, book, compare_view, coverage_view, live_view, panel_view, svodka, texnika_view, visits_view
+from app.services.gps import alerts_view, book, compare_view, coverage_view, grafik, live_view, panel_view, svodka, texnika_view, visits_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
 Live = Depends(require_roles(Role.gps, Role.admin, Role.manager))  # jonli xarita — faqat o'qish
 Watch = Depends(require_roles(Role.admin, Role.manager))  # «GPS nazorat» — tumanlar solishtiruvi (PR-G3)
-Book = Depends(require_roles(Role.admin, Role.manager, Role.gps))  # W1: qamrov matritsasi — admin Statistika va dispatch'da bir xil
+Book = Depends(require_roles(Role.admin, Role.manager, Role.gps))
+Edit = Depends(require_roles(Role.gps))  # W3a: Grafik (ish jadvali) — faqat GPS xodimi tahrirlaydi; admin/manager ko'radi  # W1: qamrov matritsasi — admin Statistika va dispatch'da bir xil
 PERIOD = Query("week", pattern="^(today|week|month|year|range)$")
 
 
@@ -106,12 +107,18 @@ class ScheduleRowIn(BaseModel):
     object_ids: list[int] | None = Field(None, max_length=2000)  # МСП/konteyner; None — eski biriktirish saqlanadi
 
 
+class DayOffIn(BaseModel):
+    vehicle_id: int
+    reason: str = Field("", max_length=200)
+
+
 class ScheduleIn(BaseModel):
     rows: list[ScheduleRowIn] = Field(max_length=200)
+    off: list[DayOffIn] | None = Field(None, max_length=200)  # W3a «Chiqmaydi»; None — eski ro'yxat saqlanadi
 
 
 @router.get("/schedule")
-async def get_schedule(day: date | None = None, district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB) -> dict:
+async def get_schedule(day: date | None = None, district_id: int | None = Query(None), user: User = Book, db: AsyncSession = DB) -> dict:
     d = _district(user, district_id)
     from sqlalchemy import select
     from app.models import User as U, Vehicle
@@ -120,6 +127,9 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
     drivers = (await db.execute(select(U).where(U.role == Role.driver, U.district_id == d, U.is_active).order_by(U.full_name))).scalars()
     names = await schedule.mahalla_map(db, d)
     return {"day": day, "district_id": d, "rows": [schedule.row_out(r, names) for r in await schedule.day_rows(db, d, day)],
+            "can_edit": user.role == Role.gps,
+            "off": [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await schedule.day_off(db, d, day)],
+            "facts": {str(k): v for k, v in (await grafik.facts(db, d, day)).items()},
             "mahallas": [{"id": i, "name": n} for i, n in names.items()],
             "mahalla_groups": [mahalla_groups.out(g, names) for g in await mahalla_groups.list_(db, d)],
             "objects": [{"id": o.id, "kind": o.kind, "name": o.name, "group": o.group_name, "mahalla_id": o.mahalla_id}
@@ -129,21 +139,30 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
 
 
 @router.put("/schedule")
-async def put_schedule(body: ScheduleIn, day: date | None = None, district_id: int | None = Query(None), user: User = Gps,
+async def put_schedule(body: ScheduleIn, day: date | None = None, district_id: int | None = Query(None), user: User = Edit,
                        db: AsyncSession = DB) -> list[dict]:
     d = _district(user, district_id)
-    rows = await schedule.save_day(db, user, d, day or schedule.today(), [r.model_dump() for r in body.rows])
+    rows = await schedule.save_day(db, user, d, day or schedule.today(), [r.model_dump() for r in body.rows],
+                                   None if body.off is None else [o.model_dump() for o in body.off])
     names = await schedule.mahalla_map(db, d)
     return [schedule.row_out(r, names) for r in rows]
 
 
 @router.post("/schedule/copy")
-async def copy_schedule(from_day: date, day: date | None = None, district_id: int | None = Query(None), user: User = Gps,
+async def copy_schedule(from_day: date, day: date | None = None, district_id: int | None = Query(None), user: User = Edit,
                         db: AsyncSession = DB) -> list[dict]:
     d = _district(user, district_id)
     rows = await schedule.copy_day(db, user, d, day or schedule.today(), from_day)
     names = await schedule.mahalla_map(db, d)
     return [schedule.row_out(r, names) for r in rows]
+
+
+@router.get("/schedule/week")
+async def schedule_week(from_: date = Query(..., alias="from"), district_id: int | None = Query(None), user: User = Book,
+                        db: AsyncSession = DB) -> list[dict]:
+    """W3a: Grafik hafta lentasi (Du–Ya) — jadval / «Chiqmaydi» soni, kunlik MFY qamrovi %."""
+    d = _district(user, district_id)
+    return await grafik.week(db, d, from_ - timedelta(days=from_.weekday()))
 
 
 # --- mahalla guruhlari (PR-E1): GPS xodimi tuzgan to'plamlar ---
@@ -153,19 +172,19 @@ class MahallaGroupIn(BaseModel):
 
 
 @router.post("/mahalla-groups")
-async def create_mahalla_group(body: MahallaGroupIn, district_id: int | None = Query(None), user: User = Gps,
+async def create_mahalla_group(body: MahallaGroupIn, district_id: int | None = Query(None), user: User = Edit,
                                db: AsyncSession = DB) -> dict:
     return mahalla_groups.out(await mahalla_groups.create(db, user, _district(user, district_id), body.name, body.mahalla_ids))
 
 
 @router.put("/mahalla-groups/{group_id}")
-async def update_mahalla_group(group_id: int, body: MahallaGroupIn, district_id: int | None = Query(None), user: User = Gps,
+async def update_mahalla_group(group_id: int, body: MahallaGroupIn, district_id: int | None = Query(None), user: User = Edit,
                                db: AsyncSession = DB) -> dict:
     return mahalla_groups.out(await mahalla_groups.update(db, _district(user, district_id), group_id, body.name, body.mahalla_ids))
 
 
 @router.delete("/mahalla-groups/{group_id}")
-async def delete_mahalla_group(group_id: int, district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB) -> dict:
+async def delete_mahalla_group(group_id: int, district_id: int | None = Query(None), user: User = Edit, db: AsyncSession = DB) -> dict:
     await mahalla_groups.delete(db, _district(user, district_id), group_id)
     return {"ok": True}
 
@@ -179,7 +198,7 @@ async def _svodka_file(file: UploadFile) -> bytes:
 
 
 @router.post("/schedule/import/preview")
-async def svodka_preview(file: UploadFile = File(...), district_id: int | None = Query(None), user: User = Gps,
+async def svodka_preview(file: UploadFile = File(...), district_id: int | None = Query(None), user: User = Edit,
                          db: AsyncSession = DB) -> dict:
     """Dry-run: fayldagi kunlar, moslangan qatorlar, topilmagan mashina/mahalla/haydovchilar. Bazaga yozmaydi."""
     return await svodka.analyze(db, _district(user, district_id), await _svodka_file(file))
@@ -187,7 +206,7 @@ async def svodka_preview(file: UploadFile = File(...), district_id: int | None =
 
 @router.post("/schedule/import/apply")
 async def svodka_apply(file: UploadFile = File(...), days: str = Form(..., max_length=4000), replace: bool = Form(False),
-                       district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB) -> dict:
+                       district_id: int | None = Query(None), user: User = Edit, db: AsyncSession = DB) -> dict:
     """Tanlangan kunlar (vergul bilan, YYYY-MM-DD). Jadvali bor kun faqat replace=true bilan almashtiriladi."""
     try:
         wanted = [date.fromisoformat(x.strip()) for x in days.split(",") if x.strip()]

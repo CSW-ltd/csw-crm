@@ -577,6 +577,18 @@ class WorkScheduleObject(Base):
     object_id: Mapped[int] = mapped_column(ForeignKey("gps_objects.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
+class VehicleDayOff(Base):
+    """W3a: Grafik'da «Chiqmaydi» — mashina shu kuni ishga chiqmaydi, sabab majburiy (ta'mir, yoqilg'i va h.k.)."""
+    __tablename__ = "vehicle_day_off"
+    __table_args__ = (UniqueConstraint("day", "vehicle_id", name="uq_vehicle_day_off"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    reason: Mapped[str] = mapped_column(String(200))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
 class VehiclePosition(Base):
     """Mashinaning oxirgi joylashuvi: tashqi GPS-monitoring tizimi (API kalit bilan) yoki haydovchi plansheti yuboradi."""
     __tablename__ = "vehicle_positions"
@@ -1112,7 +1124,7 @@ class RegistryEntity(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "ContractTemplate", "DidoxAccount", "ContractTemplateVersion", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehicleDayOff", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
     "RegistryBatch", "RegistryEntity",
 ]
 

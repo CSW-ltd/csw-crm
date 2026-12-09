@@ -262,7 +262,12 @@ export interface GpsObjectItem { id: number; kind: GpsObjectKind; name: string; 
 export interface MahallaGroup { id: number; name: string; mahalla_ids: number[] }
 export interface ScheduleDay { day: string; district_id: number; rows: ScheduleRow[]; mahallas: { id: number; name: string }[];
   mahalla_groups: MahallaGroup[]; objects: GpsObjectItem[];
-  vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[] }
+  vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[];
+  /** W3a Grafik: tahrir — faqat GPS xodimi; «Chiqmaydi» (sabab bilan); «Kecha fakt» — mashina id → kechagi ko'rsatkich */
+  can_edit?: boolean; off?: DayOff[]; facts?: Record<string, ScheduleFact> }
+export interface DayOff { vehicle_id: number; reason: string }
+export interface ScheduleFact { service: Service; mfy: number | null; obj: [number, number] | null; req: number | null; gps: boolean | null }
+export interface ScheduleWeekDay { day: string; rows: number; off: number; pct: number | null; today: boolean }
 export interface VehicleOption { vehicle_id: number; plate: string; model: string | null; service: Service | null; driver_id: number | null;
   driver_name: string | null; distance_m: number | null; position_at: string | null; position_source: string | null; available: boolean }
 

@@ -136,3 +136,52 @@ async def test_text_resolves_to_mahallas(world, sessionmaker, mahallas):
         by = {r.vehicle_id: r for r in rows}
         assert by[world["vehicles"]["v1"]].mahalla_ids == [mahallas["Тест-1 МФЙ"]] and by[world["vehicles"]["v1"]].mahallas == "Йўқ МФЙ"
         assert by[world["vehicles"]["v2"]].mahalla_ids == [] and by[world["vehicles"]["v2"]].mahallas == "Bog'bon, Navbahor"
+
+
+async def test_grafik_day_off_week_and_facts(world, client_factory, sessionmaker, mahallas):
+    """W3a: «Chiqmaydi» (sabab majburiy), faqat GPS xodimi tahrirlaydi, hafta lentasi, «Kecha fakt» (yuridik — yopilgan arizalar)."""
+    from datetime import datetime
+
+    from app.models import Request
+    from app.models.enums import RequestStatus
+    gps, admin = await client_factory("gps"), await client_factory("admin")
+    a = world["districts"]["a"]
+    v1, v2 = world["vehicles"]["v1"], world["vehicles"]["v2"]
+    url, day = "/api/v1/gps/schedule", D2.isoformat()
+    r = await gps.put(url, params={"day": day}, json={"rows": [_row(v1, "legal")], "off": [{"vehicle_id": v2, "reason": "  "}]})
+    assert r.json()["error"]["code"] == "off_reason_required"
+    r = await gps.put(url, params={"day": day}, json={"rows": [_row(v1, "legal")], "off": [{"vehicle_id": v1, "reason": "ta'mir"}]})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "vehicle_off_and_row"
+    r = await gps.put(url, params={"day": day}, json={"rows": [_row(v1, "legal")], "off": [{"vehicle_id": v2, "reason": " ta'mirda "}]})
+    assert r.status_code == 200, r.text
+    g = (await gps.get(url, params={"day": day})).json()
+    assert g["off"] == [{"vehicle_id": v2, "reason": "ta'mirda"}] and g["can_edit"] is True
+    # off berilmasa (ТЕХ СВОДКА) ro'yxat saqlanadi; ishga qo'yilgan mashina ro'yxatdan chiqadi
+    await gps.put(url, params={"day": day}, json={"rows": [_row(v1, "legal")]})
+    assert (await gps.get(url, params={"day": day})).json()["off"] == [{"vehicle_id": v2, "reason": "ta'mirda"}]
+    await gps.put(url, params={"day": day}, json={"rows": [_row(v1, "legal"), _row(v2, "legal")]})
+    assert (await gps.get(url, params={"day": day})).json()["off"] == []
+    await gps.put(url, params={"day": day}, json={"rows": [_row(v1, "legal")], "off": [{"vehicle_id": v2, "reason": "ta'mirda"}]})
+    # «Kechagidan nusxa» «Chiqmaydi»ni ham ko'chiradi
+    D3 = (D2 + timedelta(days=1)).isoformat()
+    assert (await gps.post(f"{url}/copy", params={"from_day": day, "day": D3})).status_code == 200
+    assert (await gps.get(url, params={"day": D3})).json()["off"] == [{"vehicle_id": v2, "reason": "ta'mirda"}]
+    # admin — faqat ko'radi
+    ga = (await admin.get(url, params={"day": day, "district_id": a})).json()
+    assert ga["can_edit"] is False and ga["off"] == g["off"]
+    assert (await admin.put(url, params={"day": day, "district_id": a}, json={"rows": []})).status_code == 403
+    assert (await admin.post(f"{url}/copy", params={"from_day": day, "day": D3, "district_id": a})).status_code == 403
+    assert (await admin.post("/api/v1/gps/mahalla-groups", params={"district_id": a},
+                             json={"name": "x", "mahalla_ids": []})).status_code == 403
+    # hafta lentasi
+    w = (await admin.get(f"{url}/week", params={"from": D3, "district_id": a})).json()
+    assert [x["day"] for x in w][0] == (D2 - timedelta(days=D2.weekday())).isoformat() and len(w) == 7
+    by = {x["day"]: x for x in w}
+    assert (by[day]["rows"], by[day]["off"], by[day]["pct"]) == (1, 1, None) and by[D3]["rows"] == 1
+    # «Kecha fakt»: D2 da v1 yuridik — shu kuni (Toshkent) yopilgan arizalar
+    async with sessionmaker() as db:
+        req = await db.get(Request, world["requests"][0])
+        req.vehicle_id, req.status, req.finished_at = v1, RequestStatus.done, datetime(D2.year, D2.month, D2.day, 6, 0)
+        await db.commit()
+    f = (await gps.get(url, params={"day": D3})).json()["facts"]
+    assert f == {str(v1): {"service": "legal", "mfy": None, "obj": None, "req": 1, "gps": None}}

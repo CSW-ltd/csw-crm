@@ -315,7 +315,7 @@ export function StatsTab(ref: RefData) {
           setRegion={(rid) => setDrill({ r: rid == null ? null : data.regions.find((x) => x.region_id === rid) ?? null, d: null, s: null })}
           onDistrict={(id) => { const d = data.districts.find((x) => x.district_id === id); if (d) goDrill({ r: drill.r, d, s: null }); }} /></Box>}
         {/* W2: tuman — «kitob» (dispatch bilan bir xil komponent): MFY agent varaqlari, МСП / konteyner obyekt × kun, o'ng panel */}
-        {topic === "cov" && drill.d && <Box sx={{ mb: 2 }}><DistrictBook key={drill.d.district_id} district={drill.d.district_id} name={drill.d.name}
+        {topic === "cov" && drill.d && <Box sx={{ mb: 2 }}><DistrictBook key={drill.d.district_id} district={drill.d.district_id} name={drill.d.name} grafik
           crumbs={[{ label: t("st3_republic"), onClick: () => { setDistrict(""); setDrill({ r: null, d: null, s: null }); } },
             ...data.regions.filter((r) => r.region_id === (drill.d!.region_id ?? drill.r?.region_id)).map((r) => ({ label: r.name,
               onClick: () => { setDistrict(""); setPendingRegion(r.region_id); } }))]} /></Box>}

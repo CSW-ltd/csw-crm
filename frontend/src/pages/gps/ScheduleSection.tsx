@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, IconButton, InputAdornment, MenuItem, Paper, Popover, Select, Stack, Table, TableBody, TableCell, TableContainer,
+import { Alert, Autocomplete, Box, Button, ButtonBase, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  FormControlLabel, IconButton, InputAdornment, Menu, MenuItem, Paper, Popover, Select, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import CopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import EditIcon from "@mui/icons-material/EditOutlined";
+import PrevIcon from "@mui/icons-material/ChevronLeft";
+import NextIcon from "@mui/icons-material/ChevronRight";
 import GroupsIcon from "@mui/icons-material/Workspaces";
 import SearchIcon from "@mui/icons-material/Search";
 import UploadIcon from "@mui/icons-material/UploadFile";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
+import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { GpsObjectKind, MahallaGroup, ScheduleDay, ScheduleRow, Service, SvodkaPreview } from "@/types";
+import type { GpsObjectKind, MahallaGroup, ScheduleDay, ScheduleFact, ScheduleRow, ScheduleWeekDay, Service, SvodkaPreview } from "@/types";
 
 const localDay = (offset = 0, from?: string) => {
   const base = from ? Date.parse(from + "T12:00:00Z") : Date.now() + 5 * 3600_000;
@@ -21,28 +24,35 @@ const localDay = (offset = 0, from?: string) => {
 };
 const dmy = (iso: string) => iso.split("-").reverse().join(".");
 
-/** Qator holati: jismoniy (mahallalar bilan) / yuridik (korxonalar) / bugun chiqmaydi. */
-type Mode = Service | "off";
-interface Line { vehicle_id: number; plate: string; driver_id: number | null; mode: Mode; mahalla_ids: number[]; object_ids: number[]; note: string | null }
+/** Qator holati: jismoniy (mahallalar bilan) / yuridik (korxonalar) / chiqmaydi (sabab bilan, W3a) / belgilanmagan. */
+type Mode = Service | "off" | "none";
+interface Line { vehicle_id: number; plate: string; driver_id: number | null; mode: Mode; mahalla_ids: number[]; object_ids: number[];
+  note: string | null; reason: string }
 const sorted = (a: number[]) => [...a].sort((x, y) => x - y);
-const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, sorted(l.mahalla_ids), sorted(l.object_ids), l.note]);
+const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, sorted(l.mahalla_ids), sorted(l.object_ids), l.note, l.mode === "off" ? l.reason : ""]);
+const working = (l: Line) => l.mode === "individual" || l.mode === "legal";
+const WD = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"];
+const monday = (iso: string) => { const d = new Date(iso + "T12:00:00Z"); return localDay(-((d.getUTCDay() + 6) % 7), iso); };
 /** Shu sondan ko'p obyekt biriktirilsa — katakda bitta «N ta» chip (v3 kabi). */
 const MANY = 6;
 
-/** Tumanning barcha faol mashinalari — qator; jadvalda yo'q mashina «Chiqmaydi». Ishlaydiganlar tepada (jadval tartibida). */
+/** Tumanning barcha faol mashinalari — qator: ishlaydiganlar (jadval tartibida), «Chiqmaydi», keyin belgilanmaganlar. */
 function toLines(d: ScheduleDay): Line[] {
   const by = new Map(d.rows.map((r) => [r.vehicle_id, r]));
-  const on = d.rows.filter((r) => d.vehicles.some((v) => v.id === r.vehicle_id)).map((r) => r.vehicle_id);
-  const order = [...on, ...d.vehicles.map((v) => v.id).filter((id) => !by.has(id))];
+  const off = new Map((d.off ?? []).map((o) => [o.vehicle_id, o.reason]));
+  const ids = new Set(d.vehicles.map((v) => v.id));
+  const on = d.rows.filter((r) => ids.has(r.vehicle_id)).map((r) => r.vehicle_id);
+  const rest = d.vehicles.map((v) => v.id).filter((id) => !by.has(id));
+  const order = [...on, ...rest.filter((id) => off.has(id)), ...rest.filter((id) => !off.has(id))];
   return order.map((id) => {
     const r = by.get(id), v = d.vehicles.find((x) => x.id === id)!;
-    return { vehicle_id: id, plate: v.plate, driver_id: r?.driver_id ?? null, mode: r ? r.service : "off",
-      mahalla_ids: r?.mahalla_ids ?? [], object_ids: r?.object_ids ?? [], note: r?.mahallas ?? null };
+    return { vehicle_id: id, plate: v.plate, driver_id: r?.driver_id ?? null, mode: r ? r.service : off.has(id) ? "off" : "none",
+      mahalla_ids: r?.mahalla_ids ?? [], object_ids: r?.object_ids ?? [], note: r?.mahallas ?? null, reason: off.get(id) ?? "" };
   });
 }
 
 // mavzu ranglari — yorug' va qorong'i mavzuda ham o'qiladi
-const MODE_COLOR: Record<Mode, string> = { individual: "success.main", legal: "info.main", off: "text.disabled" };
+const MODE_COLOR: Record<Mode, string> = { individual: "success.main", legal: "info.main", off: "text.secondary", none: "text.disabled" };
 const KIND_COLOR: Record<GpsObjectKind, "error" | "warning"> = { msp: "error", kon: "warning" };
 
 /** Chapda qotirilgan ustunlar (T/r, Davlat raqami): jadval yonga surilsa ham mashina raqami ko'rinadi. */
@@ -50,6 +60,8 @@ const STICK = (left: number) => ({ position: "sticky", left, zIndex: 2 }) as con
 const EDGE = { borderRight: 1, borderRightColor: "divider" } as const;
 
 type Pop = { el: HTMLElement; vid: number; kind: "mfy" | GpsObjectKind };
+/** Biriktirilmagan chip bosilganda — qaysi mashinaga (W3a). */
+type Assign = { el: HTMLElement; kind: "mfy" | "obj"; id: number };
 
 /**
  * Kunlik ish jadvali (bitta tuman) — v3 wireframe «Jadval»: T/r · Davlat raqami · Holat · Haydovchi · Mahallalar · МСП · Konteynerlar
@@ -68,6 +80,8 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const [importing, setImporting] = useState(false);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [pop, setPop] = useState<Pop | null>(null);
+  const [assign, setAssign] = useState<Assign | null>(null);
+  const [weekKey, setWeekKey] = useState(0);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
   const reset = (d: ScheduleDay) => { const ls = toLines(d); setData(d); setLines(ls); setOrig(new Map(ls.map((l) => [l.vehicle_id, snap(l)]))); };
   const load = useCallback(async () => {
@@ -88,27 +102,40 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   }, [lines]);
   const objOwners = useMemo(() => {  // МСП / konteyner → mashinalar
     const o = new Map<number, string[]>();
-    lines.filter((l) => l.mode !== "off").forEach((l) => l.object_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), l.plate])));
+    lines.filter(working).forEach((l) => l.object_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), l.plate])));
     return o;
   }, [lines]);
   const unassigned = mahallas.filter((m) => !owners.has(m.id));
-  const freeObj = (k: GpsObjectKind) => objects.filter((o) => o.kind === k && !objOwners.has(o.id)).length;
+  const freeList = (k: GpsObjectKind) => objects.filter((o) => o.kind === k && !objOwners.has(o.id));
+  const freeObj = (k: GpsObjectKind) => freeList(k).length;
+  const ro = !data?.can_edit;  // W3a: admin / manager — faqat ko'radi
+  const conflicts = useMemo(() => {
+    const drv = new Map<number, string[]>();
+    lines.filter((l) => working(l) && l.driver_id).forEach((l) => drv.set(l.driver_id!, [...(drv.get(l.driver_id!) ?? []), l.plate]));
+    const errs = [...drv].filter(([, ps]) => ps.length > 1).map(([id, ps]) =>
+      t("gr_c_driver", { name: (data?.drivers ?? []).find((d) => d.id === id)?.full_name ?? `#${id}`, plates: ps.join(", ") }));
+    lines.filter((l) => l.mode === "off" && !l.reason.trim()).forEach((l) => errs.push(t("gr_c_reason", { plate: l.plate })));
+    const infos = [...owners].filter(([, ps]) => ps.length > 1).map(([id, ps]) => t("gr_c_mfy", { name: mName.get(id) ?? `#${id}`, plates: ps.join(", ") }));
+    return { errs, infos };
+  }, [lines, owners, mName, data, t]);
   const hasKind = (k: GpsObjectKind) => objects.some((o) => o.kind === k);
   const changed = (l: Line) => orig.get(l.vehicle_id) !== snap(l);
   const dirty = lines.some(changed);
+  const nChanged = lines.filter(changed).length;
   const set = (vid: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.vehicle_id === vid ? { ...l, ...patch } : l)));
   const setMode = (vid: number, mode: Mode) => set(vid, mode === "individual" ? { mode }
-    : mode === "legal" ? { mode, mahalla_ids: [] } : { mode, mahalla_ids: [], object_ids: [] });
+    : mode === "legal" ? { mode, mahalla_ids: [] } : { mode, mahalla_ids: [], object_ids: [], driver_id: null });
   const drivers = data?.drivers ?? [];
   const phone = (id: number | null) => drivers.find((d) => d.id === id)?.phone ?? null;
 
   const save = async () => {
     setBusy(true);
     try {
-      const rows: ScheduleRow[] = lines.filter((l) => l.mode !== "off").map((l) => ({ vehicle_id: l.vehicle_id, driver_id: l.driver_id,
+      const rows: ScheduleRow[] = lines.filter(working).map((l) => ({ vehicle_id: l.vehicle_id, driver_id: l.driver_id,
         service: l.mode as Service, mahalla_ids: l.mode === "individual" ? l.mahalla_ids : [], object_ids: l.object_ids, mahallas: l.note }));
-      await gpsApi.saveSchedule(rows, day, district);
-      await load(); toast(t("saved"));
+      const off = lines.filter((l) => l.mode === "off").map((l) => ({ vehicle_id: l.vehicle_id, reason: l.reason }));
+      await gpsApi.saveSchedule(rows, day, district, off);
+      await load(); setWeekKey((k) => k + 1); toast(t("saved"));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
   /** Kechagi biriktirishlar — saqlanmagan o'zgarish sifatida (keyin «Saqlash»). */
@@ -121,12 +148,13 @@ export function ScheduleSection({ district, title }: { district: number; title?:
       const ok = new Set(mahallas.map((m) => m.id));
       setLines((ls) => ls.map((l) => { const p = prev.get(l.vehicle_id);
         return p ? { ...l, driver_id: p.driver_id, mode: p.mode, mahalla_ids: p.mahalla_ids.filter((id) => ok.has(id)),
-          object_ids: p.object_ids.filter((id) => oById.has(id)), note: p.note } : l; }));
+          object_ids: p.object_ids.filter((id) => oById.has(id)), note: p.note, reason: p.reason } : l; }));
       toast(t("sch_copied_unsaved", { d: dmy(localDay(-1, day)) }));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
 
-  const status = (l: Line) => l.mode === "off" ? { label: t("sch_st_off"), color: MODE_COLOR.off }
+  const status = (l: Line) => l.mode === "none" ? { label: t("gr_st_none"), color: MODE_COLOR.none }
+    : l.mode === "off" ? { label: t("sch_st_off"), color: MODE_COLOR.off }
     : l.mode === "legal" ? { label: t("sch_st_legal"), color: MODE_COLOR.legal }
     : l.mahalla_ids.length ? { label: t("sch_st_assigned"), color: MODE_COLOR.individual } : { label: t("sch_st_unassigned"), color: "error.main" };
   const popLine = lines.find((l) => l.vehicle_id === pop?.vid) ?? null;
@@ -135,15 +163,16 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   /** МСП / konteyner katagi: ko'p bo'lsa — «N ta» chip va «Tahrirlash». */
   const objCell = (l: Line, kind: GpsObjectKind) => {
     const ids = l.object_ids.filter((id) => oById.get(id)?.kind === kind);
-    if (l.mode === "off") return <Typography variant="body2" color="text.secondary" sx={{ pt: 0.5 }}>—</Typography>;
+    if (!working(l)) return <Typography variant="body2" color="text.secondary" sx={{ pt: 0.5 }}>—</Typography>;
     const chipSx = { bgcolor: (th: import("@mui/material").Theme) => alpha(th.palette[KIND_COLOR[kind]].main, 0.14), fontWeight: 600 };
     return (
       <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" alignItems="center" data-objects={kind}>
         {ids.length > MANY ? <Chip size="small" sx={chipSx} label={t(kind === "msp" ? "sch_n_msp" : "sch_n_kon", { n: ids.length })} />
           : ids.map((id) => <Chip key={id} size="small" sx={chipSx} label={oById.get(id)?.name ?? `#${id}`}
-            onDelete={() => set(l.vehicle_id, { object_ids: l.object_ids.filter((x) => x !== id) })} />)}
-        <Chip size="small" variant="outlined" clickable disabled={!hasKind(kind)} data-add-obj={kind}
-          label={ids.length > MANY ? t("edit") : t(kind === "msp" ? "sch_add_msp" : "sch_add_kon")} onClick={(e) => open(e, l.vehicle_id, kind)} />
+            onDelete={ro ? undefined : () => set(l.vehicle_id, { object_ids: l.object_ids.filter((x) => x !== id) })} />)}
+        {!ro && <Chip size="small" variant="outlined" clickable disabled={!hasKind(kind)} data-add-obj={kind}
+          label={ids.length > MANY ? t("edit") : t(kind === "msp" ? "sch_add_msp" : "sch_add_kon")} onClick={(e) => open(e, l.vehicle_id, kind)} />}
+        {ro && !ids.length && <Typography variant="body2" color="text.secondary">—</Typography>}
       </Stack>
     );
   };
@@ -172,7 +201,20 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   })();
 
   const freeMsp = freeObj("msp"), freeKon = freeObj("kon");
-  const showFree = data && ((mahallas.length > 0 && unassigned.length > 0) || freeMsp > 0 || freeKon > 0);
+  const nMsp = objects.filter((o) => o.kind === "msp").length, nKon = objects.filter((o) => o.kind === "kon").length;
+  const nOn = lines.filter(working).length;
+  const facts = data?.facts ?? {};
+  const assignTo = (vid: number) => {
+    if (!assign) return;
+    const l = lines.find((x) => x.vehicle_id === vid)!;
+    set(vid, assign.kind === "mfy" ? { mahalla_ids: [...l.mahalla_ids, assign.id] } : { object_ids: [...l.object_ids, assign.id] });
+    setAssign(null);
+  };
+  const freeChip = (key: string, label: string, kind: Assign["kind"], id: number) => <Chip key={key} size="small" label={label} variant="outlined"
+    clickable={!ro} onClick={ro ? undefined : (e) => setAssign({ el: e.currentTarget, kind, id })} data-free={label} />;
+  const kpi = (label: string, v: string, bad?: boolean) => <Box sx={{ px: 1.5, py: 0.75, border: 1, borderColor: bad ? "error.main" : "divider",
+    borderRadius: 1, minWidth: 110 }}><Typography variant="caption" color="text.secondary" component="div">{label}</Typography>
+    <Typography sx={{ fontWeight: 700, color: bad ? "error.main" : undefined }}>{v}</Typography></Box>;
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }} id={`schedule-${district}`} data-schedule>
@@ -180,33 +222,41 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         <Typography variant="h6">{title ? `${title} — ` : ""}{t("gps_tab_schedule")} — {dmy(day)}</Typography>
         <TextField size="small" type="date" value={day} onChange={(e) => setDay(e.target.value || localDay())} sx={{ width: 160 }}
           inputProps={{ "aria-label": t("sch_day") }} />
+        {ro && <Chip size="small" label={t("gr_readonly")} id="grafik-ro" />}
         <Box sx={{ flex: 1 }} />
-        <Button variant="outlined" startIcon={<GroupsIcon />} onClick={() => setGroupsOpen(true)} disabled={!mahallas.length}
-          data-mahalla-groups>{t("mg_btn")}</Button>
-        <Button variant="outlined" startIcon={<CopyIcon />} onClick={copy} disabled={busy} id={`sch-copy-${district}`}>{t("sch_copy_yesterday")}</Button>
-        <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => setImporting(true)} data-svodka-import>{t("svk_import_btn")}</Button>
-        <Button variant="contained" disableElevation onClick={save} disabled={busy || !dirty} id={`sch-save-${district}`}>{t("save")}</Button>
+        {!ro && <>
+          <Button variant="outlined" startIcon={<CopyIcon />} onClick={copy} disabled={busy} id={`sch-copy-${district}`}>{t("sch_copy_yesterday")}</Button>
+          <Button variant="outlined" startIcon={<GroupsIcon />} onClick={() => setGroupsOpen(true)} disabled={!mahallas.length}
+            data-mahalla-groups>{t("mg_btn")}</Button>
+          <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => setImporting(true)} data-svodka-import>{t("svk_import_btn")}</Button>
+          <Button variant="contained" disableElevation onClick={save} disabled={busy || !dirty} id={`sch-save-${district}`}>
+            {t("save")}{nChanged ? ` (${nChanged})` : ""}</Button>
+        </>}
       </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_e1")}</Typography>
-      {showFree && <Box data-unassigned={unassigned.length}
-        sx={{ mb: 1.5, p: 1.25, borderRadius: 1, bgcolor: (th) => alpha(th.palette.warning.main, 0.12), border: 1, borderColor: "warning.main", fontSize: 14 }}>
-        {t("sch_unassigned_head")}{" "}
-        {mahallas.length > 0 && unassigned.length > 0 && <>{t("sch_unassigned_mfy")} <b>{unassigned.map((m) => m.name).join(", ")}</b>; </>}
-        {hasKind("msp") && <>{t("sch_unassigned_msp")} <b data-free-msp>{freeMsp}</b>; </>}
-        {hasKind("kon") && <>{t("sch_unassigned_kon")} <b data-free-kon>{freeKon}</b></>}
-      </Box>}
+      <WeekStrip district={district} day={day} setDay={setDay} refresh={weekKey} />
+      {data && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ my: 1.5 }} id="grafik-kpis">
+        {kpi(t("gr_k_on"), `${nOn} / ${lines.length}`)}
+        {mahallas.length > 0 && kpi(t("gr_k_unc"), `${unassigned.length} / ${mahallas.length}`, unassigned.length > 0)}
+        {nMsp > 0 && kpi("МСП", `${nMsp - freeMsp} / ${nMsp}`, freeMsp > 0)}
+        {nKon > 0 && kpi(t("obj_kind_kon"), `${nKon - freeKon} / ${nKon}`, freeKon > 0)}
+        {kpi(t("gr_k_conf"), String(conflicts.errs.length), conflicts.errs.length > 0)}
+      </Stack>}
+      {!ro && <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_e1")}</Typography>}
       {data && mahallas.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>{t("sch_no_mahalla_list")}</Alert>}
       {data && objects.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }} data-no-objects>{t("sch_no_objects")}</Alert>}
-      {!data ? <CircularProgress size={24} /> : lines.length === 0 ? <Alert severity="info">{t("sch_no_vehicles")}</Alert> : <>
+      {!data ? <CircularProgress size={24} /> : lines.length === 0 ? <Alert severity="info">{t("sch_no_vehicles")}</Alert> :
+      <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", xl: "minmax(0,1fr) 300px" } }}>
+        <Box sx={{ minWidth: 0 }}>
         <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
-          <Table size="small" sx={{ minWidth: 1040 }}>
+          <Table size="small" sx={{ minWidth: 1160 }}>
             <TableHead><TableRow sx={{ "& th": { fontWeight: 700, bgcolor: "background.paper",
               backgroundImage: (th) => `linear-gradient(${th.palette.action.hover}, ${th.palette.action.hover})` } }}>
               <TableCell sx={{ width: 44, ...STICK(0) }}>{t("sch_col_n")}</TableCell>
               <TableCell sx={{ width: 120, ...STICK(44), ...EDGE }}>{t("sch_col_plate")}</TableCell>
-              <TableCell sx={{ width: 160 }}>{t("sch_col_status")}</TableCell>
+              <TableCell sx={{ width: 170 }}>{t("sch_col_status")}</TableCell>
               <TableCell sx={{ width: 180 }}>{t("live_driver")}</TableCell><TableCell sx={{ minWidth: 200 }}>{t("sch_col_mahallas")}</TableCell>
               <TableCell sx={{ width: 190 }}>{t("sch_col_msp")}</TableCell><TableCell sx={{ width: 220 }}>{t("sch_col_kon")}</TableCell>
+              <TableCell sx={{ width: 120 }}>{t("gr_col_fact")}</TableCell>
             </TableRow></TableHead>
             <TableBody>
               {lines.map((l, n) => {
@@ -216,25 +266,29 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                     sx={{ "& td": { verticalAlign: "top", bgcolor: "background.paper", // qotirilgan ustunlar ostidan matn ko'rinmasin — fon shaffof emas
                       backgroundImage: (th) => changed(l) ? `linear-gradient(${alpha(th.palette.warning.main, 0.12)}, ${alpha(th.palette.warning.main, 0.12)})` : "none" },
                       "& td:first-of-type": { boxShadow: (th) => changed(l) ? `inset 3px 0 0 ${th.palette.warning.main}` : undefined },
-                      opacity: l.mode === "off" ? 0.7 : 1 }}>
+                      opacity: working(l) ? 1 : 0.75 }}>
                     <TableCell sx={{ color: "text.secondary", ...STICK(0) }}>{n + 1}</TableCell>
                     <TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap", ...STICK(44), ...EDGE }}>{l.plate}</TableCell>
                     <TableCell>
                       <Select size="small" fullWidth value={l.mode} onChange={(e) => setMode(l.vehicle_id, e.target.value as Mode)} data-mode={l.mode}
-                        renderValue={() => <Stack direction="row" spacing={1} alignItems="center">
+                        disabled={ro} renderValue={() => <Stack direction="row" spacing={1} alignItems="center">
                           <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: st.color, flexShrink: 0 }} />
                           <Typography variant="body2" sx={{ color: st.color, fontWeight: 600 }} noWrap>{st.label}</Typography></Stack>}>
                         <MenuItem value="individual">{t("sch_mode_individual")}</MenuItem>
                         <MenuItem value="legal">{t("sch_mode_legal")}</MenuItem>
                         <MenuItem value="off">{t("sch_mode_off")}</MenuItem>
+                        <MenuItem value="none">{t("gr_st_none")}</MenuItem>
                       </Select>
+                      {l.mode === "off" && <TextField size="small" fullWidth placeholder={t("gr_reason")} value={l.reason} disabled={ro}
+                        onChange={(e) => set(l.vehicle_id, { reason: e.target.value })} inputProps={{ maxLength: 200, "data-reason": l.plate }}
+                        error={!l.reason.trim()} sx={{ mt: 0.5 }} />}
                     </TableCell>
                     <TableCell>
-                      <Select size="small" fullWidth displayEmpty value={l.driver_id ?? ""} disabled={l.mode === "off"}
+                      <Select size="small" fullWidth displayEmpty value={l.driver_id ?? ""} disabled={ro || !working(l)}
                         onChange={(e) => set(l.vehicle_id, { driver_id: e.target.value === "" ? null : Number(e.target.value) })}>
                         <MenuItem value="">{t("sch_no_driver")}</MenuItem>
                         {drivers.map((d) => <MenuItem key={d.id} value={d.id}
-                          disabled={lines.some((x) => x.vehicle_id !== l.vehicle_id && x.mode !== "off" && x.driver_id === d.id)}>{d.full_name}</MenuItem>)}
+                          disabled={lines.some((x) => x.vehicle_id !== l.vehicle_id && working(x) && x.driver_id === d.id)}>{d.full_name}</MenuItem>)}
                       </Select>
                       {phone(l.driver_id) && <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "ui-monospace, monospace" }}>
                         {phone(l.driver_id)}</Typography>}
@@ -242,35 +296,101 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                     <TableCell>
                       {l.mode === "individual" ? <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" alignItems="center" data-mahallas>
                         {l.mahalla_ids.map((id) => <Chip key={id} size="small" label={mName.get(id) ?? `#${id}`}
-                          onDelete={() => set(l.vehicle_id, { mahalla_ids: l.mahalla_ids.filter((x) => x !== id) })}
+                          onDelete={ro ? undefined : () => set(l.vehicle_id, { mahalla_ids: l.mahalla_ids.filter((x) => x !== id) })}
                           sx={{ bgcolor: (th) => alpha(th.palette.primary.main, 0.12), color: "primary.main", fontWeight: 600,
                             "& .MuiChip-deleteIcon": { color: "primary.main" } }} />)}
-                        <Chip size="small" variant="outlined" clickable label={t("sch_add_mfy")} data-add-mfy
-                          onClick={(e) => open(e, l.vehicle_id, "mfy")} disabled={!mahallas.length} />
+                        {!ro && <Chip size="small" variant="outlined" clickable label={t("sch_add_mfy")} data-add-mfy
+                          onClick={(e) => open(e, l.vehicle_id, "mfy")} disabled={!mahallas.length} />}
                       </Stack>
                         : <Typography variant="body2" color="text.secondary" sx={{ pt: 0.5 }}>
                           {l.mode === "legal" ? t("sch_legal_no_mahalla") : "—"}</Typography>}
                       {l.note && <Chip size="small" color="warning" variant="outlined" sx={{ mt: 0.5, maxWidth: "100%" }} data-note
-                        label={t("sch_note", { text: l.note })} onDelete={() => set(l.vehicle_id, { note: null })} />}
+                        label={t("sch_note", { text: l.note })} onDelete={ro ? undefined : () => set(l.vehicle_id, { note: null })} />}
                     </TableCell>
                     <TableCell>{objCell(l, "msp")}</TableCell>
                     <TableCell>{objCell(l, "kon")}</TableCell>
+                    <TableCell><FactCell f={facts[String(l.vehicle_id)]} /></TableCell>
                   </TableRow>
                 );
               })}
             </TableBody>
           </Table>
         </TableContainer>
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>{t("sch_changed_note")}</Typography>
-      </>}
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+          {!ro && <>{t("sch_changed_note")} </>}{t("gr_fact_hint")}</Typography>
+        </Box>
+        <Stack spacing={1.5} id="grafik-side">
+          {(unassigned.length > 0 || freeMsp > 0 || freeKon > 0) && <Paper variant="outlined" sx={{ p: 1.25 }} data-unassigned={unassigned.length}>
+            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>{t("gr_free")}</Typography>
+            {mahallas.length > 0 && unassigned.length > 0 && <Box sx={{ mb: 1 }}>
+              <Typography variant="caption" color="text.secondary">{t("sch_unassigned_mfy")} {unassigned.length}</Typography>
+              <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap">{unassigned.map((m) => freeChip(`m${m.id}`, m.name, "mfy", m.id))}</Stack>
+            </Box>}
+            {([["msp", freeMsp, "sch_unassigned_msp"], ["kon", freeKon, "sch_unassigned_kon"]] as [GpsObjectKind, number, MessageKey][]).map(([k, n, lbl]) =>
+              n > 0 && <Box key={k} sx={{ mb: 1 }}>
+                <Typography variant="caption" color="text.secondary">{t(lbl)} <b data-free-msp={k === "msp" ? "" : undefined}
+                  data-free-kon={k === "kon" ? "" : undefined}>{n}</b></Typography>
+                <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap">
+                  {freeList(k).slice(0, 40).map((o) => freeChip(`o${o.id}`, o.name, "obj", o.id))}
+                  {n > 40 && <Typography variant="caption" color="text.secondary">… +{n - 40}</Typography>}</Stack>
+              </Box>)}
+            {!ro && <Typography variant="caption" color="text.secondary">{t("gr_free_hint")}</Typography>}
+          </Paper>}
+          {(conflicts.errs.length > 0 || conflicts.infos.length > 0) && <Paper variant="outlined" sx={{ p: 1.25 }} id="grafik-conflicts">
+            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>{t("gr_conf")}</Typography>
+            {conflicts.errs.map((x, i) => <Typography key={`e${i}`} variant="body2" color="error.main">⚠ {x}</Typography>)}
+            {conflicts.infos.map((x, i) => <Typography key={`i${i}`} variant="body2" color="text.secondary">ⓘ {x}</Typography>)}
+          </Paper>}
+        </Stack>
+      </Box>}
+      {assign && <Menu open anchorEl={assign.el} onClose={() => setAssign(null)} id="grafik-assign">
+        <MenuItem disabled dense>{t("gr_assign_to")}</MenuItem>
+        {lines.filter((l) => assign.kind === "mfy" ? l.mode === "individual" : working(l)).map((l) =>
+          <MenuItem key={l.vehicle_id} onClick={() => assignTo(l.vehicle_id)} sx={{ fontFamily: "ui-monospace, monospace" }}>{l.plate}</MenuItem>)}
+      </Menu>}
       {pop && popLine && pickerProps && <Picker anchor={pop.el} id={`picker-${pop.kind}`} onClose={() => setPop(null)}
         right={pop.kind === "kon"} groupHint={pop.kind === "mfy" ? "mg" : "obj"} {...pickerProps} />}
       {groupsOpen && <MahallaGroupsDialog district={district} mahallas={mahallas} groups={mGroups} onClose={() => setGroupsOpen(false)}
         onChange={(gs) => setData((d) => d && { ...d, mahalla_groups: gs })} />}
       {importing && <SvodkaDialog district={district} title={title} onClose={() => setImporting(false)}
-        onDone={(days) => { setImporting(false); if (days.includes(day)) load(); }} />}
+        onDone={(days) => { setImporting(false); setWeekKey((k) => k + 1); if (days.includes(day)) load(); }} />}
     </Paper>
   );
+}
+
+/** «Kecha fakt» — kechagi agent ko'rsatkichi: MFY — kunlik qamrov %, МСП/konteyner — borilgan / rejada, yuridik — yopilgan arizalar. */
+function FactCell({ f }: { f?: ScheduleFact }) {
+  const { t } = useI18n();
+  if (!f) return <Typography variant="body2" color="text.secondary">—</Typography>;
+  const parts: React.ReactNode[] = [];
+  if (f.mfy != null) parts.push(<b key="m" style={{ color: f.mfy >= 80 ? "#2e7d32" : f.mfy >= 50 ? "#ed6c02" : "#d32f2f" }}>{f.mfy}%</b>);
+  if (f.obj) parts.push(<span key="o">{t("gr_f_obj", { x: f.obj[0], y: f.obj[1] })}</span>);
+  if (f.req != null) parts.push(<span key="r">{t("gr_f_req", { n: f.req })}</span>);
+  if (f.service === "individual" && f.gps === false) parts.push(<Box key="g" component="span" sx={{ color: "error.main" }}>{t("gr_f_nogps")}</Box>);
+  return <Stack spacing={0.25} sx={{ fontSize: 13 }} data-fact>{parts.length ? parts : "—"}</Stack>;
+}
+
+/** Hafta lentasi (Du–Ya): saqlangan / bo'sh, «Chiqmaydi» soni, kunlik MFY qamrovi %; bosilgan kun ochiladi. */
+function WeekStrip({ district, day, setDay, refresh }: { district: number; day: string; setDay: (d: string) => void; refresh: number }) {
+  const { t } = useI18n();
+  const w0 = monday(day);
+  const [w, setW] = useState<ScheduleWeekDay[] | null>(null);
+  useEffect(() => { gpsApi.scheduleWeek(w0, district).then(setW).catch(() => setW(null)); }, [w0, district, refresh]);
+  return <Stack direction="row" spacing={0.75} alignItems="stretch" id="grafik-week" sx={{ overflowX: "auto", pb: 0.5 }}>
+    <IconButton size="small" onClick={() => setDay(localDay(-7, day))} aria-label="prev"><PrevIcon /></IconButton>
+    {(w ?? WD.map((_, i) => ({ day: localDay(i, w0), rows: 0, off: 0, pct: null, today: false }))).map((x, i) => {
+      const on = x.day === day;
+      return <ButtonBase key={x.day} onClick={() => setDay(x.day)} data-wd={x.day} sx={{ display: "block", textAlign: "left", minWidth: 104, px: 1.25, py: 0.75,
+        borderRadius: 1, border: 1, borderColor: on ? "primary.main" : "divider", bgcolor: on ? (th) => alpha(th.palette.primary.main, 0.08) : undefined }}>
+        <Typography variant="body2" sx={{ fontWeight: 700 }}>{WD[i]} {dmy(x.day).slice(0, 5)}{x.today && <Box component="span"
+          sx={{ ml: 0.5, color: "primary.main", fontWeight: 600, fontSize: 11 }}>· {t("gr_today")}</Box>}</Typography>
+        <Typography variant="caption" color={x.rows ? "success.main" : "text.secondary"} component="div">
+          {x.rows ? `✓ ${t("gr_saved", { n: x.rows })}` : t("gr_empty")}{x.off ? ` · ${t("gr_off_n", { n: x.off })}` : ""}</Typography>
+        {x.pct != null && <Typography variant="caption" sx={{ fontWeight: 700 }} component="div">{x.pct}%</Typography>}
+      </ButtonBase>;
+    })}
+    <IconButton size="small" onClick={() => setDay(localDay(7, day))} aria-label="next"><NextIcon /></IconButton>
+  </Stack>;
 }
 
 interface PickItem { id: number; label: string; sub: string; group?: string }

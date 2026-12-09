@@ -17,12 +17,13 @@ import { BookHourly, BookMfy } from "./BookMfy";
 import type { BookGroups, BookMatrix, BookObjCell, BookObjects, BookRow, CoverageMahalla, ObjectStatus, StickStatus } from "@/types";
 import { GroupsGrid } from "./BookTex";
 import { BookPeriodBar, useBookPeriod } from "./bookPeriod";
+import { ScheduleSection } from "@/pages/gps/ScheduleSection";
 import { KPI_MAX, KpiStrip, type KpiLevel, type KpiMeta } from "./KpiStrip";
 import { useStatFmt } from "./statFmt";
 
 const CoverageMap = lazy(() => import("@/components/CoverageMap"));  // Leaflet — alohida bo'lak
 
-type Tab3 = "mfy" | "msp" | "kon" | "groups";
+type Tab3 = "mfy" | "msp" | "kon" | "groups" | "grafik";
 type Sel = { t: "mah"; id: number; name: string } | { t: "obj"; kind: "msp" | "kon"; row: number; day: number | null } | null;
 const dm = (s: string) => s.slice(8, 10) + "." + s.slice(5, 7);
 const dmy = (s: string) => s.split("-").reverse().join(".");
@@ -33,8 +34,9 @@ export const OBJ_MARK: Record<ObjectStatus, [string, string]> = { bordi: ["✓",
 const OBJ_LABEL: Record<ObjectStatus, MessageKey> = { bordi: "obj_st_bordi", boshqa: "obj_st_boshqa", bormadi: "obj_st_bormadi",
   qoshimcha: "obj_st_qoshimcha", yoq: "obj_st_yoq" };
 
-export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { district: number; name: string;
-  crumbs: { label: string; onClick: () => void }[]; onOpenVehicle?: (id: number) => void }) {
+export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: { district: number; name: string;
+  crumbs: { label: string; onClick: () => void }[]; onOpenVehicle?: (id: number) => void;
+  /** W3a: admin/manager Statistika'da «Grafik» tabi (faqat ko'rish); dispatch'da Grafik — chap menyuda */ grafik?: boolean }) {
   const { t, tErr } = useI18n();
   const fmt = useStatFmt();
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
@@ -101,10 +103,12 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { distri
       sx={{ flex: 1, minWidth: 0, "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
       <Tab value="mfy" label={t("st3_cov_mfy")} /><Tab value="msp" label="МСП" /><Tab value="kon" label={t("obj_kind_kon")} />
       <Tab value="groups" label={t("bk_g_title")} />
+      {grafik && <Tab value="grafik" label={t("gps_tab_schedule")} />}
     </Tabs>
-      {<Tooltip title={t("bk_xlsx_hint")}><span><Button size="small" variant="outlined" startIcon={<DownloadIcon />}
+      {tab !== "grafik" && <Tooltip title={t("bk_xlsx_hint")}><span><Button size="small" variant="outlined" startIcon={<DownloadIcon />}
         disabled={exporting} onClick={doExport} id="book-xlsx">{t("bk_xlsx")}</Button></span></Tooltip>}
     </Stack>
+    {tab === "grafik" ? <ScheduleSection district={district} /> :
     <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: sel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
         {/* MFY qamrovi: Haftalik (agent haftalik varag'i) | Soatlik (qamrovning soatlik o'zgarishi — «Соатлик» varag'i) */}
@@ -124,7 +128,7 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle }: { distri
           onHourly={mfyView === "hourly" ? undefined : () => setMfyView("hourly")} />
           : objs && <ObjPanel d={objs} row={sel.row} day={sel.day} />}
       </SidePanel>}
-    </Box>
+    </Box>}
   </Stack>;
 }
 
