@@ -15,7 +15,8 @@ import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import type { BookMatrix, BookRow, BookVals } from "@/types";
 import { Card, LineChart, StackBars } from "./charts";
-import { KPI_MAX, KpiStrip, type KpiLevel, type KpiMeta } from "./KpiStrip";
+import { type KpiLevel } from "./KpiStrip";
+import { WeekKpis } from "./WeekKpi";
 import { useStatFmt, type Fmt } from "./statFmt";
 
 type Q = Record<string, string | number | undefined>;
@@ -30,7 +31,6 @@ export function CovBook({ params, region, setRegion, onDistrict, showPeriod }: {
   const q = params ?? own.params;
   const [data, setData] = useState<BookMatrix | null>(null);
   const [loading, setLoading] = useState(false);
-  const [pinned, setPinned] = useState<string[]>([]);
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [regionOwn, setRegionOwn] = useState<number | null>(null);
   const reg = region !== undefined ? region : regionOwn;
@@ -41,22 +41,11 @@ export function CovBook({ params, region, setRegion, onDistrict, showPeriod }: {
   useEffect(() => {
     let off = false;
     setLoading(true);
-    gpsApi.bookMatrix(q).then((r) => { if (!off) { setData(r); setPinned(r.pinned); } }).catch(fail).finally(() => { if (!off) setLoading(false); });
+    gpsApi.bookMatrix(q).then((r) => { if (!off) setData(r); }).catch(fail).finally(() => { if (!off) setLoading(false); });
     return () => { off = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const opts: KpiMeta[] = useMemo(() => (data?.cols ?? []).map((c) => ({ ...c, label: t(`bk_${c.key}` as MessageKey) })), [data, t]);
-  const savePins = (keys: string[]) => {
-    const prev = pinned;
-    setPinned(keys);
-    gpsApi.bookKpis(keys).then((r) => setPinned(r.pinned)).catch((e) => { setPinned(prev); fail(e); });
-  };
-  const togglePin = (k: string) => {
-    if (pinned.includes(k)) savePins(pinned.filter((x) => x !== k));
-    else if (pinned.length < KPI_MAX) savePins([...pinned, k]);
-    else toast(t("st3_kpi_add_hint"), "warning");
-  };
   const [zipping, setZipping] = useState(false);
   const zip = async () => { setZipping(true); try { await gpsApi.bookAgentZip(q); } catch (e) { fail(e); } finally { setZipping(false); } };
 
@@ -82,10 +71,9 @@ export function CovBook({ params, region, setRegion, onDistrict, showPeriod }: {
       <Tooltip title={t("st3_agent_zip_hint")}><span><Button variant="outlined" size="small" startIcon={<DownloadIcon />} disabled={zipping}
         onClick={zip} id="book-zip">{t("bk_zip")}</Button></span></Tooltip>
     </Stack>
-    <KpiStrip opts={opts} keys={pinned} setKeys={savePins} level={total} fmt={fmt} sortKey={sortKey} onSort={setSortKey}
-      prevFrom={data.prev_from} prevTo={data.prev_to} id="book-kpis" />
+    <WeekKpis region={regRow && !oneRegion ? regRow.region_id : null} />
     <Paper variant="outlined" sx={{ p: 1.5 }}>
-      <CovMatrix rows={rows} total={total} districts={showDistricts} fmt={fmt} sortKey={sortKey} setSortKey={setSortKey} pinned={pinned} onPin={togglePin}
+      <CovMatrix rows={rows} total={total} districts={showDistricts} fmt={fmt} sortKey={sortKey} setSortKey={setSortKey}
         onRow={(r) => (showDistricts ? onDistrict(r.district_id!, r.name) : pickRegion(r.region_id ?? null))} />
     </Paper>
     <BookCharts data={data} fmt={fmt} />
@@ -95,19 +83,19 @@ export function CovBook({ params, region, setRegion, onDistrict, showPeriod }: {
 /** Matritsa: qator — viloyat yoki tuman; ustunlar — agent ko'rsatkichlari; sarlavha bosilsa saralanadi, 📌 — KPI'ga. */
 export function CovMatrix({ rows, total, districts, fmt, sortKey, setSortKey, pinned, onPin, onRow }: {
   rows: BookRow[]; total: KpiLevel; districts: boolean; fmt: Fmt; sortKey: string | null; setSortKey: (k: string | null) => void;
-  pinned: string[]; onPin: (k: string) => void; onRow: (r: BookRow) => void }) {
+  pinned?: string[]; onPin?: (k: string) => void; onRow: (r: BookRow) => void }) {
   const { t } = useI18n();
   const cols = ["c_pct", "c_day", "c_left", "msp_pct", "kon_pct", "went_avg", "stuck"];
   const sorted = useMemo(() => !sortKey ? rows : [...rows].sort((a, b) => (b.values[sortKey] ?? -1) - (a.values[sortKey] ?? -1)), [rows, sortKey]);
   const head = (k: string) => {
-    const on = pinned.includes(k);
+    const on = !!pinned?.includes(k);
     return <XTh key={k} num w={k === "went_avg" ? 120 : 96} onClick={() => setSortKey(sortKey === k ? null : k)}
       sx={{ cursor: "pointer", whiteSpace: "pre-line", color: sortKey === k ? "primary.main" : undefined }}>
       <Stack direction="row" alignItems="center" justifyContent="flex-end" spacing={0.25}>
         <span>{t(k === "went_avg" ? "bk_tex" : (`bk_${k}` as MessageKey))}{sortKey === k ? " ▼" : ""}</span>
-        <Tooltip title={t(on ? "st3_kpi_unpin" : "st3_kpi_add")}><IconButton size="small" data-pin={k} sx={{ p: 0.25 }}
+        {onPin && <Tooltip title={t(on ? "st3_kpi_unpin" : "st3_kpi_add")}><IconButton size="small" data-pin={k} sx={{ p: 0.25 }}
           onClick={(e) => { e.stopPropagation(); onPin(k); }}>
-          {on ? <PinnedIcon sx={{ fontSize: 15 }} color="primary" /> : <PinIcon sx={{ fontSize: 15, opacity: 0.5 }} />}</IconButton></Tooltip>
+          {on ? <PinnedIcon sx={{ fontSize: 15 }} color="primary" /> : <PinIcon sx={{ fontSize: 15, opacity: 0.5 }} />}</IconButton></Tooltip>}
       </Stack>
     </XTh>;
   };

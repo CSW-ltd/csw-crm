@@ -33,6 +33,19 @@ async def book_matrix(period: str = PERIOD, d_from: date | None = Query(None, al
     return await book.matrix(db, user, period, d_from, d_to, district_id)
 
 
+@router.get("/book/week-kpi")
+async def book_week_kpi(district_id: int | None = None, region_id: int | None = None, user: User = Book, db: AsyncSession = DB) -> dict:
+    """Qamrov KPI — joriy hafta (dushanba → bugun), davr tanlovidan mustaqil: MFY qamrovi %, mahalla ichida / tashqarida vaqt,
+    borilmagan konteyner / МСП (grafikda rejadagilar)."""
+    return await book.week_kpi(db, user, district_id, region_id)
+
+
+@router.get("/book/week-kpi/{kpi}")
+async def book_week_kpi_detail(kpi: str, district_id: int, user: User = Book, db: AsyncSession = DB) -> dict:
+    """KPI bosilganda — tuman jadvali (mahallalar / mashinalar / borilmagan obyektlar joylashuvi bilan)."""
+    return await book.week_kpi_detail(db, user, kpi, district_id)
+
+
 class BookKpisIn(BaseModel):
     keys: list[str] = Field(max_length=8)
 

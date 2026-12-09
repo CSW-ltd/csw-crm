@@ -2,7 +2,7 @@ import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
 import type { AgMfy, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
-  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay } from "@/types";
+  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey } from "@/types";
 
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
 /** D3b: bozor nuqtalari — ko'rish (legal tanlaydi), yaratish / ko'chirish — GPS */
@@ -37,6 +37,11 @@ export const gpsApi = {
     .then((r) => r.data),
   // W1: qamrov matritsasi (admin Statistika va dispatch — bir xil)
   bookMatrix: (q: Record<string, string | number | undefined>) => api.get<BookMatrix>("/gps/book/matrix", { params: q }).then((r) => r.data),
+  bookWeekKpi: (q: { district_id?: number; region_id?: number }) =>
+    api.get<WeekKpi>("/gps/book/week-kpi", { params: q, timeout: 120_000 }).then((r) => r.data),
+  bookWeekKpiDetail: (kpi: WeekKpiKey, district_id: number) =>
+    api.get<{ kpi: string; from: string; to: string; rows: Record<string, string | number | null>[] }>(`/gps/book/week-kpi/${kpi}`,
+      { params: { district_id } }).then((r) => r.data),
   bookAgentMfy: (district: number, q: { month?: string; sheet?: string }) =>
     api.get<AgMfy>(`/gps/book/${district}/agent-mfy`, { params: q, timeout: 120_000 }).then((r) => r.data),
   bookMahalla: (district: number, mahalla: number, day: string) =>

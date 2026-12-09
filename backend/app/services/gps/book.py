@@ -270,3 +270,25 @@ async def groups(db: AsyncSession, user: User, district_id: int, kind: str, peri
     return {"district_id": district_id, "kind": kind, "gps_ok": ctx["gps_ok"], "from": w.d0.isoformat(),
             "to": (w.d1 - timedelta(days=1)).isoformat(), "days": [{"date": d.isoformat(), "wd": HAFTA[d.weekday()]} for d in days],
             "rows": out}
+
+
+# ---------------------------------------------------------------- Qamrov KPI (joriy hafta, davrdan mustaqil)
+async def week_kpi(db: AsyncSession, user: User, district_id: int | None = None, region_id: int | None = None) -> dict:
+    """Doiradagi tumanlar: har tuman qiymatlari va jami (services/gps/week_kpi)."""
+    from app.services import stats_topics as st
+    from app.services.gps import week_kpi as wk
+    check(user)
+    scope = st._scope(user, district_id)
+    ds = [d for d in await st._districts(db, scope) if region_id is None or district_id is not None or d.region_id == region_id]
+    d0, d1 = wk.window()
+    rows = [{"district_id": d.id, "name": d.name} | await wk.summary(db, d.id, d0, d1) for d in ds]
+    return {"from": d0.isoformat(), "to": d1.isoformat(), "total": wk.total(rows), "districts": rows}
+
+
+async def week_kpi_detail(db: AsyncSession, user: User, kpi: str, district_id: int) -> dict:
+    from app.services import stats_topics as st
+    from app.services.gps import week_kpi as wk
+    check(user)
+    st._scope(user, district_id)
+    d0, d1 = wk.window()
+    return {"kpi": kpi, "from": d0.isoformat(), "to": d1.isoformat(), "rows": await wk.detail(db, district_id, kpi, d0, d1)}

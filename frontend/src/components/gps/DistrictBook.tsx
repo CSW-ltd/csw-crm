@@ -2,7 +2,7 @@
  * Tepada: yo'l (Respublika › Viloyat › Tuman), Hafta ‹ › / Oy, KPI qatori (W1 bilan bir xil tanlov); tablar: MFY qamrovi (agent varaqlari) ·
  * МСП · Konteyner (obyekt × kun) · Guruhlar tekshiruvi; o'ng panel — tanlangan mahalla / obyekt / katak, KPI shu tanlovga o'tadi.
  * Texnika — alohida panel (TexBook). onOpenVehicle — dispatch jonli xaritasi. */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Box, Breadcrumbs, ToggleButton, ToggleButtonGroup, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Link, Paper, Stack, Tab, Tabs,  Tooltip, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -14,12 +14,11 @@ import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import { BookHourly, BookMfy } from "./BookMfy";
-import type { BookGroups, BookMatrix, BookObjCell, BookObjects, BookRow, CoverageMahalla, ObjectStatus, StickStatus } from "@/types";
+import type { BookGroups, BookObjCell, BookObjects, CoverageMahalla, ObjectStatus, StickStatus } from "@/types";
 import { GroupsGrid } from "./BookTex";
 import { BookPeriodBar, useBookPeriod } from "./bookPeriod";
 import { ScheduleSection } from "@/pages/gps/ScheduleSection";
-import { KPI_MAX, KpiStrip, type KpiLevel, type KpiMeta } from "./KpiStrip";
-import { useStatFmt } from "./statFmt";
+import { WeekKpis } from "./WeekKpi";
 
 const CoverageMap = lazy(() => import("@/components/CoverageMap"));  // Leaflet — alohida bo'lak
 
@@ -38,7 +37,6 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: 
   crumbs: { label: string; onClick: () => void }[]; onOpenVehicle?: (id: number) => void;
   /** W3a: admin/manager Statistika'da «Grafik» tabi (faqat ko'rish); dispatch'da Grafik — chap menyuda */ grafik?: boolean }) {
   const { t, tErr } = useI18n();
-  const fmt = useStatFmt();
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const per = useBookPeriod();
   const { mode, ym, q, qk, lastDay, wEnd } = per;
@@ -47,13 +45,6 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: 
   const mfyMonth = mode === "week" ? wEnd.slice(0, 7) : ym;
 
   // KPI: tuman qatori (W1 matritsasi bilan bitta manba), tanlov — W1 bilan umumiy
-  const [mx, setMx] = useState<BookMatrix | null>(null);
-  const [pinned, setPinned] = useState<string[]>([]);
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  useEffect(() => { gpsApi.bookMatrix({ ...q, district_id: district }).then((r) => { setMx(r); setPinned(r.pinned); }).catch(fail); }, [qk, district]); // eslint-disable-line react-hooks/exhaustive-deps
-  const savePins = (keys: string[]) => { const prev = pinned; setPinned(keys); gpsApi.bookKpis(keys).then((r) => setPinned(r.pinned)).catch((e) => { setPinned(prev); fail(e); }); };
-  const opts: KpiMeta[] = useMemo(() => (mx?.cols ?? []).map((c) => ({ ...c, label: t(`bk_${c.key}` as MessageKey) })), [mx, t]);
-  const drow: BookRow | undefined = mx?.districts.find((d) => d.district_id === district);
 
   // tablar ma'lumoti
   const [objs, setObjs] = useState<BookObjects | null>(null);
@@ -82,10 +73,6 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: 
     if (sel?.t === "mah") gpsApi.bookMahalla(district, sel.id, lastDay).then(setMah).catch(fail);
   }, [sel, district, lastDay, fail]);
 
-  const level: KpiLevel = sel?.t === "mah"
-    ? { name: sel.name, values: mah ? { c_pct: mah.pct, c_left: mah.total - mah.counts.ok - mah.counts.prev } : null, prev: {} }
-    : sel?.t === "obj" && objs ? { name: objs.rows[sel.row]?.name ?? "", values: { [`${sel.kind}_pct`]: objs.rows[sel.row]?.pct ?? null }, prev: {} }
-    : { name, values: drow?.values ?? null, prev: drow?.prev ?? {} };
 
   return <Stack spacing={1.5} id="district-book">
     <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
@@ -96,8 +83,7 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: 
       <Box sx={{ flex: 1 }} />
       <BookPeriodBar p={per} />
     </Stack>
-    {mx && <KpiStrip opts={opts} keys={pinned} setKeys={(k) => savePins(k.slice(0, KPI_MAX))} level={level} fmt={fmt} sortKey={sortKey} onSort={setSortKey}
-      prevFrom={mx.prev_from} prevTo={mx.prev_to} id="book-kpis" />}
+    <WeekKpis district={district} />
     <Stack direction="row" alignItems="center" sx={{ borderBottom: 1, borderColor: "divider" }}>
     <Tabs value={tab} onChange={(_, v: Tab3) => setTab(v)} id="book-tabs" variant="scrollable" scrollButtons="auto"
       sx={{ flex: 1, minWidth: 0, "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>

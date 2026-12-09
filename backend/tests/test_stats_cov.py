@@ -248,3 +248,38 @@ async def test_book_groups(world, client_factory, sessionmaker):
     row = next(r for r in g["rows"] if "Test МСП-1" in r["members"])
     assert row["cells"][0] == 1 and row["cells"][1] is None and row["visited"] == 1 and "Test МСП-1" not in row["missed"]
     assert (await gps.get(f"/api/v1/gps/book/{a}/groups", params={**P, "kind": "z"})).status_code == 422
+
+
+async def test_book_week_kpi(world, client_factory, sessionmaker, monkeypatch):
+    """Qamrov KPI — joriy hafta (davrdan mustaqil): MFY % = haftalik varaq «Жами»; ichida / tashqarida; borilmagan rejadagi obyektlar."""
+    from sqlalchemy import delete
+
+    from app.services.gps import week_kpi
+    admin, a, mid, msp = await _data(world, client_factory, sessionmaker)
+    gps, legal = await client_factory("gps"), await client_factory("legal")
+    monkeypatch.setattr(week_kpi, "window", lambda: (MON, TUE))
+    r = (await admin.get("/api/v1/gps/book/week-kpi", params={"district_id": a})).json()
+    t = r["total"]
+    assert (r["from"], r["to"]) == (MON.isoformat(), TUE.isoformat())
+    assert (t["mfy_pct"], t["mfy_sticks"], t["mfy_passed"]) == (100.0, 2, 2)  # haftalik varaq «Жами» bilan bir xil (yuqoridagi test)
+    assert (t["msp_plan"], t["msp_missed"], t["kon_missed"]) == (1, 0, 0) and t["t_in"] > 0
+    # davr parametri ta'sir qilmaydi
+    assert (await admin.get("/api/v1/gps/book/week-kpi", params={"district_id": a, **P})).json()["total"] == t
+    m = (await admin.get("/api/v1/gps/book/week-kpi/mfy", params={"district_id": a})).json()["rows"]
+    assert [(x["id"], x["pct"], x["sticks"]) for x in m] == [(mid, 100.0, 2)]
+    tm = (await admin.get("/api/v1/gps/book/week-kpi/time", params={"district_id": a})).json()["rows"]
+    assert sum(x["inside"] for x in tm) == t["t_in"] and sum(x["outside"] for x in tm) == t["t_out"]
+    assert tm[0]["name"] == "60 101 AB" and tm[0]["mahallas"] == "Test MFY-1"
+    # tashrif bo'lmasa — rejadagi МСП «borilmagan», joylashuvi bilan
+    async with sessionmaker() as db:
+        await db.execute(delete(GpsVisit).where(GpsVisit.object_id == msp))
+        await db.commit()
+    assert (await admin.get("/api/v1/gps/book/week-kpi", params={"district_id": a})).json()["total"]["msp_missed"] == 1
+    o = (await admin.get("/api/v1/gps/book/week-kpi/msp", params={"district_id": a})).json()["rows"]
+    assert o[0]["id"] == msp and o[0]["lat"] and o[0]["lng"]
+    # doira
+    g = (await gps.get("/api/v1/gps/book/week-kpi")).json()
+    assert [x["district_id"] for x in g["districts"]] == [world["districts"]["a"]]
+    assert (await gps.get("/api/v1/gps/book/week-kpi/mfy", params={"district_id": world["districts"]["b"]})).status_code == 403
+    assert (await legal.get("/api/v1/gps/book/week-kpi")).status_code == 403
+    assert (await admin.get("/api/v1/gps/book/week-kpi/xx", params={"district_id": a})).json()["error"]["code"] == "bad_kpi"
