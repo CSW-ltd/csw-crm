@@ -48,7 +48,8 @@ export function AgentMfy({ district, districtName, months, sel, onPick, book, sh
     (book ? gpsApi.bookAgentMfy(district, { month, sheet }) : topicsApi.agentMfy({ district_id: district, month, sheet }))
       .then((r) => { setData(r); if (r.sheet !== sheet) setSheet(r.sheet); })
       .catch((e) => {
-        if (errorCode(e) === "not_found" && sheet !== "hourly") { setSheet("hourly"); return; }
+        // tanlangan haftada hali varaq yo'q (qamrov hisoblanmagan) — xato emas: «Соатлик»ka o'tiladi, mavjud haftalar tab'da
+        if (["not_found", "sheet_not_found"].includes(errorCode(e) ?? "") && sheet !== "hourly") { setSheet("hourly"); return; }
         toast(tErr(errorCode(e), errorMessage(e)), "error");
       })
       .finally(() => setLoading(false));
