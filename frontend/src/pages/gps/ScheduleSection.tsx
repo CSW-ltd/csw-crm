@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Autocomplete, Box, Button, ButtonBase, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, InputAdornment, Menu, MenuItem, Paper, Popover, Select, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TextField, Typography } from "@mui/material";
@@ -11,12 +11,13 @@ import NextIcon from "@mui/icons-material/ChevronRight";
 import GroupsIcon from "@mui/icons-material/Workspaces";
 import SearchIcon from "@mui/icons-material/Search";
 import UploadIcon from "@mui/icons-material/UploadFile";
+import FullIcon from "@mui/icons-material/OpenInFull";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { GpsObjectKind, MahallaGroup, ScheduleDay, ScheduleFact, ScheduleRow, ScheduleWeekDay, Service, SvodkaPreview } from "@/types";
+import type { GpsObjectKind, MahallaGroup, MapLayers, ScheduleDay, ScheduleFact, ScheduleRow, ScheduleWeekDay, Service, SvodkaPreview } from "@/types";
 
 const localDay = (offset = 0, from?: string) => {
   const base = from ? Date.parse(from + "T12:00:00Z") : Date.now() + 5 * 3600_000;
@@ -60,8 +61,13 @@ const STICK = (left: number) => ({ position: "sticky", left, zIndex: 2 }) as con
 const EDGE = { borderRight: 1, borderRightColor: "divider" } as const;
 
 type Pop = { el: HTMLElement; vid: number; kind: "mfy" | GpsObjectKind };
-/** Biriktirilmagan chip bosilganda — qaysi mashinaga (W3a). */
-type Assign = { el: HTMLElement; kind: "mfy" | "obj"; id: number };
+/** Biriktirilmagan chip yoki xaritadagi mahalla bosilganda — qaysi mashinaga (W3a/W3b). */
+type Assign = { el?: HTMLElement; pos?: { x: number; y: number }; kind: "mfy" | "obj"; id: number };
+/** W3b: sudralayotgan chip — biriktirilmagan (from yo'q) yoki boshqa mashinadan ko'chirish. */
+type Drag = { kind: "mfy" | "obj"; id: number; from?: number };
+const LiveMap = lazy(() => import("@/components/LiveMap"));
+/** Mashina ranglari (xarita va legenda) — yorug' / qorong'i mavzuda ham farqlanadi. */
+const VCOLORS = ["#1e88e5", "#43a047", "#fb8c00", "#8e24aa", "#00897b", "#e53935", "#3949ab", "#c0ca33", "#6d4c41", "#d81b60", "#00acc1", "#5e35b1"];
 
 /**
  * Kunlik ish jadvali (bitta tuman) — v3 wireframe «Jadval»: T/r · Davlat raqami · Holat · Haydovchi · Mahallalar · МСП · Konteynerlar
@@ -81,6 +87,9 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [pop, setPop] = useState<Pop | null>(null);
   const [assign, setAssign] = useState<Assign | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [focus, setFocus] = useState<number | null>(null);  // legenda bosilganda belgilangan qator
   const [weekKey, setWeekKey] = useState(0);
   const [why, setWhy] = useState<string | null>(null);  // G1: saqlangan kunni o'zgartirish izohi (oyna ochiq — string)
   const [hist, setHist] = useState(false);
@@ -171,7 +180,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
     return (
       <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" alignItems="center" data-objects={kind}>
         {ids.length > MANY ? <Chip size="small" sx={chipSx} label={t(kind === "msp" ? "sch_n_msp" : "sch_n_kon", { n: ids.length })} />
-          : ids.map((id) => <Chip key={id} size="small" sx={chipSx} label={oById.get(id)?.name ?? `#${id}`}
+          : ids.map((id) => <Chip key={id} size="small" sx={chipSx} label={oById.get(id)?.name ?? `#${id}`} {...dragProps({ kind: "obj", id, from: l.vehicle_id })}
             onDelete={ro ? undefined : () => set(l.vehicle_id, { object_ids: l.object_ids.filter((x) => x !== id) })} />)}
         {!ro && <Chip size="small" variant="outlined" clickable disabled={!hasKind(kind)} data-add-obj={kind}
           label={ids.length > MANY ? t("edit") : t(kind === "msp" ? "sch_add_msp" : "sch_add_kon")} onClick={(e) => open(e, l.vehicle_id, kind)} />}
@@ -213,8 +222,28 @@ export function ScheduleSection({ district, title }: { district: number; title?:
     set(vid, assign.kind === "mfy" ? { mahalla_ids: [...l.mahalla_ids, assign.id] } : { object_ids: [...l.object_ids, assign.id] });
     setAssign(null);
   };
+  const canDrop = (d: Drag | null, l: Line) => !!d && d.from !== l.vehicle_id && (d.kind === "mfy" ? l.mode === "individual" : working(l));
+  const drop = (l: Line) => {
+    const d = drag; setDrag(null); setOver(null);
+    if (!d || d.from === l.vehicle_id) return;
+    if (!canDrop(d, l)) { toast(t(d.kind === "mfy" ? "gr_drop_mfy" : "gr_drop_obj"), "warning"); return; }
+    const key = d.kind === "mfy" ? "mahalla_ids" : "object_ids";
+    setLines((ls) => ls.map((x) => x.vehicle_id === l.vehicle_id ? { ...x, [key]: x[key].includes(d.id) ? x[key] : [...x[key], d.id] }
+      : x.vehicle_id === d.from ? { ...x, [key]: x[key].filter((i) => i !== d.id) } : x));
+  };
+  const dragProps = (d: Drag) => ro ? {} : { draggable: true, onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData("text/plain", String(d.id));
+    e.dataTransfer.effectAllowed = "move"; setDrag(d); }, onDragEnd: () => { setDrag(null); setOver(null); }, style: { cursor: "grab" } };
+  const rowDrop = (l: Line) => ro ? {} : {
+    onDragOver: (e: React.DragEvent) => { if (canDrop(drag, l)) { e.preventDefault(); if (over !== l.vehicle_id) setOver(l.vehicle_id); } },
+    onDragLeave: () => setOver((o) => (o === l.vehicle_id ? null : o)),
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); drop(l); } };
+  const colorOf = useMemo(() => {
+    const m = new Map<number, string>();
+    lines.filter(working).forEach((l, i) => m.set(l.vehicle_id, VCOLORS[i % VCOLORS.length]));
+    return m;
+  }, [lines]);
   const freeChip = (key: string, label: string, kind: Assign["kind"], id: number) => <Chip key={key} size="small" label={label} variant="outlined"
-    clickable={!ro} onClick={ro ? undefined : (e) => setAssign({ el: e.currentTarget, kind, id })} data-free={label} />;
+    clickable={!ro} onClick={ro ? undefined : (e) => setAssign({ el: e.currentTarget, kind, id })} data-free={label} {...dragProps({ kind, id })} />;
   const kpi = (label: string, v: string, bad?: boolean) => <Box sx={{ px: 1.5, py: 0.75, border: 1, borderColor: bad ? "error.main" : "divider",
     borderRadius: 1, minWidth: 110 }}><Typography variant="caption" color="text.secondary" component="div">{label}</Typography>
     <Typography sx={{ fontWeight: 700, color: bad ? "error.main" : undefined }}>{v}</Typography></Box>;
@@ -266,8 +295,10 @@ export function ScheduleSection({ district, title }: { district: number; title?:
               {lines.map((l, n) => {
                 const st = status(l);
                 return (
-                  <TableRow key={l.vehicle_id} data-sch-row={l.plate} data-changed={changed(l) || undefined}
-                    sx={{ "& td": { verticalAlign: "top", bgcolor: "background.paper", // qotirilgan ustunlar ostidan matn ko'rinmasin — fon shaffof emas
+                  <TableRow key={l.vehicle_id} data-sch-row={l.plate} data-changed={changed(l) || undefined} id={`grafik-row-${l.vehicle_id}`}
+                    {...rowDrop(l)} sx={{ outline: (th) => over === l.vehicle_id ? `2px solid ${th.palette.primary.main}` : focus === l.vehicle_id
+                      ? `2px solid ${colorOf.get(l.vehicle_id) ?? th.palette.primary.main}` : undefined, outlineOffset: -2,
+                      "& td": { verticalAlign: "top", bgcolor: "background.paper", // qotirilgan ustunlar ostidan matn ko'rinmasin — fon shaffof emas
                       backgroundImage: (th) => changed(l) ? `linear-gradient(${alpha(th.palette.warning.main, 0.12)}, ${alpha(th.palette.warning.main, 0.12)})` : "none" },
                       "& td:first-of-type": { boxShadow: (th) => changed(l) ? `inset 3px 0 0 ${th.palette.warning.main}` : undefined },
                       opacity: working(l) ? 1 : 0.75 }}>
@@ -299,7 +330,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                     </TableCell>
                     <TableCell>
                       {l.mode === "individual" ? <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" alignItems="center" data-mahallas>
-                        {l.mahalla_ids.map((id) => <Chip key={id} size="small" label={mName.get(id) ?? `#${id}`}
+                        {l.mahalla_ids.map((id) => <Chip key={id} size="small" label={mName.get(id) ?? `#${id}`} {...dragProps({ kind: "mfy", id, from: l.vehicle_id })}
                           onDelete={ro ? undefined : () => set(l.vehicle_id, { mahalla_ids: l.mahalla_ids.filter((x) => x !== id) })}
                           sx={{ bgcolor: (th) => alpha(th.palette.primary.main, 0.12), color: "primary.main", fontWeight: 600,
                             "& .MuiChip-deleteIcon": { color: "primary.main" } }} />)}
@@ -353,6 +384,9 @@ export function ScheduleSection({ district, title }: { district: number; title?:
             {conflicts.errs.map((x, i) => <Typography key={`e${i}`} variant="body2" color="error.main">⚠ {x}</Typography>)}
             {conflicts.infos.map((x, i) => <Typography key={`i${i}`} variant="body2" color="text.secondary">ⓘ {x}</Typography>)}
           </Paper>}
+          {mahallas.length > 0 && <GrafikMap district={district} lines={lines} colorOf={colorOf} owners={owners} ro={ro}
+            onPick={(id, pos) => setAssign({ pos, kind: "mfy", id })}
+            onFocus={(vid) => { setFocus(vid); document.getElementById(`grafik-row-${vid}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }} />}
         </Stack>
       </Box>}
       {why !== null && <Dialog open onClose={() => !busy && setWhy(null)} fullWidth maxWidth="sm">
@@ -368,7 +402,8 @@ export function ScheduleSection({ district, title }: { district: number; title?:
             {t("save")}</Button>
         </DialogActions>
       </Dialog>}
-      {assign && <Menu open anchorEl={assign.el} onClose={() => setAssign(null)} id="grafik-assign">
+      {assign && <Menu open anchorEl={assign.el} anchorReference={assign.pos ? "anchorPosition" : "anchorEl"}
+        anchorPosition={assign.pos ? { top: assign.pos.y, left: assign.pos.x } : undefined} onClose={() => setAssign(null)} id="grafik-assign">
         <MenuItem disabled dense>{t("gr_assign_to")}</MenuItem>
         {lines.filter((l) => assign.kind === "mfy" ? l.mode === "individual" : working(l)).map((l) =>
           <MenuItem key={l.vehicle_id} onClick={() => assignTo(l.vehicle_id)} sx={{ fontFamily: "ui-monospace, monospace" }}>{l.plate}</MenuItem>)}
@@ -381,6 +416,46 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         onDone={(days) => { setImporting(false); setWeekKey((k) => k + 1); if (days.includes(day)) load(); }} />}
     </Paper>
   );
+}
+
+/** W3b: «Kim qayerga» — mahalla chegarasi biriktirilgan mashina rangida (saqlanmagan o'zgarishlar bilan), biriktirilmagan — qizil uzuq,
+ * bir nechta mashinada — uzuq chiziq; legenda bosilsa jadval qatori belgilanadi; tahrirda mahalla bosilsa — «Qaysi mashinaga?». */
+function GrafikMap({ district, lines, colorOf, owners, ro, onPick, onFocus }: {
+  district: number; lines: Line[]; colorOf: Map<number, string>; owners: Map<number, string[]>; ro: boolean;
+  onPick: (id: number, pos: { x: number; y: number }) => void; onFocus: (vid: number) => void;
+}) {
+  const { t } = useI18n();
+  const [layers, setLayers] = useState<MapLayers | null>(null);
+  const [big, setBig] = useState(false);
+  useEffect(() => { gpsApi.map({ district_id: district }).then(setLayers).catch(() => setLayers(null)); }, [district]);
+  const first = useMemo(() => {  // mahalla → birinchi mashina
+    const m = new Map<number, number>();
+    lines.filter((l) => l.mode === "individual").forEach((l) => l.mahalla_ids.forEach((id) => { if (!m.has(id)) m.set(id, l.vehicle_id); }));
+    return m;
+  }, [lines]);
+  const color = (id: number) => { const v = first.get(id); return v ? colorOf.get(v) : "#d32f2f"; };
+  const dash = (id: number) => !first.has(id) ? "6 4" : (owners.get(id)?.length ?? 0) > 1 ? "2 6" : undefined;
+  const tip = (id: number) => owners.get(id)?.join(", ") ?? t("gr_free");
+  const map = (h: number | string) => <Suspense fallback={<Box sx={{ height: h, display: "grid", placeItems: "center" }}><CircularProgress size={24} /></Box>}>
+    <LiveMap viewKey={`grafik-${district}-${big}`} layers={layers} vehicles={[]} now={0} staleMs={0} selected={null} onSelect={() => undefined} track={null}
+      height={h} hideSticks mahallaColor={color} mahallaDash={dash} mahallaTip={tip} onMahallaClick={ro ? undefined : onPick} /></Suspense>;
+  const legend = <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>
+    {lines.filter((l) => l.mode === "individual").map((l) => <Chip key={l.vehicle_id} size="small" clickable onClick={() => onFocus(l.vehicle_id)}
+      label={l.plate} sx={{ fontFamily: "ui-monospace, monospace", borderLeft: 6, borderColor: colorOf.get(l.vehicle_id) }} variant="outlined" />)}
+    <Chip size="small" variant="outlined" label={t("gr_free")} sx={{ borderLeft: 6, borderColor: "#d32f2f", borderStyle: "dashed" }} />
+  </Stack>;
+  return <Paper variant="outlined" sx={{ p: 1.25 }} id="grafik-map">
+    <Stack direction="row" alignItems="center"><Typography variant="subtitle2" sx={{ flex: 1 }}>{t("gr_map")}</Typography>
+      <IconButton size="small" onClick={() => setBig(true)} aria-label={t("gr_map_big")}><FullIcon fontSize="small" /></IconButton></Stack>
+    {layers && !layers.mahallas.some((m) => m.boundary.length) ? <Typography variant="body2" color="text.secondary">{t("gr_map_none")}</Typography> : map(320)}
+    {legend}
+    {!ro && <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>{t("gr_map_hint")}</Typography>}
+    {big && <Dialog open onClose={() => setBig(false)} fullWidth maxWidth="lg">
+      <DialogTitle sx={{ display: "flex", alignItems: "center" }}><Box sx={{ flex: 1 }}>{t("gr_map")}</Box>
+        <Button onClick={() => setBig(false)}>{t("close")}</Button></DialogTitle>
+      <DialogContent>{map("70vh")}{legend}</DialogContent>
+    </Dialog>}
+  </Paper>;
 }
 
 /** «Kecha fakt» — kechagi agent ko'rsatkichi: MFY — kunlik qamrov %, МСП/konteyner — borilgan / rejada, yuridik — yopilgan arizalar. */

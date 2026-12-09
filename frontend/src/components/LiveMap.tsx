@@ -72,10 +72,13 @@ interface Props {
   selected: number | null; onSelect: (id: number | null) => void; track: VehicleTrackDay | null; height?: number | string;
   /** PR-G2: mahalla chegarasi rangi va izohi (qamrov foizi bo'yicha); berilmasa — oddiy chegara */
   mahallaColor?: (id: number) => string | undefined; mahallaTip?: (id: number) => string;
+  /** W3b Grafik: chegara chizig'i (masalan, biriktirilmagan — qizil uzuq), tayoqchalarsiz ko'rinish, mahalla bosilishi */
+  mahallaDash?: (id: number) => string | undefined; hideSticks?: boolean;
+  onMahallaClick?: (id: number, at: { x: number; y: number }) => void;
 }
 
 export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selected, onSelect, track, height = 560, mahallaColor,
-  mahallaTip }: Props) {
+  mahallaTip, mahallaDash, hideSticks, onMahallaClick }: Props) {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(12);
   const mahallaName = useMemo(() => new Map(layers?.mahallas.map((m) => [m.id, m.name]) ?? []), [layers]);
@@ -93,13 +96,14 @@ export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selec
           </LayersControl.BaseLayer>
         </LayersControl>
         {layers?.mahallas.map((m) => m.boundary.map((ring, i) => {
-          const c = mahallaColor?.(m.id);
-          return <Polygon key={`${m.id}-${i}-${c ?? ""}`} positions={ring.map(ll)} pathOptions={c
-            ? { color: c, weight: 2, fillColor: c, fillOpacity: 0.22 } : { color: BOUNDARY_COLOR, weight: 2, fillOpacity: 0.04, dashArray: "6 4" }}>
+          const c = mahallaColor?.(m.id), dash = mahallaDash?.(m.id);
+          return <Polygon key={`${m.id}-${i}-${c ?? ""}-${dash ?? ""}`} positions={ring.map(ll)} pathOptions={c
+            ? { color: c, weight: 2, fillColor: c, fillOpacity: 0.22, dashArray: dash } : { color: BOUNDARY_COLOR, weight: 2, fillOpacity: 0.04, dashArray: "6 4" }}
+            eventHandlers={onMahallaClick ? { click: (e) => onMahallaClick(m.id, { x: e.originalEvent.clientX, y: e.originalEvent.clientY }) } : undefined}>
             <Tooltip sticky>{m.name}{mahallaTip ? ` · ${mahallaTip(m.id)}` : ""}</Tooltip>
           </Polygon>;
         }))}
-        {layers?.sticks.map((s) => {
+        {!hideSticks && layers?.sticks.map((s) => {
           const tip = <Tooltip sticky>{`${t("live_legend_stick")} ${s.name ?? ""} · ${s.mahalla_ids.map((id) => mahallaName.get(id)).filter(Boolean).join(", ")}`}</Tooltip>;
           if (s.kind === "circle" && s.coords[0])
             return <Circle key={s.id} center={ll(s.coords[0])} radius={s.radius_m ?? 20} pathOptions={{ color: STICK_COLOR, weight: 2 }}>{tip}</Circle>;

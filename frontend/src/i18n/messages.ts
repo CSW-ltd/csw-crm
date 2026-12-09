@@ -2652,6 +2652,12 @@ export const MESSAGES = {
   k_schedule_changed: ["Grafik o'zgartirildi", "График изменён", "Schedule changed"],
   sit_schedule_changed: ["Grafik o'zgartirildi: {district}, {day} — {by}. Sabab: {reason}. {summary}", "График изменён: {district}, {day} — {by}. Причина: {reason}. {summary}", "Schedule changed: {district}, {day} — {by}. Reason: {reason}. {summary}"],
   n_schedule_changed: ["{by} grafikni o'zgartirdi ({district}, {day}): {reason}", "{by} изменил(а) график ({district}, {day}): {reason}", "{by} changed the schedule ({district}, {day}): {reason}"],
+  gr_map: ["Xarita — kim qayerga", "Карта — кто куда", "Map — who goes where"],
+  gr_map_big: ["Kattalashtirish", "Увеличить", "Enlarge"],
+  gr_map_none: ["Mahalla chegaralari hali yuklanmagan (GPS ulanishidagi shablon).", "Границы махаллей ещё не загружены (шаблон GPS-подключения).", "Mahalla boundaries are not loaded yet (GPS connection template)."],
+  gr_map_hint: ["Mahallani bosib mashina tanlang. Chip'larni jadvaldagi mashina qatoriga sudrab tashlash ham mumkin.", "Нажмите на махаллю и выберите машину. Чипы можно перетаскивать на строку машины.", "Click a mahalla to pick a vehicle. Chips can also be dragged onto a vehicle row."],
+  gr_drop_mfy: ["MFY faqat jismoniy xizmatdagi mashinaga biriktiriladi", "МФЙ закрепляется только за машиной физ. лиц", "MFY can only go to an individual-service vehicle"],
+  gr_drop_obj: ["Obyekt faqat ishga chiqadigan mashinaga biriktiriladi", "Объект закрепляется только за работающей машиной", "Objects can only go to a working vehicle"],
   // backend xato kodlari
   err_single_template: ["Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi", "Шаблон единый по республике — шаблон области не создаётся", "Template is nationwide — regional templates are not created"],
   err_template_archived: ["Arxivdagi shablon tahrirlanmaydi", "Шаблон в архиве не редактируется", "Archived template cannot be edited"],
