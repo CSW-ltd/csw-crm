@@ -82,6 +82,8 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const [pop, setPop] = useState<Pop | null>(null);
   const [assign, setAssign] = useState<Assign | null>(null);
   const [weekKey, setWeekKey] = useState(0);
+  const [why, setWhy] = useState<string | null>(null);  // G1: saqlangan kunni o'zgartirish izohi (oyna ochiq — string)
+  const [hist, setHist] = useState(false);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
   const reset = (d: ScheduleDay) => { const ls = toLines(d); setData(d); setLines(ls); setOrig(new Map(ls.map((l) => [l.vehicle_id, snap(l)]))); };
   const load = useCallback(async () => {
@@ -128,14 +130,15 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const drivers = data?.drivers ?? [];
   const phone = (id: number | null) => drivers.find((d) => d.id === id)?.phone ?? null;
 
-  const save = async () => {
+  const save = async (reason?: string) => {
+    if (data?.locked && reason === undefined) { setWhy(""); return; }  // G1: avval izoh
     setBusy(true);
     try {
       const rows: ScheduleRow[] = lines.filter(working).map((l) => ({ vehicle_id: l.vehicle_id, driver_id: l.driver_id,
         service: l.mode as Service, mahalla_ids: l.mode === "individual" ? l.mahalla_ids : [], object_ids: l.object_ids, mahallas: l.note }));
       const off = lines.filter((l) => l.mode === "off").map((l) => ({ vehicle_id: l.vehicle_id, reason: l.reason }));
-      await gpsApi.saveSchedule(rows, day, district, off);
-      await load(); setWeekKey((k) => k + 1); toast(t("saved"));
+      await gpsApi.saveSchedule(rows, day, district, off, reason);
+      setWhy(null); await load(); setWeekKey((k) => k + 1); toast(t("saved"));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
   /** Kechagi biriktirishlar — saqlanmagan o'zgarish sifatida (keyin «Saqlash»). */
@@ -229,7 +232,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
           <Button variant="outlined" startIcon={<GroupsIcon />} onClick={() => setGroupsOpen(true)} disabled={!mahallas.length}
             data-mahalla-groups>{t("mg_btn")}</Button>
           <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => setImporting(true)} data-svodka-import>{t("svk_import_btn")}</Button>
-          <Button variant="contained" disableElevation onClick={save} disabled={busy || !dirty} id={`sch-save-${district}`}>
+          <Button variant="contained" disableElevation onClick={() => save()} disabled={busy || !dirty} id={`sch-save-${district}`}>
             {t("save")}{nChanged ? ` (${nChanged})` : ""}</Button>
         </>}
       </Stack>
@@ -241,6 +244,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         {nKon > 0 && kpi(t("obj_kind_kon"), `${nKon - freeKon} / ${nKon}`, freeKon > 0)}
         {kpi(t("gr_k_conf"), String(conflicts.errs.length), conflicts.errs.length > 0)}
       </Stack>}
+      {!ro && data?.locked && <Alert severity="warning" sx={{ mb: 1.5 }} id="grafik-locked">{t("gr_locked")}</Alert>}
       {!ro && <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_e1")}</Typography>}
       {data && mahallas.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>{t("sch_no_mahalla_list")}</Alert>}
       {data && objects.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }} data-no-objects>{t("sch_no_objects")}</Alert>}
@@ -318,6 +322,14 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         </TableContainer>
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
           {!ro && <>{t("sch_changed_note")} </>}{t("gr_fact_hint")}</Typography>
+        {!!data.changes?.length && <Box sx={{ mt: 1.5 }} id="grafik-history">
+          <Button size="small" onClick={() => setHist(!hist)} sx={{ fontWeight: 700 }}>{hist ? "▾" : "▸"} {t("gr_history", { n: data.changes.length })}</Button>
+          {hist && <Stack spacing={1} sx={{ mt: 0.5 }}>{data.changes.map((c, i) => <Paper key={i} variant="outlined" sx={{ p: 1.25 }} data-change>
+            <Typography variant="caption" color="text.secondary">{c.at.replace("T", " ").slice(0, 16)} · {c.by}</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>{c.reason}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "pre-wrap" }}>{c.summary.split("; ").join("\n")}</Typography>
+          </Paper>)}</Stack>}
+        </Box>}
         </Box>
         <Stack spacing={1.5} id="grafik-side">
           {(unassigned.length > 0 || freeMsp > 0 || freeKon > 0) && <Paper variant="outlined" sx={{ p: 1.25 }} data-unassigned={unassigned.length}>
@@ -343,6 +355,19 @@ export function ScheduleSection({ district, title }: { district: number; title?:
           </Paper>}
         </Stack>
       </Box>}
+      {why !== null && <Dialog open onClose={() => !busy && setWhy(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{t("gr_reason_title", { d: dmy(day) })}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("gr_reason_hint")}</Typography>
+          <TextField autoFocus fullWidth multiline minRows={3} value={why} onChange={(e) => setWhy(e.target.value)} id="grafik-why"
+            inputProps={{ maxLength: 1000 }} helperText={t("gr_reason_min", { n: Math.max(0, 10 - why.trim().length) })} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setWhy(null)} disabled={busy}>{t("cancel")}</Button>
+          <Button variant="contained" disableElevation disabled={busy || why.trim().length < 10} onClick={() => save(why.trim())} id="grafik-why-save">
+            {t("save")}</Button>
+        </DialogActions>
+      </Dialog>}
       {assign && <Menu open anchorEl={assign.el} onClose={() => setAssign(null)} id="grafik-assign">
         <MenuItem disabled dense>{t("gr_assign_to")}</MenuItem>
         {lines.filter((l) => assign.kind === "mfy" ? l.mode === "individual" : working(l)).map((l) =>
@@ -525,6 +550,7 @@ function SvodkaDialog({ district, title, onClose, onDone }: { district: number; 
   const [preview, setPreview] = useState<SvodkaPreview | null>(null);
   const [pick, setPick] = useState<Set<string>>(new Set());
   const [replace, setReplace] = useState(false);
+  const [reason, setReason] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
@@ -539,7 +565,7 @@ function SvodkaDialog({ district, title, onClose, onDone }: { district: number; 
     if (!file || !pick.size) return;
     setBusy(true);
     try {
-      const r = await gpsApi.svodkaApply(file, [...pick], replace, district);
+      const r = await gpsApi.svodkaApply(file, [...pick], replace, district, replace ? reason.trim() : undefined);
       toast(t("svk_done", { n: r.written.length, s: r.skipped_existing.length }));
       onDone(r.written.map((w) => w.day));
     } catch (e) { fail(e); } finally { setBusy(false); }
@@ -587,6 +613,8 @@ function SvodkaDialog({ district, title, onClose, onDone }: { district: number; 
         </Table>}
         {preview && anyExisting && <FormControlLabel sx={{ mt: 1 }} control={<Checkbox checked={replace} onChange={(e) => setReplace(e.target.checked)} />}
           label={t("svk_replace")} />}
+        {preview && anyExisting && replace && <TextField fullWidth multiline minRows={2} sx={{ mt: 1 }} label={t("gr_reason_svk")} value={reason}
+          onChange={(e) => setReason(e.target.value)} inputProps={{ maxLength: 1000 }} id="svodka-reason" />}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t("cancel")}</Button>

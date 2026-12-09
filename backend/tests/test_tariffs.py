@@ -197,7 +197,8 @@ async def test_reassign_while_printing_and_activity_log(world, client_factory, s
     assert {"act_assigned", "act_form_printed", "act_print_confirmed"} <= set(kinds)
     warn = (await admin.get("/api/v1/situation", params={"kind": "request_reassigned"})).json()["items"]
     assert len(warn) == 1 and warn[0]["level"] == "warning" and warn[0]["actor_name"] == "GPS" and "60 101 AB" in warn[0]["message"]
-    assert (await admin.get("/api/v1/situation/unread")).json()["unread"] == 1
+    # + G1: ikkinchi schedule_driver bugungi saqlangan grafikni o'zgartirdi (schedule_changed)
+    assert (await admin.get("/api/v1/situation/unread")).json()["unread"] == 2
     _, mgr = await _manager(world, client_factory, admin)
     mitems = (await mgr.get("/api/v1/situation")).json()["items"]
     assert any(e["kind"] == "request_reassigned" for e in mitems) and all(e["district_id"] == world["districts"]["a"] for e in mitems)

@@ -164,7 +164,8 @@ async def analyze(db: AsyncSession, district_id: int, content: bytes) -> dict:
     return {"district_id": district_id, "days": days}
 
 
-async def apply(db: AsyncSession, actor: User, district_id: int, content: bytes, days: list[date], replace: bool) -> dict:
+async def apply(db: AsyncSession, actor: User, district_id: int, content: bytes, days: list[date], replace: bool,
+                reason: str | None = None) -> dict:
     """Tanlangan kunlarni yozadi. CRM'da jadvali bor kun — faqat replace=True bo'lsa almashtiriladi."""
     data = read(content)
     ctx = await _context(db, district_id)
@@ -180,6 +181,7 @@ async def apply(db: AsyncSession, actor: User, district_id: int, content: bytes,
             continue
         p = _plan_day(ctx, data[day])
         await schedule.save_day(db, actor, district_id, day, [
-            {k: r[k] for k in ("vehicle_id", "driver_id", "service", "mahalla_ids", "mahallas")} for r in p["rows"]])
+            {k: r[k] for k in ("vehicle_id", "driver_id", "service", "mahalla_ids", "mahallas")} for r in p["rows"]],
+            change_reason=reason)
         written.append({"day": day.isoformat(), "rows": len(p["rows"])})
     return {"written": written, "skipped_existing": skipped}

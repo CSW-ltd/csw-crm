@@ -10,7 +10,7 @@ async def schedule_driver(gps, driver, driver_id: int, vehicle_id: int, service:
     rows = [{k: r[k] for k in ("vehicle_id", "driver_id", "service", "mahallas")} for r in (await gps.get("/api/v1/gps/schedule")).json()["rows"]]
     rows = [r for r in rows if r["vehicle_id"] != vehicle_id and r["driver_id"] != driver_id]
     rows.append({"vehicle_id": vehicle_id, "driver_id": driver_id, "service": service})
-    r = await gps.put("/api/v1/gps/schedule", json={"rows": rows})
+    r = await gps.put("/api/v1/gps/schedule", json={"rows": rows, "reason": "Test: haydovchi qo'shildi"})  # G1: bugun saqlangan bo'lsa
     assert r.status_code == 200, r.text
     return r.json()
 

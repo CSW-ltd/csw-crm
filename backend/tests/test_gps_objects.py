@@ -14,7 +14,7 @@ from app.services.gps.names import mfy_key
 
 SERVER = "http://mock.gps.test"
 T = ASGITransport(app=mock_server.app)
-DAY, DAY2 = date(2026, 3, 9), date(2026, 3, 10)
+DAY, DAY2 = date(2027, 3, 8), date(2027, 3, 9)  # kelajak — G1 izoh qoidasi tushmaydi
 
 
 @pytest.fixture(autouse=True)

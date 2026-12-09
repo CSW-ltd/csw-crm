@@ -31,9 +31,9 @@ export const gpsApi = {
   schedule: (day?: string, district_id?: number) => api.get<ScheduleDay>("/gps/schedule", { params: { day, district_id } }).then((r) => r.data),
   scheduleWeek: (from: string, district_id?: number) =>
     api.get<ScheduleWeekDay[]>("/gps/schedule/week", { params: { from, district_id } }).then((r) => r.data),
-  saveSchedule: (rows: ScheduleRow[], day?: string, district_id?: number, off?: DayOff[]) => api.put<ScheduleRow[]>("/gps/schedule", {
+  saveSchedule: (rows: ScheduleRow[], day?: string, district_id?: number, off?: DayOff[], reason?: string) => api.put<ScheduleRow[]>("/gps/schedule", {
     rows: rows.map(({ vehicle_id, driver_id, service, mahallas, mahalla_ids, object_ids }) => ({ vehicle_id, driver_id, service, mahallas,
-      mahalla_ids: service === "individual" ? mahalla_ids : [], object_ids })), off }, { params: { day, district_id } })
+      mahalla_ids: service === "individual" ? mahalla_ids : [], object_ids })), off, reason }, { params: { day, district_id } })
     .then((r) => r.data),
   // W1: qamrov matritsasi (admin Statistika va dispatch — bir xil)
   bookMatrix: (q: Record<string, string | number | undefined>) => api.get<BookMatrix>("/gps/book/matrix", { params: q }).then((r) => r.data),
@@ -111,8 +111,9 @@ export const gpsApi = {
     const fd = new FormData(); fd.append("file", file);
     return api.post<SvodkaPreview>("/gps/schedule/import/preview", fd, { params: { district_id }, timeout: 120_000 }).then((r) => r.data);
   },
-  svodkaApply: (file: File, days: string[], replace: boolean, district_id: number) => {
+  svodkaApply: (file: File, days: string[], replace: boolean, district_id: number, reason?: string) => {
     const fd = new FormData(); fd.append("file", file); fd.append("days", days.join(",")); fd.append("replace", String(replace));
+    if (reason) fd.append("reason", reason);
     return api.post<{ written: { day: string; rows: number }[]; skipped_existing: string[] }>("/gps/schedule/import/apply", fd,
       { params: { district_id }, timeout: 120_000 }).then((r) => r.data);
   },

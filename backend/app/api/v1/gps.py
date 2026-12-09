@@ -4,7 +4,7 @@ import hashlib
 import json
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -115,6 +115,7 @@ class DayOffIn(BaseModel):
 class ScheduleIn(BaseModel):
     rows: list[ScheduleRowIn] = Field(max_length=200)
     off: list[DayOffIn] | None = Field(None, max_length=200)  # W3a «Chiqmaydi»; None — eski ro'yxat saqlanadi
+    reason: str | None = Field(None, max_length=1000)  # G1: saqlangan bugungi / o'tgan kunni o'zgartirish izohi
 
 
 @router.get("/schedule")
@@ -128,6 +129,7 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
     names = await schedule.mahalla_map(db, d)
     return {"day": day, "district_id": d, "rows": [schedule.row_out(r, names) for r in await schedule.day_rows(db, d, day)],
             "can_edit": user.role == Role.gps,
+            "locked": await schedule.is_locked(db, d, day), "changes": await schedule.changes(db, d, day),
             "off": [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await schedule.day_off(db, d, day)],
             "facts": {str(k): v for k, v in (await grafik.facts(db, d, day)).items()},
             "mahallas": [{"id": i, "name": n} for i, n in names.items()],
@@ -143,16 +145,16 @@ async def put_schedule(body: ScheduleIn, day: date | None = None, district_id: i
                        db: AsyncSession = DB) -> list[dict]:
     d = _district(user, district_id)
     rows = await schedule.save_day(db, user, d, day or schedule.today(), [r.model_dump() for r in body.rows],
-                                   None if body.off is None else [o.model_dump() for o in body.off])
+                                   None if body.off is None else [o.model_dump() for o in body.off], body.reason)
     names = await schedule.mahalla_map(db, d)
     return [schedule.row_out(r, names) for r in rows]
 
 
 @router.post("/schedule/copy")
 async def copy_schedule(from_day: date, day: date | None = None, district_id: int | None = Query(None), user: User = Edit,
-                        db: AsyncSession = DB) -> list[dict]:
+                        db: AsyncSession = DB, reason: str | None = Body(None, embed=True, max_length=1000)) -> list[dict]:
     d = _district(user, district_id)
-    rows = await schedule.copy_day(db, user, d, day or schedule.today(), from_day)
+    rows = await schedule.copy_day(db, user, d, day or schedule.today(), from_day, reason)
     names = await schedule.mahalla_map(db, d)
     return [schedule.row_out(r, names) for r in rows]
 
@@ -206,13 +208,13 @@ async def svodka_preview(file: UploadFile = File(...), district_id: int | None =
 
 @router.post("/schedule/import/apply")
 async def svodka_apply(file: UploadFile = File(...), days: str = Form(..., max_length=4000), replace: bool = Form(False),
-                       district_id: int | None = Query(None), user: User = Edit, db: AsyncSession = DB) -> dict:
+                       reason: str | None = Form(None, max_length=1000), district_id: int | None = Query(None), user: User = Edit, db: AsyncSession = DB) -> dict:
     """Tanlangan kunlar (vergul bilan, YYYY-MM-DD). Jadvali bor kun faqat replace=true bilan almashtiriladi."""
     try:
         wanted = [date.fromisoformat(x.strip()) for x in days.split(",") if x.strip()]
     except ValueError:
         raise invalid("svodka_bad_days", "Kunlar noto'g'ri") from None
-    return await svodka.apply(db, user, _district(user, district_id), await _svodka_file(file), wanted, replace)
+    return await svodka.apply(db, user, _district(user, district_id), await _svodka_file(file), wanted, replace, reason)
 
 
 # --- MFY qamrovi va МСП/konteynerlar (PR-E): natijani gps-worker yozadi, bu yerda faqat o'qiladi ---

@@ -9,7 +9,7 @@ from app.models import Mahalla, User
 from app.models.enums import Role
 from app.services.gps.names import mfy_key
 
-D1, D2 = date(2026, 3, 9), date(2026, 3, 10)
+D1, D2 = date(2027, 3, 8), date(2027, 3, 9)  # kelajak — G1 izoh qoidasi tushmaydi (alohida test bor)
 
 
 @pytest.fixture
@@ -185,3 +185,46 @@ async def test_grafik_day_off_week_and_facts(world, client_factory, sessionmaker
         await db.commit()
     f = (await gps.get(url, params={"day": D3})).json()["facts"]
     assert f == {str(v1): {"service": "legal", "mfy": None, "obj": None, "req": 1, "gps": None}}
+
+
+async def test_locked_day_change_needs_reason_and_alerts(world, client_factory, sessionmaker, mahallas):
+    """G1: bugungi saqlangan grafikni o'zgartirish — izoh majburiy; tarix, Vaziyat paneli, manager / GPS rahbari / admin'ga bildirishnoma."""
+    from sqlalchemy import select
+
+    from app.models import Notification, SituationEvent
+    from app.services.schedule import today
+    a = world["districts"]["a"]
+    async with sessionmaker() as db:
+        boss = User(username="gps.boss", password_hash="x", full_name="GPS rahbari", role=Role.gps, is_head=True)
+        db.add(boss)
+        await db.commit()
+        boss_id = boss.id
+    gps = await client_factory("gps")
+    v1, v2 = world["vehicles"]["v1"], world["vehicles"]["v2"]
+    m1 = mahallas["Тест-1 МФЙ"]
+    url, day = "/api/v1/gps/schedule", today().isoformat()
+    first = {"rows": [_row(v1, mahalla_ids=[m1]), _row(v2, "legal")]}
+    assert (await gps.put(url, params={"day": day}, json=first)).status_code == 200  # birinchi saqlash — izohsiz
+    g = (await gps.get(url, params={"day": day})).json()
+    assert g["locked"] is True and g["changes"] == []
+    assert (await gps.put(url, params={"day": day}, json=first)).status_code == 200  # o'zgarishsiz qayta saqlash — izohsiz
+    changed = {"rows": [_row(v1, mahalla_ids=[m1, mahallas["Тест-2 МФЙ"]])], "off": [{"vehicle_id": v2, "reason": "ta'mirda"}]}
+    r = await gps.put(url, params={"day": day}, json=changed)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "schedule_change_reason"
+    r = await gps.put(url, params={"day": day}, json={**changed, "reason": "qisqa"})
+    assert r.json()["error"]["code"] == "schedule_change_reason"
+    r = await gps.put(url, params={"day": day}, json={**changed, "reason": "Mashina buzildi, yo'lda qoldi"})
+    assert r.status_code == 200, r.text
+    ch = (await gps.get(url, params={"day": day})).json()["changes"]
+    assert len(ch) == 1 and ch[0]["reason"] == "Mashina buzildi, yo'lda qoldi" and ch[0]["by"]
+    assert "+Тест-2 МФЙ" in ch[0]["summary"] and "chiqmaydi (ta'mirda)" in ch[0]["summary"]
+    async with sessionmaker() as db:
+        ev = (await db.execute(select(SituationEvent).where(SituationEvent.kind == "schedule_changed"))).scalars().all()
+        assert len(ev) == 1 and ev[0].district_id == a
+        to = {n.user_id for n in (await db.execute(select(Notification).where(Notification.kind == "schedule_changed"))).scalars()}
+    assert to == {world["users"]["manager"], world["users"]["admin"], boss_id}  # o'zgartirgan GPS xodimining o'ziga emas
+    # ertangi kun — izohsiz erkin
+    tm = (today() + timedelta(days=1)).isoformat()
+    assert (await gps.put(url, params={"day": tm}, json=first)).status_code == 200
+    assert (await gps.put(url, params={"day": tm}, json=changed)).status_code == 200
+    assert (await gps.get(url, params={"day": tm})).json()["locked"] is False

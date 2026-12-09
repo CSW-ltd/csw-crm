@@ -12,10 +12,10 @@ from sqlalchemy.orm import selectinload
 
 from app.core.errors import conflict, invalid, not_found
 from app.db.base import utcnow
-from app.models import (Customer, GpsObject, Mahalla, Request, User, Vehicle, VehicleDayOff, VehiclePosition, WorkSchedule, WorkScheduleMahalla,
+from app.models import (Customer, GpsObject, Mahalla, Request, User, Vehicle, ScheduleChange, VehicleDayOff, VehiclePosition, WorkSchedule, WorkScheduleMahalla,
                         WorkScheduleObject)
-from app.models.enums import Role
-from app.services import access
+from app.models.enums import Role, SituationLevel
+from app.services import access, notifications, situation
 from app.services.geo import distance_m, valid_coords
 
 SERVICES = ("legal", "individual")
@@ -41,6 +41,98 @@ def row_out(r: WorkSchedule, names: dict[int, str] | None = None) -> dict:
     if names is not None:
         out["mahalla_names"] = [names[i] for i in r.mahalla_ids if i in names]
     return out
+
+
+CHANGE_REASON_MIN = 10
+SERVICE_UZ = {"individual": "jismoniy", "legal": "yuridik"}
+
+
+async def _change_summary(db: AsyncSession, district_id: int, vehicles: dict, drivers: dict, old_rows: list, old_off: list,
+                          final: list, off_rows: list) -> str:
+    """G1: eski va yangi grafik farqi — mashinalar bo'yicha qisqa matn (bo'sh — o'zgarish yo'q)."""
+    def state(rows, offs, new: bool) -> dict:
+        out = {}
+        for r in rows:
+            if new:
+                rr, ids, _note, oids = r
+                out[rr["vehicle_id"]] = ("w", rr.get("service", "legal"), rr.get("driver_id"), frozenset(ids), frozenset(oids))
+            else:
+                out[r.vehicle_id] = ("w", r.service, r.driver_id, frozenset(r.mahalla_ids), frozenset(r.object_ids))
+        for o in offs:
+            vid, why = (o if new else (o.vehicle_id, o.reason))
+            out[vid] = ("off", why)
+        return out
+    a, b = state(old_rows, old_off, False), state(final, off_rows, True)
+    if a == b:
+        return ""
+    names = await mahalla_map(db, district_id, active_only=False)
+    dn = lambda d: drivers[d].full_name if d in drivers else "—"  # noqa: E731
+    mn = lambda ids: ", ".join(sorted(names.get(i, f"#{i}") for i in ids))  # noqa: E731
+    plate = lambda v: vehicles[v].plate if v in vehicles else f"#{v}"  # noqa: E731
+    lines = []
+    for vid in sorted(set(a) | set(b), key=plate):
+        o, n = a.get(vid), b.get(vid)
+        if o == n:
+            continue
+        parts = []
+        if n is None:
+            parts.append("jadvaldan olindi")
+        elif n[0] == "off":
+            parts.append(f"chiqmaydi ({n[1]})" if not o or o[0] != "off" else f"sabab: {n[1]}")
+        elif not o or o[0] == "off":
+            parts.append(f"ishga qo'yildi ({SERVICE_UZ.get(n[1], n[1])})")
+            if n[3]:
+                parts.append(f"+{mn(n[3])}")
+        else:
+            if o[1] != n[1]:
+                parts.append(f"xizmat: {SERVICE_UZ.get(o[1], o[1])} → {SERVICE_UZ.get(n[1], n[1])}")
+            if o[2] != n[2]:
+                parts.append(f"haydovchi: {dn(o[2])} → {dn(n[2])}")
+            if n[3] - o[3]:
+                parts.append(f"+{mn(n[3] - o[3])}")
+            if o[3] - n[3]:
+                parts.append(f"−{mn(o[3] - n[3])}")
+            if n[4] != o[4]:
+                parts.append(f"obyektlar: +{len(n[4] - o[4])} / −{len(o[4] - n[4])}")
+        lines.append(f"{plate(vid)}: " + ", ".join(parts))
+    return "; ".join(lines)[:4000]
+
+
+async def change_recipients(db: AsyncSession, district_id: int) -> list[User]:
+    """G1: tuman managerlari, GPS rol rahbari(lar)i va adminlar (faol)."""
+    users = (await db.execute(select(User).where(User.is_active.is_(True), (User.role == Role.admin) | (User.role == Role.manager)
+                                                 | ((User.role == Role.gps) & User.is_head.is_(True))))).scalars()
+    return [u for u in users if u.role != Role.manager or district_id in u.district_ids]
+
+
+async def _record_change(db: AsyncSession, actor: User | None, district_id: int, day: date, reason: str, summary: str) -> None:
+    from app.models import District
+    d = await db.get(District, district_id)
+    who = actor.full_name if actor else "tashqi integratsiya"
+    params = {"district": d.name if d else str(district_id), "day": day.strftime("%d.%m.%Y"), "by": who, "reason": reason, "summary": summary}
+    db.add(ScheduleChange(day=day, district_id=district_id, actor_id=actor.id if actor else None, reason=reason[:1000], summary=summary))
+    msg = f"Grafik o'zgartirildi: {params['district']}, {params['day']} — {who}. Sabab: {reason}. {summary}"
+    situation.add(db, SituationLevel.warning, "schedule_changed", msg, params=params, district_id=district_id,
+                  actor_id=actor.id if actor else None)
+    for u in await change_recipients(db, district_id):
+        if actor is None or u.id != actor.id:
+            notifications.add(db, u.id, "schedule_changed", msg, params=params, actor_id=actor.id if actor else None)
+
+
+async def changes(db: AsyncSession, district_id: int, day: date) -> list[dict]:
+    rows = (await db.execute(select(ScheduleChange, User.full_name).outerjoin(User, User.id == ScheduleChange.actor_id)
+                             .where(ScheduleChange.district_id == district_id, ScheduleChange.day == day)
+                             .order_by(ScheduleChange.id.desc()))).all()
+    return [{"at": c.created_at.isoformat(timespec="seconds"), "by": n or "—", "reason": c.reason, "summary": c.summary} for c, n in rows]
+
+
+async def is_locked(db: AsyncSession, district_id: int, day: date) -> bool:
+    """G1: bugungi / o'tgan kun grafigi bir marta saqlangan — keyingi o'zgarish izoh bilan."""
+    if day > today():
+        return False
+    q1 = select(WorkSchedule.id).where(WorkSchedule.district_id == district_id, WorkSchedule.day == day).limit(1)
+    q2 = select(VehicleDayOff.id).where(VehicleDayOff.district_id == district_id, VehicleDayOff.day == day).limit(1)
+    return bool((await db.execute(q1)).first() or (await db.execute(q2)).first())
 
 
 async def day_off(db: AsyncSession, district_id: int, day: date) -> list[VehicleDayOff]:
@@ -80,14 +172,16 @@ def resolve_text(names: dict[int, str], text: str | None) -> tuple[list[int], st
 
 
 async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: date, rows: list[dict],
-                   off: list[dict] | None = None) -> list[WorkSchedule]:
+                   off: list[dict] | None = None, change_reason: str | None = None) -> list[WorkSchedule]:
     """Kunning jadvalini to'liq almashtiradi. Har mashina va har haydovchi kuniga bir marta.
     Qator: mahalla_ids (faqat jismoniy xizmatda, shu tumanning faol mahallalari) va mahallas (izoh). Tashqi integratsiya
     faqat matn yuborsa (mahalla_ids yo'q) — matn mahallalarga moslanadi, topilmagani izohda qoladi.
     object_ids — МСП/konteynerlar (har ikki xizmatda); berilmasa (ТЕХ СВОДКА, tashqi integratsiya) — shu mashinaning
     shu kundagi eski biriktirishi saqlanadi.
     off (W3a Grafik) — «Chiqmaydi» mashinalar [{vehicle_id, reason}]; berilsa kunning ro'yxati to'liq almashtiriladi,
-    berilmasa (ТЕХ СВОДКА, tashqi integratsiya) — ishga qo'yilgan mashina ro'yxatdan chiqadi, qolgani saqlanadi."""
+    berilmasa (ТЕХ СВОДКА, tashqi integratsiya) — ishga qo'yilgan mashina ro'yxatdan chiqadi, qolgani saqlanadi.
+    G1: bugungi / o'tgan kunning saqlangan grafigi o'zgarsa — change_reason majburiy (xodim uchun; tashqi integratsiya — izohsiz),
+    o'zgarish schedule_changes'ga yoziladi, Vaziyat paneli (schedule_changed) va manager / GPS rahbari / admin'ga bildirishnoma."""
     vehicles = {v.id: v for v in (await db.execute(select(Vehicle).where(Vehicle.district_id == district_id))).scalars()}
     drivers = {u.id: u for u in (await db.execute(select(User).where(User.role == Role.driver, User.district_id == district_id))).scalars()}
     seen_v, seen_d = set(), set()
@@ -143,6 +237,16 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
         if any(i not in objs for i in oids):
             raise invalid("bad_object", "МСП / konteyner shu tumanga tegishli emas yoki faol emas")
         final.append((r, ids, note, oids))
+    old_off = list((await db.execute(select(VehicleDayOff).where(VehicleDayOff.district_id == district_id,
+                                                                  VehicleDayOff.day == day))).scalars())
+    if off is None:  # eski ro'yxat saqlanadi, faqat endi ishga qo'yilganlar chiqariladi
+        off_rows = [(o.vehicle_id, o.reason) for o in old_off if o.vehicle_id not in seen_v]
+    summary = ""
+    if day <= today() and (old_rows or old_off):
+        summary = await _change_summary(db, district_id, vehicles, drivers, old_rows, old_off, final, off_rows)
+        why = (change_reason or "").strip()
+        if summary and actor is not None and len(why) < CHANGE_REASON_MIN:
+            raise invalid("schedule_change_reason", "Saqlangan grafikni o'zgartirish sababini yozing")
     old = [w.id for w in old_rows]
     if old:  # SQLite'da FK kaskad o'chiq bo'lishi mumkin — bog'lanishlar aniq o'chiriladi
         await db.execute(delete(WorkScheduleMahalla).where(WorkScheduleMahalla.work_schedule_id.in_(old)))
@@ -150,33 +254,33 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
         await db.execute(delete(WorkSchedule).where(WorkSchedule.id.in_(old)))
         for w in old_rows:
             db.expunge(w)
-    old_off = list((await db.execute(select(VehicleDayOff).where(VehicleDayOff.district_id == district_id,
-                                                                  VehicleDayOff.day == day))).scalars())
-    if off is None:  # eski ro'yxat saqlanadi, faqat endi ishga qo'yilganlar chiqariladi
-        off_rows = [(o.vehicle_id, o.reason) for o in old_off if o.vehicle_id not in seen_v]
     if old_off:
         await db.execute(delete(VehicleDayOff).where(VehicleDayOff.id.in_([o.id for o in old_off])))
         for o in old_off:
             db.expunge(o)
-    for vid, reason in off_rows:
-        db.add(VehicleDayOff(day=day, district_id=district_id, vehicle_id=vid, reason=reason, created_by_id=actor_id))
+    for vid, why_off in off_rows:
+        db.add(VehicleDayOff(day=day, district_id=district_id, vehicle_id=vid, reason=why_off, created_by_id=actor_id))
     for r, ids, note, oids in final:
         db.add(WorkSchedule(day=day, district_id=district_id, vehicle_id=r["vehicle_id"], driver_id=r.get("driver_id"),
                             service=r.get("service", "legal"), mahallas=note, created_by_id=actor_id,
                             mahalla_rows=[WorkScheduleMahalla(mahalla_id=i) for i in ids],
                             object_rows=[WorkScheduleObject(object_id=i) for i in oids]))
-    await db.commit()
+    if summary:
+        await _record_change(db, actor, district_id, day, (change_reason or "").strip() or "tashqi integratsiya", summary)
+    await situation.commit(db)
+    await notifications.publish(db)
     return await day_rows(db, district_id, day)
 
 
-async def copy_day(db: AsyncSession, actor: User, district_id: int, day: date, from_day: date) -> list[WorkSchedule]:
+async def copy_day(db: AsyncSession, actor: User, district_id: int, day: date, from_day: date,
+                   change_reason: str | None = None) -> list[WorkSchedule]:
     src = await day_rows(db, district_id, from_day)
     if not src:
         raise not_found("schedule")
     names = await mahalla_map(db, district_id)  # kechadan beri faolsizlangan mahalla / obyekt ko'chirilmaydi
     objs = {o.id for o in await object_list(db, district_id)}
     off = [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await day_off(db, district_id, from_day)]
-    return await save_day(db, actor, district_id, day, off=off, rows=[
+    return await save_day(db, actor, district_id, day, off=off, change_reason=change_reason, rows=[
         {"vehicle_id": r.vehicle_id, "driver_id": r.driver_id, "service": r.service, "mahallas": r.mahallas,
          "mahalla_ids": [i for i in r.mahalla_ids if i in names], "object_ids": [i for i in r.object_ids if i in objs]}
         for r in src if r.vehicle.is_active])

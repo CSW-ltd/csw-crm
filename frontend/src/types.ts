@@ -266,7 +266,10 @@ export interface ScheduleDay { day: string; district_id: number; rows: ScheduleR
   mahalla_groups: MahallaGroup[]; objects: GpsObjectItem[];
   vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[];
   /** W3a Grafik: tahrir — faqat GPS xodimi; «Chiqmaydi» (sabab bilan); «Kecha fakt» — mashina id → kechagi ko'rsatkich */
-  can_edit?: boolean; off?: DayOff[]; facts?: Record<string, ScheduleFact> }
+  can_edit?: boolean; off?: DayOff[]; facts?: Record<string, ScheduleFact>;
+  /** G1: bugungi / o'tgan kun saqlangan — o'zgarish izoh bilan; shu kun o'zgarishlari tarixi */
+  locked?: boolean; changes?: ScheduleChangeItem[] }
+export interface ScheduleChangeItem { at: string; by: string; reason: string; summary: string }
 export interface DayOff { vehicle_id: number; reason: string }
 export interface ScheduleFact { service: Service; mfy: number | null; obj: [number, number] | null; req: number | null; gps: boolean | null }
 export interface ScheduleWeekDay { day: string; rows: number; off: number; pct: number | null; today: boolean }
