@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Alert, Box, Breadcrumbs, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListItemText, ListSubheader, Menu, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
+import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   Tab, TableHead, TableRow, TableSortLabel, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import PersonIcon from "@mui/icons-material/Person";
 import PinIcon from "@mui/icons-material/PushPinOutlined";
 import PinnedIcon from "@mui/icons-material/PushPin";
-import AddIcon from "@mui/icons-material/Add";
-import CloseIcon from "@mui/icons-material/Close";
 import { Link as RouterLink } from "react-router-dom";
 import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
@@ -18,6 +16,10 @@ import { VehiclesTab } from "./VehiclesTab";
 import { AgentMfy } from "./stats/AgentMfy";
 import { ContractsPanel } from "./ContractsTab";
 import { DragRow } from "@/components/DragRow";
+import { Card, LineChart, StackBars } from "@/components/gps/charts";
+import { KpiStrip } from "@/components/gps/KpiStrip";
+import { useStatFmt, type Fmt } from "@/components/gps/statFmt";
+import { CovBook } from "@/components/gps/CovBook";
 import { PeriodFilter, todayIso, usePeriod } from "@/components/PeriodFilter";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -127,19 +129,7 @@ export function StatsTab(ref: RefData) {
   const [live, setLive] = useState(0);  // B3: shartnoma o'zgarsa — jonli qayta yuklash
   const [liveAt, setLiveAt] = useState<Date | null>(null);
 
-  const fmt = useCallback((v: number | null | undefined, unit: StatUnit | "h"): string => {
-    if (v == null) return "—";
-    if (unit === "pct") return `${v}%`;
-    if (unit === "day") return `${v} ${t("st3_u_day")}`;
-    if (unit === "h") return String(v);
-    if (unit === "dur") { const m = Math.round(v / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; }
-    if (unit === "n1" || unit === "km" || unit === "l") return (Math.round(v * 10) / 10).toLocaleString("ru-RU");
-    if (unit === "som") {
-      const a = Math.abs(v);
-      return a >= 1e9 ? `${(v / 1e9).toFixed(2)} ${t("st3_u_mlrd")}` : a >= 1e6 ? `${(v / 1e6).toFixed(1)} ${t("st3_u_mln")}` : Math.round(v).toLocaleString("ru-RU");
-    }
-    return Math.round(v).toLocaleString("ru-RU");
-  }, [t]);
+  const fmt = useStatFmt();
 
   useEffect(() => {
     topicsApi.list().then((r) => {
@@ -156,7 +146,8 @@ export function StatsTab(ref: RefData) {
 
   const q: StatQuery = useMemo(() => ({ ...per.params, ...(district !== "" ? { district_id: district } : {}) }), [per.params, district]);
   // Qamrovda «Hafta» yo'q (agent varaqlari oylik)
-  useEffect(() => { if (topic === "cov" && period === "week") setPeriod("month"); }, [topic, period]);
+  // W1: qamrov matritsasi (tuman tanlanmagan) — hafta ham; tuman ichidagi agent varaqlari — oylik
+  useEffect(() => { if (topic === "cov" && period === "week" && district !== "") setPeriod("month"); }, [topic, period, district]);
   // Qamrov jadvali uchun oylar: Oy — tanlangan oy; Yil — yilning oylari (joriy yilda bugungacha); Bugun / Oraliq — tugash sanasining oyi
   const agMonths = useMemo(() => {
     const cur = todayIso().slice(0, 7);
@@ -271,7 +262,7 @@ export function StatsTab(ref: RefData) {
     <Stack spacing={2} id="stats-topics">
       {/* filtrlar */}
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
-        <PeriodFilter p={per} hide={topic === "cov" ? ["week"] : []} />
+        <PeriodFilter p={per} hide={topic === "cov" && district !== "" ? ["week"] : []} />
         <TextField select size="small" sx={{ minWidth: 200 }} id="stats-district"
           value={district !== "" ? String(district) : drill.r && topic !== "ctr" ? `r${drill.r.region_id}` : ""}
           onChange={(e) => {
@@ -295,7 +286,7 @@ export function StatsTab(ref: RefData) {
           <Button variant={byStaff ? "contained" : "outlined"} startIcon={<PersonIcon />} onClick={toggleStaff} id="stats-by-staff"
             sx={{ borderWidth: 2, "&:hover": { borderWidth: 2 } }}>{t("st3_by_staff")}</Button>
         </span></Tooltip>}
-        {(topic === "tex" || topic === "cov") && <Tooltip title={t(topic === "cov" ? "st3_agent_zip_hint" : "st3_agent_xlsx_hint")}><span>
+        {(topic === "tex" || (topic === "cov" && district !== "")) && <Tooltip title={t(topic === "cov" ? "st3_agent_zip_hint" : "st3_agent_xlsx_hint")}><span>
           <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => doExport(true)} disabled={!ready || exporting} id="stats-agent-xlsx">
             {t("st3_agent_xlsx")}</Button></span></Tooltip>}
         {LIVE_TOPICS.has(topic) && <Tooltip title={t("st3_live_hint")}><Chip size="small" color="success" variant="outlined" id="stats-live"
@@ -310,7 +301,7 @@ export function StatsTab(ref: RefData) {
           render={(k) => {
             const x = topics.find((y) => y.key === k)!;
             const on = x.key === topic;
-            return <Box component="button" type="button" data-topic={x.key} onClick={() => { setTopic(x.key); setSortKey(null); }}
+            return <Box component="button" type="button" data-topic={x.key} onClick={() => { setTopic(x.key); setSortKey(null); if (x.key === "cov" && district === "" && x.key !== topic) setPeriod("week"); }}
               sx={{ border: 0, cursor: "pointer", borderRadius: 999, px: on ? 2.25 : 1.75, py: 0.9, display: "flex", alignItems: "center", gap: 1,
                 whiteSpace: "nowrap", font: "inherit", fontSize: 14, bgcolor: on ? "#fff" : "transparent", color: on ? "#111" : x.ready ? "#c8d1d9" : "#6b7782",
                 fontWeight: on ? 700 : 500, transition: "all .2s" }}>
@@ -339,7 +330,11 @@ export function StatsTab(ref: RefData) {
           {data.kpis.map((k, i) => <KpiCard key={k.key} k={k} lead={i === 0} sel={sortKey === k.key} fmt={fmt} data={data}
             onClick={() => setSortKey(dcolsOf(topic, data).some((c) => c[0] === k.key) ? k.key : null)} />)}
         </Box>}
-        {topic === "cov" && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }} id="stats-cov-books">
+        {/* W1: tuman tanlanmagan — Respublika / viloyat matritsasi (dispatch bilan bir xil komponent); tuman — agent varaqlari */}
+        {topic === "cov" && !drill.d && <Box sx={{ mb: 2 }}><CovBook params={per.params} region={drill.r?.region_id ?? null}
+          setRegion={(rid) => setDrill({ r: rid == null ? null : data.regions.find((x) => x.region_id === rid) ?? null, d: null, s: null })}
+          onDistrict={(id) => { const d = data.districts.find((x) => x.district_id === id); if (d) goDrill({ r: drill.r, d, s: null }); }} /></Box>}
+        {topic === "cov" && drill.d && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }} id="stats-cov-books">
           {/* Uchala tab: Viloyat → Tuman → (MFY: agent varaqlari, mahalla bosiladi | МСП / konteyner: obyektlar → kunlar); tepada — tanlangan KPI'lar */}
           <Tabs value={sub} onChange={(_, v: StatCovSub) => { setSub(v); setDrill({ ...drill, s: null }); }} id="stats-cov-tabs"
             sx={{ mb: 1.5, borderBottom: 1, borderColor: "divider", "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
@@ -355,14 +350,13 @@ export function StatsTab(ref: RefData) {
               sel={drill.s?.user_id ?? null} onPick={pickMahalla} /> : undefined}
             onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />
         </Paper>}
-        <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />
+        {!(topic === "cov" && !drill.d) && <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />}
         {topic === "tex" && <FleetBlock {...ref} />}
       </Box>}
     </Stack>
   );
 }
 
-type Fmt = (v: number | null | undefined, unit: StatUnit | "h") => string;
 /** Jadval pog'onalari: Viloyat → Tuman → Xodim (Texnika'da mashina) → Yozuvlar. */
 type Drill = { r: StatRegionRow | null; d: StatDistrictRow | null; s: StatStaffRow | null };
 
@@ -410,88 +404,15 @@ function covLevel(t: T, data: StatTopicData, drill: Drill, sub: StatCovSub, staf
     values: Object.fromEntries(data.kpis.map((k) => [k.key, k.value])), prev: Object.fromEntries(data.kpis.map((k) => [k.key, k.prev])) };
 }
 
-/** Qamrov: foydalanuvchi tanlagan KPI kartalari (jadval ustunlaridan) — sudrab tartiblash, × olib tashlash, «KPI» menyusi. */
+/** Qamrov: foydalanuvchi tanlagan KPI kartalari (jadval ustunlaridan) — umumiy KpiStrip (components/gps). */
 function CovKpis({ sub, keys, setKeys, data, level, fmt, sortKey, onSort }: { sub: StatCovSub; keys: string[]; setKeys: (k: string[]) => void;
   data: StatTopicData; level: CovLevel; fmt: Fmt; sortKey: string | null; onSort: (k: string | null) => void }) {
   const { t } = useI18n();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const meta = new Map(data.kpis.map((k) => [k.key, k]));
-  const opts = covCols(data.checkpoints).filter(([k]) => covSubOf(k) === sub && meta.has(k)).map(([k]) => k);
-  const shown = keys.filter((k) => meta.has(k));
-  return <Box sx={{ mb: 1.5 }} id="cov-kpis">
-    <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: shown.length ? 1 : 0 }}>
-      <Typography variant="caption" color="text.secondary" id="cov-kpi-level">{t("st3_kpi_level", { name: level.name })}</Typography>
-      {!shown.length && <Typography variant="caption" color="text.disabled">· {t("st3_kpi_empty")}</Typography>}
-      <Box sx={{ flex: 1 }} />
-      <Tooltip title={t("st3_kpi_add_hint")}><Button size="small" variant="outlined" startIcon={<AddIcon />} id="cov-kpi-add"
-        onClick={(e) => setAnchor(e.currentTarget)}>{t("st3_kpi_add")}</Button></Tooltip>
-    </Stack>
-    <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} slotProps={{ paper: { sx: { maxHeight: 420 } } }}>
-      {opts.map((k) => { const on = keys.includes(k);
-        return <MenuItem key={k} dense data-opt={k} disabled={!on && keys.length >= COV_KPI_MAX}
-          onClick={() => setKeys(on ? keys.filter((x) => x !== k) : [...keys, k])}>
-          <Checkbox size="small" checked={on} sx={{ p: 0.25, mr: 1 }} /><ListItemText primary={kLabel(t, k, data.checkpoints)} />
-        </MenuItem>; })}
-    </Menu>
-    {shown.length > 0 && <DragRow keys={shown} onReorder={setKeys} title={t("st3_drag_hint")}
-      sx={{ gap: 1.25, overflowX: "auto", pb: 0.5 }}
-      render={(k) => {
-        const m = meta.get(k)!;
-        const na = level.values != null && !(k in level.values);
-        const kk: StatKpi = { ...m, value: level.values?.[k] ?? null, prev: level.prev[k] ?? null };
-        return <Box sx={{ position: "relative", flex: "0 0 auto", width: 180, "&:hover .kx": { opacity: 1 } }}>
-          <KpiCard k={kk} lead={false} sel={sortKey === k} fmt={fmt} data={data} na={na} onClick={() => onSort(sortKey === k ? null : k)} />
-          <IconButton size="small" className="kx" aria-label="remove" data-unpin={k} onClick={(e) => { e.stopPropagation(); setKeys(keys.filter((x) => x !== k)); }}
-            sx={{ position: "absolute", top: 2, right: 2, p: 0.25, opacity: 0, transition: "opacity .15s" }}><CloseIcon sx={{ fontSize: 14 }} /></IconButton>
-        </Box>;
-      }} />}
-  </Box>;
-}
-
-function Card({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
-  return <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }} id={id}><Typography sx={{ fontWeight: 700, mb: 1 }}>{title}</Typography>{children}</Paper>;
-}
-
-function LineChart({ s, color, fmt, unit }: { s: StatTopicData["series"]; color: string; fmt: Fmt; unit: StatUnit }) {
-  const { t } = useI18n();
-  const W = 640, H = 190, n = s.cur.length;
-  const mx = Math.max(1, ...s.cur, ...s.prev.map((x) => x ?? 0));
-  const x = (i: number) => 36 + (n <= 1 ? (W - 46) / 2 : (i / (n - 1)) * (W - 46));
-  const y = (v: number) => H - 22 - (v / mx) * (H - 36);
-  const pts = (arr: (number | null)[]) => arr.map((v, i) => (v == null ? null : `${x(i)},${y(v)}`)).filter(Boolean).join(" ");
-  const step = Math.max(1, Math.ceil(n / 8));
-  return <Box>
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={t("st3_cur")}>
-      {[0, 0.5, 1].map((f) => <g key={f}><line x1={36} x2={W - 10} y1={y(mx * f)} y2={y(mx * f)} stroke="#e3e7eb" />
-        <text x={32} y={y(mx * f) + 3} fontSize={10} fill="#889" textAnchor="end">{fmt(mx * f, unit === "som" ? "som" : unit === "pct" ? "pct" : "cnt")}</text></g>)}
-      {s.labels.map((l, i) => i % step === 0 && <text key={i} x={x(i)} y={H - 6} fontSize={10} fill="#889" textAnchor="middle">{l}</text>)}
-      <polyline points={pts(s.prev)} fill="none" stroke="#9aa5a0" strokeWidth={2} strokeDasharray="5 4" />
-      <polyline points={pts(s.cur)} fill="none" stroke={color} strokeWidth={2.4} />
-      {s.cur.map((v, i) => <circle key={i} cx={x(i)} cy={y(v)} r={n > 40 ? 0 : 2.5} fill={color}><title>{`${s.labels[i]}: ${fmt(v, unit)}`}</title></circle>)}
-    </svg>
-    <Stack direction="row" spacing={2} sx={{ fontSize: 12, color: "text.secondary" }}>
-      <span><Box component="i" sx={{ display: "inline-block", width: 12, height: 3, bgcolor: color, mr: 0.5, verticalAlign: "middle" }} />{t("st3_cur")}</span>
-      <span><Box component="i" sx={{ display: "inline-block", width: 12, height: 3, bgcolor: "#9aa5a0", mr: 0.5, verticalAlign: "middle" }} />{t("st3_prevp")}</span>
-    </Stack>
-  </Box>;
-}
-
-function StackBars({ rows, parts, colors, fmt, unit }: { rows: { name: string; parts: number[] }[]; parts: string[]; colors: string[]; fmt: Fmt; unit: StatUnit }) {
-  const { t } = useI18n();
-  if (!rows.some((r) => r.parts.some((p) => p > 0))) return <Typography variant="body2" color="text.secondary">{t("st3_empty")}</Typography>;
-  return <Stack spacing={0.75}>
-    {rows.map((r) => { const tot = r.parts.reduce((a, b) => a + b, 0);
-      return <Box key={r.name} sx={{ display: "grid", gridTemplateColumns: "150px 1fr 80px", gap: 1, alignItems: "center", fontSize: 13 }}>
-        <Typography noWrap sx={{ fontSize: 13 }}>{r.name}</Typography>
-        <Box sx={{ height: 14, bgcolor: "#eef1f4", borderRadius: 1, overflow: "hidden", display: "flex" }}>
-          {r.parts.map((p, i) => p > 0 && <Tooltip key={i} title={`${parts[i]}: ${fmt(p, unit)}`}><Box sx={{ width: `${(p / (tot || 1)) * 100}%`, bgcolor: colors[i] }} /></Tooltip>)}
-        </Box>
-        <Typography sx={{ fontSize: 13, fontFamily: "monospace", textAlign: "right" }}>{fmt(tot, unit)}</Typography>
-      </Box>; })}
-    <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" sx={{ fontSize: 12, color: "text.secondary", pt: 0.5 }}>
-      {parts.map((p, i) => <span key={p}><Box component="i" sx={{ display: "inline-block", width: 12, height: 10, borderRadius: 0.5, bgcolor: colors[i], mr: 0.5, verticalAlign: -1 }} />{p}</span>)}
-    </Stack>
-  </Stack>;
+  const opts = covCols(data.checkpoints).filter(([k]) => covSubOf(k) === sub && meta.has(k))
+    .map(([k]) => ({ key: k, label: kLabel(t, k, data.checkpoints), unit: meta.get(k)!.unit, good_up: meta.get(k)!.good_up }));
+  return <KpiStrip opts={opts} keys={keys} setKeys={setKeys} level={level} fmt={fmt} sortKey={sortKey} onSort={onSort}
+    prevFrom={data.prev_from} prevTo={data.prev_to} />;
 }
 
 function Bars({ items, color, fmt, unit }: { items: { label: string; value: number }[]; color: string; fmt: Fmt; unit: StatUnit }) {

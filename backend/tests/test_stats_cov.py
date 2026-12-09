@@ -126,3 +126,46 @@ async def test_cov_levels_prev_and_kpi_prefs(world, client_factory, sessionmaker
     assert (await other.get("/api/v1/stats/topics")).json()["cov_kpis"] == {}
     legal = await client_factory("legal")
     assert (await legal.put("/api/v1/stats/topics/kpis", json={"sub": "mfy", "keys": []})).status_code == 403
+
+
+async def test_book_matrix_same_source_scope_and_pins(world, client_factory, sessionmaker):
+    """W1: matritsa — stats_cov / stats_tex bilan bitta manba; GPS xodimi o'z tumanlarini ko'radi, legal — 403; KPI tanlovi."""
+    admin, a, _, _ = await _data(world, client_factory, sessionmaker)
+    gps, legal, manager = await client_factory("gps"), await client_factory("legal"), await client_factory("manager")
+    m = (await admin.get("/api/v1/gps/book/matrix", params=P)).json()
+    c = (await admin.get("/api/v1/stats/topics/cov", params=P)).json()
+    t = (await admin.get("/api/v1/stats/topics/tex", params=P)).json()
+    row = next(x for x in m["districts"] if x["district_id"] == a)
+    crow = next(x for x in c["districts"] if x["district_id"] == a)
+    trow = next(x for x in t["districts"] if x["district_id"] == a)
+    for k in ("c_pct", "c_day", "c_left", "msp_pct", "kon_pct"):
+        assert row["values"][k] == crow["values"][k], k
+    assert row["values"]["went_avg"] == trow["values"]["went_avg"] and row["values"]["stuck"] == trow["values"]["stuck"]
+    w, i = trow["values"]["went_avg"], trow["values"]["idle_avg"]
+    assert row["values"]["fleet"] == (None if w is None and i is None else round((w or 0) + (i or 0), 1))
+    assert row["values"]["c_pct"] == 100.0 and row["trend"] == crow["trend"] and "prev" in row
+    assert [k["key"] for k in m["kpis"]] == [x["key"] for x in m["cols"]] and m["pinned"] == []
+    assert next(k for k in m["kpis"] if k["key"] == "c_pct")["value"] == 100.0
+    assert m["regions"][0]["values"]["c_pct"] == 100.0 and m["series"]["cur"] == c["series"]["cur"]
+    assert "prev" in t["districts"][0] and "prev" in t["regions"][0]
+    # o'tgan davr: keyingi 2 kun so'ralsa, prev = MON..TUE
+    nxt = {"period": "range", "from": (TUE + timedelta(days=1)).isoformat(), "to": (TUE + timedelta(days=2)).isoformat()}
+    m2 = (await admin.get("/api/v1/gps/book/matrix", params=nxt)).json()
+    assert next(x for x in m2["districts"] if x["district_id"] == a)["prev"]["c_pct"] == 100.0
+    # doira
+    g = (await gps.get("/api/v1/gps/book/matrix", params=P)).json()
+    assert [x["district_id"] for x in g["districts"]] == [world["districts"]["a"]]
+    assert (await gps.get("/api/v1/gps/book/matrix", params={**P, "district_id": world["districts"]["b"]})).status_code == 403
+    assert (await legal.get("/api/v1/gps/book/matrix", params=P)).status_code == 403
+    assert (await manager.get("/api/v1/gps/book/matrix", params=P)).status_code == 200
+    z = await gps.get("/api/v1/gps/book/agent-export", params=P)
+    assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
+    # KPI tanlovi — har foydalanuvchiga
+    r = await gps.put("/api/v1/gps/book/kpis", json={"keys": ["c_pct", "went_avg"]})
+    assert r.status_code == 200 and r.json()["pinned"] == ["c_pct", "went_avg"]
+    assert (await gps.get("/api/v1/gps/book/matrix", params=P)).json()["pinned"] == ["c_pct", "went_avg"]
+    assert (await admin.get("/api/v1/gps/book/matrix", params=P)).json()["pinned"] == []
+    assert (await gps.put("/api/v1/gps/book/kpis", json={"keys": ["c_y"]})).status_code == 422
+    assert (await legal.put("/api/v1/gps/book/kpis", json={"keys": []})).status_code == 403
+    # standart davr — hafta
+    assert (await admin.get("/api/v1/gps/book/matrix")).json()["period"] == "week"

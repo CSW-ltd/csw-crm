@@ -15,12 +15,39 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, locations, mahalla_groups, schedule
-from app.services.gps import alerts_view, compare_view, coverage_view, live_view, panel_view, svodka, texnika_view, visits_view
+from app.services.gps import alerts_view, book, compare_view, coverage_view, live_view, panel_view, svodka, texnika_view, visits_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
 Live = Depends(require_roles(Role.gps, Role.admin, Role.manager))  # jonli xarita — faqat o'qish
 Watch = Depends(require_roles(Role.admin, Role.manager))  # «GPS nazorat» — tumanlar solishtiruvi (PR-G3)
+Book = Depends(require_roles(Role.admin, Role.manager, Role.gps))  # W1: qamrov matritsasi — admin Statistika va dispatch'da bir xil
+PERIOD = Query("week", pattern="^(today|week|month|year|range)$")
+
+
+@router.get("/book/matrix")
+async def book_matrix(period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                      district_id: int | None = None, user: User = Book, db: AsyncSession = DB) -> dict:
+    """W1: Respublika / viloyat → tumanlar matritsasi (MFY, МСП, konteyner, texnika — agent ko'rsatkichlari), o'tgan davr bilan."""
+    return await book.matrix(db, user, period, d_from, d_to, district_id)
+
+
+class BookKpisIn(BaseModel):
+    keys: list[str] = Field(max_length=8)
+
+
+@router.put("/book/kpis")
+async def book_kpis(body: BookKpisIn, user: User = Book, db: AsyncSession = DB) -> dict:
+    """Matritsa tepasidagi KPI kartalari — har foydalanuvchiga o'zi uchun (users.prefs)."""
+    return {"pinned": await book.set_pinned(db, user, body.keys)}
+
+
+@router.get("/book/agent-export")
+async def book_agent_export(period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                            district_id: int | None = None, user: User = Book, db: AsyncSession = DB) -> Response:
+    """Agent fayllari zip'i (MFY, МСП, konteyner) — doiradagi tumanlar (GPS xodimiga ham)."""
+    content, day = await book.agent_zip(db, user, period, d_from, d_to, district_id)
+    return Response(content, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="qamrov-{day:%Y-%m}.zip"'})
 
 
 def _district(user: User, district_id: int | None) -> int:

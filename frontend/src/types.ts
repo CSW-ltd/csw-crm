@@ -542,6 +542,14 @@ export type StatRoleView = "r_all" | "r_gps" | "r_legal" | "r_operator" | "r_acc
 export type StatPeriod3 = "today" | "week" | "month" | "year" | "range";
 export type StatUnit = "cnt" | "pct" | "som" | "day" | "n1" | "km" | "l" | "dur" | "kmh";
 export interface StatKpi { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }
+/** W1: GPS «kitob» — Respublika / viloyat matritsasi (GET /gps/book/matrix). */
+export type BookVals = Record<string, number | null>;
+export interface BookRow { name: string; values: BookVals; prev: BookVals; trend: number[]; district_id?: number; region_id?: number | null; districts?: number }
+export interface BookMatrix {
+  period: StatPeriod3; from: string; to: string; prev_from: string; prev_to: string;
+  cols: { key: string; unit: StatUnit; good_up: boolean }[]; kpis: { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }[];
+  pinned: string[]; series: StatSeries; charts: { obj?: { name: string; parts: number[] }[] }; districts: BookRow[]; regions: BookRow[];
+}
 export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[]; cur: number[]; prev: (number | null)[] }
 export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>;
   prev?: Record<string, number | null>; trend: number[] }

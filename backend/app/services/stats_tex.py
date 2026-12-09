@@ -145,13 +145,17 @@ async def topic(db: AsyncSession, scope, w, now, h) -> dict:
     by_d: dict[int, list] = defaultdict(list)
     for r in cur:
         by_d[r.district_id].append(r)
+    by_dp: dict[int, list] = defaultdict(list)  # o'tgan davr — KPI o'zgarishi har pog'onada (viloyat / tuman)
+    for r in prv:
+        by_dp[r.district_id].append(r)
     tr = await _rows(db, scope, w.d1 - timedelta(days=56), w.d1)
     trend: dict[int, list[int]] = defaultdict(lambda: [0] * 8)
     for r in tr:
         if r.went and (i := h._week_idx(w.d1, r.day)) is not None:
             trend[r.district_id][i] += 1
     async def vals(u) -> dict:
-        return {"values": await _block(db, h._pick(by_d, u.ids), fleet_n), "trend": h._tsum(trend, u.ids)}
+        return {"values": await _block(db, h._pick(by_d, u.ids), fleet_n), "prev": await _block(db, h._pick(by_dp, u.ids), fleet_n),
+                "trend": h._tsum(trend, u.ids)}
     rows = [h._urow(u, await vals(u)) for u in dist]
     per_v: dict[int, list] = defaultdict(list)
     for r in cur:

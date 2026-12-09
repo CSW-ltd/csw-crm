@@ -3,6 +3,7 @@ import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu
 import { SideNav, type SideNavItem } from "@/components/SideNav";
 import AlertsIcon from "@mui/icons-material/NotificationsActive";
 import CoverageIcon from "@mui/icons-material/Insights";
+import BookIcon from "@mui/icons-material/TableChart";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
 import ObjectsIcon from "@mui/icons-material/Place";
@@ -24,6 +25,7 @@ import { CoverageTab } from "./CoverageTab";
 import { ObjectsTab } from "./ObjectsTab";
 import { ScheduleSection } from "./ScheduleSection";
 import { TexnikaTab } from "./TexnikaTab";
+import { CovBook } from "@/components/gps/CovBook";
 import { LocationsTab } from "./LocationsTab";
 import { SitesTab } from "./SitesTab";
 import { errorCode, errorMessage } from "@/api/client";
@@ -46,9 +48,10 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "cov" | "alerts" | "red" | "yellow" | "schedule" | "obj" | "tex" | "live" | "locations" | "sites";
+type GpsSection = "book" | "cov" | "alerts" | "red" | "yellow" | "schedule" | "obj" | "tex" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
+  { id: "book", label: "bk_title", icon: <BookIcon fontSize="small" />, group: "nav_g_control" },  // W1: faqat 2+ tumanli xodimga
   { id: "cov", label: "cov_title", icon: <CoverageIcon fontSize="small" />, group: "nav_g_control" },
   { id: "alerts", label: "gps_tab_alerts", icon: <AlertsIcon fontSize="small" />, group: "nav_g_control" },
   { id: "red", label: "gps_tab_red", icon: <RedIcon fontSize="small" />, group: "nav_g_appeals" },
@@ -91,6 +94,10 @@ export function GpsHome() {
     : districts[0]?.id ?? user?.district_id ?? null;
   const scope: GpsScope | null = sel == null ? null : sel === "all" ? { all_districts: true } : { district_id: sel };
   const one = typeof sel === "number" ? sel : undefined;  // bitta tuman tanlangan bo'lsa — uning id'si
+  // W1: 2+ tumanli xodim — kirganda «Qamrov (umumiy)» matritsasi; bitta tumanli — matritsa yo'q, darhol o'z tumani
+  const bookInit = useRef(false);
+  useEffect(() => { if (districts && !bookInit.current) { bookInit.current = true; if (districts.length > 1) setTabRaw((v) => (v === "cov" ? "book" : v)); } }, [districts]);
+  useEffect(() => { if (districts && districts.length <= 1 && tab === "book") setTabRaw("cov"); }, [districts, tab]);
   const dName = useCallback((id: number) => districts?.find((d) => d.id === id)?.name ?? "", [districts]);
 
   // Ogohlantirishlar (PR-G1): tanlangan tuman(lar)ning bugungi ochiq soni — tab badge'i; yangisi qo'shilsa ovoz (sukut — o'chiq)
@@ -161,7 +168,7 @@ export function GpsHome() {
 
   const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { alerts: [alertOpen, "error"], red: [red.length, "error"],
     yellow: [yellow.length, "warning"], locations: [locCount, "warning"] };
-  const items: SideNavItem<GpsSection>[] = NAV.map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
+  const items: SideNavItem<GpsSection>[] = NAV.filter((n) => n.id !== "book" || many).map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
     testId: `gps-tab-${n.id}` }));
 
   return (
@@ -224,6 +231,9 @@ export function GpsHome() {
         ))}
       </Stack>}
 
+      {tab === "book" && many && <Box data-wide sx={{ maxWidth: 1680 }}>
+        <CovBook onDistrict={(id) => { setPicked(id); setTab("cov"); }} />
+      </Box>}
       {/* Ish jadvali va qamrov jadvallari keng — kontent ustuni eniga (1680 px gacha) */}
       {(tab === "cov" || tab === "obj" || tab === "tex") && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}>
         <Stack spacing={2}>{(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(
