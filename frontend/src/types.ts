@@ -550,6 +550,13 @@ export interface BookMatrix {
   cols: { key: string; unit: StatUnit; good_up: boolean }[]; kpis: { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }[];
   pinned: string[]; series: StatSeries; charts: { obj?: { name: string; parts: number[] }[] }; districts: BookRow[]; regions: BookRow[];
 }
+/** W2: tuman kitobi › МСП / konteyner — obyekt × kun. */
+export interface BookObjCell { s: ObjectStatus; v: ObjectVisitRow[]; plan: string[]; other: string[] }
+export interface BookObjRow { id: number | null; name: string; mahalla: string | null; plan_units: string[]; cells: (BookObjCell | null)[];
+  plan: number; done: number; other: number; missed: number; extra: number; pct: number | null }
+export interface BookObjects { district_id: number; kind: "msp" | "kon"; from: string; to: string; days: { date: string; wd: string }[];
+  rows: BookObjRow[]; day_total: { plan: number; done: number; pct: number | null; computed: boolean }[];
+  total: { plan: number; done: number; other: number; missed: number; extra: number; pct: number | null } }
 export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[]; cur: number[]; prev: (number | null)[] }
 export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>;
   prev?: Record<string, number | null>; trend: number[] }

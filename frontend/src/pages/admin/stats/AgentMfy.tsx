@@ -30,20 +30,22 @@ const cellPct = (c: AgCell, title: string) => c == null ? null : "same" in c ? <
 /** sel / onPick — mahalla tanlash (nomini bosish): Statistika tepasidagi KPI kartalari shu mahallaga o'tadi; qayta bosish — tuman jamisi. */
 type Pick = { sel?: number | null; onPick?: (id: number, name: string) => void };
 
-export function AgentMfy({ district, districtName, months, sel, onPick }: { district: number | null; districtName: string; months: string[] } & Pick) {
+/** book — GPS «kitob» (W2) endpoint'i (GPS xodimi ham); sheet0 — boshlang'ich varaq (hafta dushanbasi ISO yoki «hourly»). */
+export function AgentMfy({ district, districtName, months, sel, onPick, book, sheet0 = "hourly" }: { district: number | null; districtName: string; months: string[];
+  book?: boolean; sheet0?: string } & Pick) {
   const { t, tErr } = useI18n();
   const last = months[months.length - 1] ?? thisMonth();
   const [month, setMonth] = useState(last);
-  const [sheet, setSheet] = useState("hourly");
+  const [sheet, setSheet] = useState(sheet0);
   const [data, setData] = useState<AgMfy | null>(null);
   const [loading, setLoading] = useState(false);
   const monthsKey = months.join(",");
-  useEffect(() => { setMonth(last); setSheet("hourly"); }, [monthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setSheet("hourly"); }, [district]);
+  useEffect(() => { setMonth(last); setSheet(sheet0); }, [monthsKey, sheet0]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSheet(sheet0); }, [district]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (district == null) { setData(null); return; }
     setLoading(true);
-    topicsApi.agentMfy({ district_id: district, month, sheet })
+    (book ? gpsApi.bookAgentMfy(district, { month, sheet }) : topicsApi.agentMfy({ district_id: district, month, sheet }))
       .then((r) => { setData(r); if (r.sheet !== sheet) setSheet(r.sheet); })
       .catch((e) => {
         if (errorCode(e) === "not_found" && sheet !== "hourly") { setSheet("hourly"); return; }

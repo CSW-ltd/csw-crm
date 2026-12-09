@@ -42,6 +42,27 @@ async def book_kpis(body: BookKpisIn, user: User = Book, db: AsyncSession = DB) 
     return {"pinned": await book.set_pinned(db, user, body.keys)}
 
 
+@router.get("/book/{district_id}/agent-mfy")
+async def book_agent_mfy(district_id: int, month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"), sheet: str | None = None,
+                         user: User = Book, db: AsyncSession = DB) -> dict:
+    """W2: tuman kitobi › MFY — agent varaqlari (haftalik / «Соатлик»), Statistika bilan bitta manba."""
+    return await book.agent_mfy(db, user, district_id, month, sheet)
+
+
+@router.get("/book/{district_id}/mahallas/{mahalla_id}")
+async def book_mahalla(district_id: int, mahalla_id: int, day: date, user: User = Book, db: AsyncSession = DB) -> dict:
+    """W2: o'ng panel — mahalla (mashinalar, tayoqchalar, 14 kunlik qamrov)."""
+    return await book.mahalla(db, user, district_id, mahalla_id, day)
+
+
+@router.get("/book/{district_id}/objects")
+async def book_objects(district_id: int, kind: str = Query(..., pattern="^(msp|kon)$"), period: str = PERIOD,
+                       d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                       user: User = Book, db: AsyncSession = DB) -> dict:
+    """W2: МСП / konteyner — obyekt × kun (agent holatlari), katakda tashriflar."""
+    return await book.objects(db, user, district_id, kind, period, d_from, d_to)
+
+
 @router.get("/book/agent-export")
 async def book_agent_export(period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
                             district_id: int | None = None, user: User = Book, db: AsyncSession = DB) -> Response:

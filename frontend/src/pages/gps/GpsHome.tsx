@@ -26,6 +26,7 @@ import { ObjectsTab } from "./ObjectsTab";
 import { ScheduleSection } from "./ScheduleSection";
 import { TexnikaTab } from "./TexnikaTab";
 import { CovBook } from "@/components/gps/CovBook";
+import { DistrictBook } from "@/components/gps/DistrictBook";
 import { LocationsTab } from "./LocationsTab";
 import { SitesTab } from "./SitesTab";
 import { errorCode, errorMessage } from "@/api/client";
@@ -96,6 +97,7 @@ export function GpsHome() {
   const one = typeof sel === "number" ? sel : undefined;  // bitta tuman tanlangan bo'lsa — uning id'si
   // W1: 2+ tumanli xodim — kirganda «Qamrov (umumiy)» matritsasi; bitta tumanli — matritsa yo'q, darhol o'z tumani
   const bookInit = useRef(false);
+  const [bookDist, setBookDist] = useState<{ id: number; name: string } | null>(null);  // W2: matritsadan tanlangan tuman — kitob
   useEffect(() => { if (districts && !bookInit.current) { bookInit.current = true; if (districts.length > 1) setTabRaw((v) => (v === "cov" ? "book" : v)); } }, [districts]);
   useEffect(() => { if (districts && districts.length <= 1 && tab === "book") setTabRaw("cov"); }, [districts, tab]);
   const dName = useCallback((id: number) => districts?.find((d) => d.id === id)?.name ?? "", [districts]);
@@ -232,7 +234,9 @@ export function GpsHome() {
       </Stack>}
 
       {tab === "book" && many && <Box data-wide sx={{ maxWidth: 1680 }}>
-        <CovBook onDistrict={(id) => { setPicked(id); setTab("cov"); }} />
+        {bookDist ? <DistrictBook key={bookDist.id} district={bookDist.id} name={bookDist.name}
+          crumbs={[{ label: t("bk_title"), onClick: () => setBookDist(null) }]} />
+          : <CovBook onDistrict={(id, name) => setBookDist({ id, name })} />}
       </Box>}
       {/* Ish jadvali va qamrov jadvallari keng — kontent ustuni eniga (1680 px gacha) */}
       {(tab === "cov" || tab === "obj" || tab === "tex") && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}>

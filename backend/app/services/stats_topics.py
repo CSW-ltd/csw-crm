@@ -977,9 +977,15 @@ async def agent_mfy(db: AsyncSession, user: User, district_id: int, month: str |
                     now: datetime | None = None) -> dict:
     """S6a: MFY qamrovi — agent Excel'idagi varaqlar brauzer uchun: «Соатлик» (kun bloklari, eng yangisi tepada) yoki haftalik varaq.
     Ma'lumot Excel bilan bir xil manbadan (coverage_view.hourly_table / weeks_data)."""
-    from app.services.gps import coverage_view as cv
     _check(user, "cov")
     access.check_scope(user, district_id)
+    return await agent_mfy_data(db, district_id, month, sheet, now)
+
+
+async def agent_mfy_data(db: AsyncSession, district_id: int, month: str | None = None, sheet: str | None = None,
+                         now: datetime | None = None) -> dict:
+    """agent_mfy ma'lumoti (huquq tekshiruvisiz) — Statistika va GPS «kitob» (W2) uchun bitta manba."""
+    from app.services.gps import coverage_view as cv
     now = now or utcnow()
     day = _month_day(month, now)
     wk = await cv.weeks_data(db, district_id, day)

@@ -158,7 +158,7 @@ async def hourly(db: AsyncSession, district_id: int, day: date, now: datetime | 
                     "yesterday": round(100 * sum_y[0] / sum_y[1], 1) if sum_y[1] else None}}
 
 
-async def mahalla_detail(db: AsyncSession, district_id: int, mahalla_id: int, day: date) -> dict:
+async def mahalla_detail(db: AsyncSession, district_id: int, mahalla_id: int, day: date, hist_days: int = 7) -> dict:
     m = await db.get(Mahalla, mahalla_id)
     if not m or m.district_id != district_id:
         raise not_found("mahalla")
@@ -184,8 +184,8 @@ async def mahalla_detail(db: AsyncSession, district_id: int, mahalla_id: int, da
                            "at": _local(ok.get(z.id)), "speed": tez.get(str(z.id)), "near_m": near.get(str(z.id))})
     hist = []
     rows7 = {r.day: r for r in (await db.execute(select(CoverageDay).where(
-        CoverageDay.mahalla_id == mahalla_id, CoverageDay.day >= day - timedelta(days=13), CoverageDay.day <= day))).scalars()}
-    for i in range(6, -1, -1):
+        CoverageDay.mahalla_id == mahalla_id, CoverageDay.day >= day - timedelta(days=hist_days + 6), CoverageDay.day <= day))).scalars()}
+    for i in range(hist_days - 1, -1, -1):
         d = day - timedelta(days=i)
         r = rows7.get(d)
         if r is None or not jami:

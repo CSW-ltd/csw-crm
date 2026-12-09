@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
-  Tab, TableHead, TableRow, TableSortLabel, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
+  TableHead, TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import PersonIcon from "@mui/icons-material/Person";
@@ -13,14 +13,13 @@ import { useI18n } from "@/i18n/I18nContext";
 import { getSocket } from "@/lib/socket";
 import { Paged, usePaged } from "@/components/Pager";
 import { VehiclesTab } from "./VehiclesTab";
-import { AgentMfy } from "./stats/AgentMfy";
 import { ContractsPanel } from "./ContractsTab";
 import { DragRow } from "@/components/DragRow";
 import { Card, LineChart, StackBars } from "@/components/gps/charts";
-import { KpiStrip } from "@/components/gps/KpiStrip";
 import { useStatFmt, type Fmt } from "@/components/gps/statFmt";
 import { CovBook } from "@/components/gps/CovBook";
-import { PeriodFilter, todayIso, usePeriod } from "@/components/PeriodFilter";
+import { DistrictBook } from "@/components/gps/DistrictBook";
+import { PeriodFilter, usePeriod } from "@/components/PeriodFilter";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit, StatOkedTable, StatOkedTRow } from "@/types";
@@ -113,7 +112,7 @@ export function StatsTab(ref: RefData) {
   const topics = byStaff ? roleList : topicList;
   const [topic, setTopic] = useState<StatTopic>("req");
   const per = usePeriod("month");  // yagona davr filtri (components/PeriodFilter)
-  const { period, setPeriod, range, ym, yr } = per;
+  const { period, setPeriod } = per;
   const [district, setDistrict] = useState<number | "">("");
   const [data, setData] = useState<StatTopicData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -122,10 +121,8 @@ export function StatsTab(ref: RefData) {
   const [drillData, setDrillData] = useState<StatDrill | null>(null);
   const [exporting, setExporting] = useState(false);
   const [sub, setSub] = useState<StatCovSub>("mfy");
-  // Qamrov: tepadagi KPI kartalari (har tabga), viloyatga o'tish (filtr tozalangach), tanlangan tumanning MFY / obyekt qatorlari
-  const [covKpis, setCovKpis] = useState<Partial<Record<StatCovSub, string[]>>>({});
+  // Qamrov: viloyatga o'tish (filtr tozalangach); matritsa va tuman kitobi — components/gps (W1 / W2)
   const [pendingRegion, setPendingRegion] = useState<number | null>(null);
-  const [covStaff, setCovStaff] = useState<StatStaffRow[] | null>(null);
   const [live, setLive] = useState(0);  // B3: shartnoma o'zgarsa — jonli qayta yuklash
   const [liveAt, setLiveAt] = useState<Date | null>(null);
 
@@ -135,7 +132,6 @@ export function StatsTab(ref: RefData) {
     topicsApi.list().then((r) => {
       setTopicList(r.topics);
       setRoleList(r.roles ?? []);
-      setCovKpis(r.cov_kpis ?? {});
       // «#contracts» havolasidan kelgan (admin/manager) — Shartnomalar mavzusi; aks holda birinchi tayyor mavzu
       let go: string | null = null;
       try { go = sessionStorage.getItem(STATS_GO); sessionStorage.removeItem(STATS_GO); } catch { /* */ }
@@ -148,13 +144,6 @@ export function StatsTab(ref: RefData) {
   // Qamrovda «Hafta» yo'q (agent varaqlari oylik)
   // W1: qamrov matritsasi (tuman tanlanmagan) — hafta ham; tuman ichidagi agent varaqlari — oylik
   useEffect(() => { if (topic === "cov" && period === "week" && district !== "") setPeriod("month"); }, [topic, period, district]);
-  // Qamrov jadvali uchun oylar: Oy — tanlangan oy; Yil — yilning oylari (joriy yilda bugungacha); Bugun / Oraliq — tugash sanasining oyi
-  const agMonths = useMemo(() => {
-    const cur = todayIso().slice(0, 7);
-    if (period === "month") return [ym];
-    if (period === "year") return Array.from({ length: 12 }, (_, i) => `${yr}-${String(i + 1).padStart(2, "0")}`).filter((m) => m <= cur);
-    return [(period === "range" ? range[1] : todayIso()).slice(0, 7)];
-  }, [period, ym, yr, range]);
   const ready = !!topics?.some((x) => x.key === topic && x.ready);
 
   useEffect(() => {
@@ -177,14 +166,12 @@ export function StatsTab(ref: RefData) {
     if (r) setDrill({ r, d: null, s: null });
     setPendingRegion(null);
   }, [data, pendingRegion, district]);
-  useEffect(() => { setCovStaff(null); }, [topic, sub, drill.d?.district_id, q]);
-  useEffect(() => { if (topic === "cov" && drillData?.level === "staff") setCovStaff(drillData.rows as StatStaffRow[]); }, [topic, drillData]);
 
   useEffect(() => {
     if (!drill.d || !ready) { setDrillData(null); return; }
-    if (topic === "cov" && sub === "mfy" && drill.s) return;  // mahalla tanlandi — agent jadvallari qoladi, KPI — covStaff'dan
+    if (topic === "cov") { setDrillData(null); return; }  // W2: tuman kitobi o'z ma'lumotini o'zi oladi (components/gps/DistrictBook)
     setDrillData(null);
-    topicsApi.drill(topic, { ...q, district_id: drill.d.district_id, ...(drill.s ? { staff_id: drill.s.user_id } : {}), ...(topic === "cov" ? { sub } : {}) })
+    topicsApi.drill(topic, { ...q, district_id: drill.d.district_id, ...(drill.s ? { staff_id: drill.s.user_id } : {}) })
       .then(setDrillData).catch(fail);
   }, [drill, topic, q, ready, fail, sub]);
 
@@ -223,19 +210,6 @@ export function StatsTab(ref: RefData) {
     }
     setDrill(v);
   };
-  const saveCovKpis = (keys: string[]) => {
-    const prev = covKpis;
-    setCovKpis({ ...prev, [sub]: keys });
-    topicsApi.covKpis(sub, keys).then((r) => setCovKpis(r.cov_kpis ?? {})).catch((e) => { setCovKpis(prev); fail(e); });
-  };
-  const togglePin = (k: string) => {
-    const cur = covKpis[sub] ?? [];
-    if (cur.includes(k)) saveCovKpis(cur.filter((x) => x !== k));
-    else if (cur.length < COV_KPI_MAX) saveCovKpis([...cur, k]);
-    else toast(t("st3_kpi_add_hint"), "warning");
-  };
-  const pickMahalla = (id: number, name: string) => setDrill({ ...drill,
-    s: drill.s?.user_id === id ? null : covStaff?.find((x) => x.user_id === id) ?? { user_id: id, name, role: null, values: {} } });
 
   // S7: orolcha tartibi — darhol ko'rinadi, serverga saqlanadi (xato bo'lsa — avvalgi tartib)
   const reorder = (keys: StatTopic[]) => {
@@ -334,22 +308,11 @@ export function StatsTab(ref: RefData) {
         {topic === "cov" && !drill.d && <Box sx={{ mb: 2 }}><CovBook params={per.params} region={drill.r?.region_id ?? null}
           setRegion={(rid) => setDrill({ r: rid == null ? null : data.regions.find((x) => x.region_id === rid) ?? null, d: null, s: null })}
           onDistrict={(id) => { const d = data.districts.find((x) => x.district_id === id); if (d) goDrill({ r: drill.r, d, s: null }); }} /></Box>}
-        {topic === "cov" && drill.d && <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }} id="stats-cov-books">
-          {/* Uchala tab: Viloyat → Tuman → (MFY: agent varaqlari, mahalla bosiladi | МСП / konteyner: obyektlar → kunlar); tepada — tanlangan KPI'lar */}
-          <Tabs value={sub} onChange={(_, v: StatCovSub) => { setSub(v); setDrill({ ...drill, s: null }); }} id="stats-cov-tabs"
-            sx={{ mb: 1.5, borderBottom: 1, borderColor: "divider", "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
-            <Tab value="mfy" label={t("st3_cov_mfy")} /><Tab value="msp" label="МСП" /><Tab value="kon" label={t("obj_kind_kon")} />
-          </Tabs>
-          <CovKpis sub={sub} keys={covKpis[sub] ?? []} setKeys={saveCovKpis} data={data} fmt={fmt} sortKey={sortKey} onSort={setSortKey}
-            level={covLevel(t, data, drill, sub, covStaff)} />
-          <DrillTable topic={topic} data={data} drill={drill} setDrill={goDrill} drillData={drillData} fmt={fmt}
-            sortKey={drill.d && sortKey ? sortKey.replace(/^(msp|kon)_/, "") : sortKey}
-            sub={sub} setSub={(v) => { setSub(v); setDrill({ ...drill, s: null }); }} hideSub
-            pinned={covKpis[sub] ?? []} onPin={togglePin}
-            body={sub === "mfy" && drill.d ? <AgentMfy district={drill.d.district_id} districtName={drill.d.name} months={agMonths}
-              sel={drill.s?.user_id ?? null} onPick={pickMahalla} /> : undefined}
-            onAll={() => { setDistrict(""); setDrill({ r: null, d: null, s: null }); }} />
-        </Paper>}
+        {/* W2: tuman — «kitob» (dispatch bilan bir xil komponent): MFY agent varaqlari, МСП / konteyner obyekt × kun, o'ng panel */}
+        {topic === "cov" && drill.d && <Box sx={{ mb: 2 }}><DistrictBook key={drill.d.district_id} district={drill.d.district_id} name={drill.d.name}
+          crumbs={[{ label: t("st3_republic"), onClick: () => { setDistrict(""); setDrill({ r: null, d: null, s: null }); } },
+            ...data.regions.filter((r) => r.region_id === (drill.d!.region_id ?? drill.r?.region_id)).map((r) => ({ label: r.name,
+              onClick: () => { setDistrict(""); setPendingRegion(r.region_id); } }))]} /></Box>}
         {!(topic === "cov" && !drill.d) && <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />}
         {topic === "tex" && <FleetBlock {...ref} />}
       </Box>}
@@ -380,40 +343,7 @@ function KpiCard({ k, lead, sel, fmt, data, onClick, na }: { k: StatKpi; lead: b
   );
 }
 
-const COV_KPI_MAX = 8;
 const covSubOf = (k: string): StatCovSub => k.startsWith("msp_") ? "msp" : k.startsWith("kon_") ? "kon" : "mfy";
-type CovLevel = { name: string; values: Record<string, number | null> | null; prev: Record<string, number | null> };
-
-/** KPI kartalari qaysi pog'onani ko'rsatadi: mahalla / obyekt → tuman → viloyat → doira (respublika yoki o'z viloyati). */
-function covLevel(t: T, data: StatTopicData, drill: Drill, sub: StatCovSub, staff: StatStaffRow[] | null): CovLevel {
-  // МСП / konteyner obyekt qatorlarida kalitlar prefiksisiz (plan, done, …) — KPI kalitlariga moslanadi
-  const pre = (v?: Record<string, number | null>) => !v ? {} : sub === "mfy" ? v : Object.fromEntries(Object.entries(v).map(([k, x]) => [`${sub}_${k}`, x]));
-  if (drill.s) {
-    const r = staff?.find((x) => x.user_id === drill.s!.user_id);
-    return { name: drill.s.name, values: staff ? pre(r?.values) : null, prev: pre(r?.prev) };
-  }
-  if (drill.d) {
-    const r = data.districts.find((x) => x.district_id === drill.d!.district_id) ?? drill.d;
-    return { name: r.name, values: r.values, prev: r.prev ?? {} };
-  }
-  if (drill.r) {
-    const r = data.regions.find((x) => x.region_id === drill.r!.region_id) ?? drill.r;
-    return { name: r.name, values: r.values, prev: r.prev ?? {} };
-  }
-  return { name: data.regions.length === 1 ? data.regions[0].name : t("st3_republic"),
-    values: Object.fromEntries(data.kpis.map((k) => [k.key, k.value])), prev: Object.fromEntries(data.kpis.map((k) => [k.key, k.prev])) };
-}
-
-/** Qamrov: foydalanuvchi tanlagan KPI kartalari (jadval ustunlaridan) — umumiy KpiStrip (components/gps). */
-function CovKpis({ sub, keys, setKeys, data, level, fmt, sortKey, onSort }: { sub: StatCovSub; keys: string[]; setKeys: (k: string[]) => void;
-  data: StatTopicData; level: CovLevel; fmt: Fmt; sortKey: string | null; onSort: (k: string | null) => void }) {
-  const { t } = useI18n();
-  const meta = new Map(data.kpis.map((k) => [k.key, k]));
-  const opts = covCols(data.checkpoints).filter(([k]) => covSubOf(k) === sub && meta.has(k))
-    .map(([k]) => ({ key: k, label: kLabel(t, k, data.checkpoints), unit: meta.get(k)!.unit, good_up: meta.get(k)!.good_up }));
-  return <KpiStrip opts={opts} keys={keys} setKeys={setKeys} level={level} fmt={fmt} sortKey={sortKey} onSort={onSort}
-    prevFrom={data.prev_from} prevTo={data.prev_to} />;
-}
 
 function Bars({ items, color, fmt, unit }: { items: { label: string; value: number }[]; color: string; fmt: Fmt; unit: StatUnit }) {
   return <StackBars rows={items.map((x) => ({ name: x.label, parts: [x.value] }))} parts={[""]} colors={[color]} fmt={fmt} unit={unit} />;

@@ -105,3 +105,75 @@ async def agent_zip(db: AsyncSession, user: User, period: str, d_from: date | No
     ds = sorted(dist, key=lambda u: (order.get(u.region_id, 0), u.name))
     day = w.d1 - timedelta(days=1)
     return await stats_cov.agent_zip(db, [(u.id, u.name) for u in ds], day, now), day
+
+
+# ---------------------------------------------------------------- W2: tuman «kitobi»
+def check_district(user: User, district_id: int) -> None:
+    from app.services import access
+    check(user)
+    access.check_scope(user, district_id)
+
+
+async def agent_mfy(db: AsyncSession, user: User, district_id: int, month: str | None, sheet: str | None) -> dict:
+    """MFY qamrovi — agent varaqlari (haftalik / «Соатлик»); Statistika bilan bitta manba (stats_topics.agent_mfy_data)."""
+    from app.services import stats_topics as st
+    check_district(user, district_id)
+    return await st.agent_mfy_data(db, district_id, month, sheet)
+
+
+async def mahalla(db: AsyncSession, user: User, district_id: int, mahalla_id: int, day: date) -> dict:
+    """O'ng panel: mahalla — biriktirilgan mashinalar, tayoqchalar holati, 14 kunlik qamrov %."""
+    from app.services.gps import coverage_view as cv
+    check_district(user, district_id)
+    d = await cv.mahalla_detail(db, district_id, mahalla_id, day, hist_days=14)
+    d.pop("boundary", None)
+    for s in d["sticks"]:
+        s.pop("coords", None)
+    return d
+
+
+async def objects(db: AsyncSession, user: User, district_id: int, kind: str, period: str, d_from: date | None = None,
+                  d_to: date | None = None, now: datetime | None = None) -> dict:
+    """МСП / konteyner: obyekt × kun (agent kun varag'i holatlari: bordi / boshqa / bormadi / qoshimcha / yoq) — stats_cov._objects
+    bilan bitta manba (matritsadagi «bajarilish %» shu holatlardan). Katakda — o'sha kungi xizmat tashriflari."""
+    from app.services import stats_cov
+    from app.services import stats_topics as st
+    from app.services.gps.visits_view import hhmm
+    check_district(user, district_id)
+    if kind not in ("msp", "kon"):
+        raise invalid("bad_kind", "Tur: msp | kon")
+    now = now or utcnow()
+    w = st.window(period, d_from, d_to, now)
+    days = [w.d0 + timedelta(days=i) for i in range(w.days)]
+    _, _, per_d = await stats_cov._objects(db, district_id, w.d0, w.d1)
+    rows: dict[str, dict] = {}
+    for i, d in enumerate(days):
+        for name, s in (per_d.get(d, {}).get(kind) or {}).items():
+            r = rows.setdefault(name, {"id": s["id"], "name": name, "mahalla": s["mahalla"], "plan_units": [], "cells": [None] * len(days),
+                                       "plan": 0, "done": 0, "other": 0, "missed": 0, "extra": 0})
+            for p in s["reja"]:
+                if p not in r["plan_units"]:
+                    r["plan_units"].append(p)
+            r["cells"][i] = {"s": s["holat"], "v": [{"unit": v["mashina"], "in": hhmm(v["kirish"]), "out": hhmm(v["chiqish"]), "dur_s": v["davom"]}
+                                                    for v in sorted(s["xizmat"], key=lambda v: v["kirish"] or 0)],
+                             "plan": s["reja"], "other": s["boshqa_texnika"]}
+            r["plan"] += bool(s["reja"])
+            r["done"] += s["holat"] == "bordi"
+            r["other"] += s["holat"] == "boshqa"
+            r["missed"] += s["holat"] == "bormadi"
+            r["extra"] += s["holat"] == "qoshimcha"
+    pct = lambda a, b: round(100 * a / b, 1) if b else None  # noqa: E731
+    out_rows = sorted(rows.values(), key=lambda r: r["name"])
+    for r in out_rows:
+        r["pct"] = pct(r["done"], r["plan"])
+    day_tot = []
+    for i, d in enumerate(days):
+        cs = [r["cells"][i] for r in out_rows if r["cells"][i]]
+        pl = sum(1 for c in cs if c["plan"])
+        day_tot.append({"plan": pl, "done": sum(1 for c in cs if c["s"] == "bordi"), "pct": pct(sum(1 for c in cs if c["s"] == "bordi"), pl),
+                        "computed": d in per_d})
+    tot = {k: sum(r[k] for r in out_rows) for k in ("plan", "done", "other", "missed", "extra")}
+    tot["pct"] = pct(tot["done"], tot["plan"])
+    from app.services.gps.coverage_view import HAFTA
+    return {"district_id": district_id, "kind": kind, "from": w.d0.isoformat(), "to": (w.d1 - timedelta(days=1)).isoformat(),
+            "days": [{"date": d.isoformat(), "wd": HAFTA[d.weekday()]} for d in days], "rows": out_rows, "day_total": day_tot, "total": tot}

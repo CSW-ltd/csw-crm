@@ -169,3 +169,32 @@ async def test_book_matrix_same_source_scope_and_pins(world, client_factory, ses
     assert (await legal.put("/api/v1/gps/book/kpis", json={"keys": []})).status_code == 403
     # standart davr — hafta
     assert (await admin.get("/api/v1/gps/book/matrix")).json()["period"] == "week"
+
+
+async def test_book_district_mfy_objects_mahalla(world, client_factory, sessionmaker):
+    """W2a: tuman kitobi — agent MFY varag'i Statistika bilan bir xil, obyekt × kun, mahalla paneli; GPS xodimi o'z doirasida."""
+    admin, a, mid, msp = await _data(world, client_factory, sessionmaker)
+    gps, legal = await client_factory("gps"), await client_factory("legal")
+    month = MON.strftime("%Y-%m")
+    q = {"month": month, "sheet": MON.isoformat()}
+    s = (await admin.get("/api/v1/stats/topics/cov/agent/mfy", params={**q, "district_id": a})).json()
+    b = (await gps.get(f"/api/v1/gps/book/{a}/agent-mfy", params=q))
+    assert b.status_code == 200 and b.json()["week"] == s["week"]
+    assert (await legal.get(f"/api/v1/gps/book/{a}/agent-mfy", params=q)).status_code == 403
+    assert (await gps.get(f"/api/v1/gps/book/{world['districts']['b']}/agent-mfy", params=q)).status_code == 403
+    # МСП: obyekt × kun — dushanba Борилди, seshanba hisoblanmagan
+    o = (await gps.get(f"/api/v1/gps/book/{a}/objects", params={**P, "kind": "msp"})).json()
+    assert [d["date"] for d in o["days"]] == [MON.isoformat(), TUE.isoformat()]
+    r = next(x for x in o["rows"] if x["id"] == msp)
+    assert r["cells"][0]["s"] == "bordi" and r["cells"][0]["v"][0]["unit"] == "60 101 AB" and r["cells"][1] is None
+    assert (r["plan"], r["done"], r["pct"]) == (1, 1, 100.0) and r["plan_units"] == ["60 101 AB"]
+    assert o["total"]["pct"] == 100.0 and o["day_total"][0]["computed"] and not o["day_total"][1]["computed"]
+    m = (await gps.get("/api/v1/gps/book/matrix", params={**P, "district_id": a})).json()
+    assert m["districts"][0]["values"]["msp_pct"] == o["total"]["pct"]
+    k = (await gps.get(f"/api/v1/gps/book/{a}/objects", params={**P, "kind": "kon"})).json()
+    assert k["total"]["plan"] == 0 and k["total"]["pct"] is None
+    assert (await gps.get(f"/api/v1/gps/book/{a}/objects", params={**P, "kind": "x"})).status_code == 422
+    # mahalla paneli: 14 kunlik tarix, koordinatalarsiz
+    h = (await gps.get(f"/api/v1/gps/book/{a}/mahallas/{mid}", params={"day": TUE.isoformat()})).json()
+    assert len(h["history"]) == 14 and h["history"][-1]["pct"] == 100.0 and h["total"] == 2
+    assert "coords" not in h["sticks"][0] and "boundary" not in h
