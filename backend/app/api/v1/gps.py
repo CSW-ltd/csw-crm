@@ -63,6 +63,27 @@ async def book_objects(district_id: int, kind: str = Query(..., pattern="^(msp|k
     return await book.objects(db, user, district_id, kind, period, d_from, d_to)
 
 
+@router.get("/book/{district_id}/tex")
+async def book_tex(district_id: int, period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                   user: User = Book, db: AsyncSession = DB) -> dict:
+    """W2b: Texnika — mashina × kun (agent «Жами» ustunlari, kunlik km / turib / GPS yo'q)."""
+    return await book.tex(db, user, district_id, period, d_from, d_to)
+
+
+@router.get("/book/{district_id}/tex/{vehicle_id}")
+async def book_tex_day(district_id: int, vehicle_id: int, day: date, user: User = Book, db: AsyncSession = DB) -> dict:
+    """W2b: o'ng panel — mashinaning bir kuni (agent kunlik varag'i, smena chizig'i)."""
+    return await book.tex_day(db, user, district_id, vehicle_id, day)
+
+
+@router.get("/book/{district_id}/groups")
+async def book_groups(district_id: int, kind: str = Query(..., pattern="^(msp|kon)$"), period: str = PERIOD,
+                      d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                      user: User = Book, db: AsyncSession = DB) -> dict:
+    """W2b: «Гуруҳлар текшируви» — SmartGPS guruhlari va guruhsiz obyektlar, davr bo'yicha borilganlar."""
+    return await book.groups(db, user, district_id, kind, period, d_from, d_to)
+
+
 @router.get("/book/agent-export")
 async def book_agent_export(period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
                             district_id: int | None = None, user: User = Book, db: AsyncSession = DB) -> Response:

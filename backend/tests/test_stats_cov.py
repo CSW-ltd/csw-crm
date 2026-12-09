@@ -197,4 +197,49 @@ async def test_book_district_mfy_objects_mahalla(world, client_factory, sessionm
     # mahalla paneli: 14 kunlik tarix, koordinatalarsiz
     h = (await gps.get(f"/api/v1/gps/book/{a}/mahallas/{mid}", params={"day": TUE.isoformat()})).json()
     assert len(h["history"]) == 14 and h["history"][-1]["pct"] == 100.0 and h["total"] == 2
-    assert "coords" not in h["sticks"][0] and "boundary" not in h
+    assert "coords" in h["sticks"][0] and "vehicle_refs" in h
+
+
+async def test_book_tex_and_groups(world, client_factory, sessionmaker):
+    """W2b: Texnika mashina × kun (matritsa bilan bitta manba), mashina kuni paneli, «Гуруҳлар текшируви»."""
+    import json
+    from app.models import VehicleDay
+    from app.services import stats_topics as st
+    from app.db.base import utcnow
+    now = utcnow()
+    today = st.local(now).date()
+    a, v1, v2 = world["districts"]["a"], world["vehicles"]["v1"], world["vehicles"]["v2"]
+    r1 = {"probeg": 100, "poligon": 4, "yoqilgi": 40, "umumiy": 36000, "tezlik_oraliq": [1, 1, 0]}
+    d1, d2 = today - timedelta(days=2), today - timedelta(days=1)
+    async with sessionmaker() as s:
+        s.add_all([VehicleDay(district_id=a, day=d1, vehicle_id=v1, has_gps=True, went=True, report=json.dumps(r1), computed_at=now, final=True,
+                              shift_start=now - timedelta(days=2, hours=9), shift_end=now - timedelta(days=2)),
+                   VehicleDay(district_id=a, day=d1, vehicle_id=v2, has_gps=True, went=False, report="{}", computed_at=now, final=True),
+                   VehicleDay(district_id=a, day=d2, vehicle_id=v2, has_gps=False, went=False, report="{}", computed_at=now, final=True)])
+        await s.commit()
+    gps, legal, admin = await client_factory("gps"), await client_factory("legal"), await client_factory("admin")
+    p = {"period": "range", "from": d1.isoformat(), "to": d2.isoformat()}
+    x = (await gps.get(f"/api/v1/gps/book/{a}/tex", params=p)).json()
+    assert [d["date"] for d in x["days"]] == [d1.isoformat(), d2.isoformat()]
+    r = {y["vehicle_id"]: y for y in x["rows"]}
+    assert r[v1]["cells"][0] == {"s": "go", "km": 100} and r[v1]["cells"][1] is None
+    assert r[v2]["cells"][0]["s"] == "idle" and r[v2]["cells"][1] == {"s": "nogps"}
+    assert r[v1]["values"]["km"] == 100 and r[v1]["values"]["poligon"] == 4
+    assert x["day_total"][0] == {"km": 100, "went": 1, "computed": True}
+    m = (await gps.get("/api/v1/gps/book/matrix", params={**p, "district_id": a})).json()["districts"][0]["values"]
+    assert x["kpi"]["went_avg"] == m["went_avg"] and x["kpi"]["stuck"] == m["stuck"] and x["kpi"]["km"] == 100
+    t = (await admin.get(f"/api/v1/gps/book/{a}/tex/{v1}", params={"day": d1.isoformat()})).json()
+    assert t["row"]["plate"] == "60 101 AB" and t["row"]["went"] and t["row"]["v"]["probeg"] == 100
+    assert (await legal.get(f"/api/v1/gps/book/{a}/tex", params=p)).status_code == 403
+    assert (await gps.get(f"/api/v1/gps/book/{world['districts']['b']}/tex", params=p)).status_code == 403
+
+
+async def test_book_groups(world, client_factory, sessionmaker):
+    admin, a, mid, msp = await _data(world, client_factory, sessionmaker)
+    gps = await client_factory("gps")
+    g = (await gps.get(f"/api/v1/gps/book/{a}/groups", params={**P, "kind": "msp"})).json()
+    assert [d["date"] for d in g["days"]] == [MON.isoformat(), TUE.isoformat()]
+    assert sum(r["total"] for r in g["rows"]) >= 1
+    row = next(r for r in g["rows"] if "Test МСП-1" in r["members"])
+    assert row["cells"][0] == 1 and row["cells"][1] is None and row["visited"] == 1 and "Test МСП-1" not in row["missed"]
+    assert (await gps.get(f"/api/v1/gps/book/{a}/groups", params={**P, "kind": "z"})).status_code == 422

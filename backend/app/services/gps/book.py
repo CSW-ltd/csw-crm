@@ -125,11 +125,7 @@ async def mahalla(db: AsyncSession, user: User, district_id: int, mahalla_id: in
     """O'ng panel: mahalla — biriktirilgan mashinalar, tayoqchalar holati, 14 kunlik qamrov %."""
     from app.services.gps import coverage_view as cv
     check_district(user, district_id)
-    d = await cv.mahalla_detail(db, district_id, mahalla_id, day, hist_days=14)
-    d.pop("boundary", None)
-    for s in d["sticks"]:
-        s.pop("coords", None)
-    return d
+    return await cv.mahalla_detail(db, district_id, mahalla_id, day, hist_days=14)  # chegara va tayoqchalar — «Xaritada» dialogi uchun
 
 
 async def objects(db: AsyncSession, user: User, district_id: int, kind: str, period: str, d_from: date | None = None,
@@ -177,3 +173,100 @@ async def objects(db: AsyncSession, user: User, district_id: int, kind: str, per
     from app.services.gps.coverage_view import HAFTA
     return {"district_id": district_id, "kind": kind, "from": w.d0.isoformat(), "to": (w.d1 - timedelta(days=1)).isoformat(),
             "days": [{"date": d.isoformat(), "wd": HAFTA[d.weekday()]} for d in days], "rows": out_rows, "day_total": day_tot, "total": tot}
+
+
+async def tex(db: AsyncSession, user: User, district_id: int, period: str, d_from: date | None = None, d_to: date | None = None,
+              now: datetime | None = None) -> dict:
+    """Texnika: mashina × kun (katakda — kunlik km, «turib» N kun yoki «GPS yo'q»), qator — agent «Жами» ustunlari (stats_tex.vehicles),
+    kartalar — stats_tex._block (W1 matritsasi bilan bitta manba)."""
+    from collections import defaultdict
+    from app.services import stats_tex
+    from app.services import stats_topics as st
+    from app.services.gps.coverage_view import HAFTA
+    from app.services.gps.texnika_view import _idle_since
+    check_district(user, district_id)
+    now = now or utcnow()
+    w = st.window(period, d_from, d_to, now)
+    days = [w.d0 + timedelta(days=i) for i in range(w.days)]
+    fleet = await stats_tex._fleet(db, {district_id})
+    rows = await stats_tex._rows(db, {district_id}, w.d0, w.d1)
+    kpi = await stats_tex._block(db, rows, {district_id: len(fleet)})
+    vals = {v["user_id"]: v for v in await stats_tex.vehicles(db, district_id, w)}
+    by: dict[tuple[int, date], object] = {(r.vehicle_id, r.day): r for r in rows}
+    idle: dict[date, dict] = {}
+    for d in days:
+        ids = [r.vehicle_id for r in rows if r.day == d and not r.went and r.has_gps]
+        if ids:
+            idle[d] = await _idle_since(db, ids, d)
+    out, day_km, day_went = [], [0.0] * len(days), [0] * len(days)
+    for vid, v in vals.items():
+        cells = []
+        for i, d in enumerate(days):
+            r = by.get((vid, d))
+            if r is None:
+                cells.append(None)
+            elif not r.has_gps:
+                cells.append({"s": "nogps"})
+            elif r.went:
+                km = round(stats_tex._vals(r).get("probeg") or 0, 1)
+                day_km[i] += km
+                day_went[i] += 1
+                cells.append({"s": "go", "km": km})
+            else:
+                since = (idle.get(d, {}).get(vid) or (None,))[0]
+                cells.append({"s": "idle", "days": (d - since).days + 1 if since else None})
+        out.append({"vehicle_id": vid, "plate": v["name"], "model": v["model"], "values": v["values"], "cells": cells})
+    computed = defaultdict(bool)
+    for r in rows:
+        computed[r.day] = True
+    return {"district_id": district_id, "from": w.d0.isoformat(), "to": (w.d1 - timedelta(days=1)).isoformat(), "fleet": len(fleet),
+            "days": [{"date": d.isoformat(), "wd": HAFTA[d.weekday()]} for d in days], "rows": out, "kpi": kpi,
+            "day_total": [{"km": round(day_km[i], 1), "went": day_went[i], "computed": computed[d]} for i, d in enumerate(days)]}
+
+
+async def tex_day(db: AsyncSession, user: User, district_id: int, vehicle_id: int, day: date) -> dict:
+    """O'ng panel: mashinaning bir kuni — agentning kunlik varag'i (A–AD, texnika_view.report) va smena chizig'i."""
+    from app.core.errors import not_found
+    from app.services.gps import texnika_view
+    check_district(user, district_id)
+    rep = await texnika_view.report(db, district_id, day)
+    row = next((r for r in rep["rows"] if r["vehicle_id"] == vehicle_id), None)
+    if row is None:
+        raise not_found("vehicle")
+    row.pop("shift_ts", None)
+    segs = next((x["segs"] for x in rep["timeline"] if x["vehicle_id"] == vehicle_id), [])
+    return {"day": day.isoformat(), "row": row, "segs": segs, "final": rep["final"]}
+
+
+async def groups(db: AsyncSession, user: User, district_id: int, kind: str, period: str, d_from: date | None = None,
+                 d_to: date | None = None, now: datetime | None = None) -> dict:
+    """«Гуруҳлар текшируви» (agent varag'i, visits_view.check_rows) + davr: har guruh obyektlaridan kunlar bo'yicha borilganlar."""
+    from app.services import stats_cov
+    from app.services import stats_topics as st
+    from app.services.gps import visits_view
+    from app.services.gps.coverage_view import HAFTA
+    check_district(user, district_id)
+    if kind not in ("msp", "kon"):
+        raise invalid("bad_kind", "Tur: msp | kon")
+    now = now or utcnow()
+    w = st.window(period, d_from, d_to, now)
+    days = [w.d0 + timedelta(days=i) for i in range(w.days)]
+    ctx = await visits_view._ctx(db, district_id)
+    _, _, per_d = await stats_cov._objects(db, district_id, w.d0, w.d1)
+    ok = ("bordi", "qoshimcha")
+
+    def row(name: str, source: str, mem: list[str]) -> dict:
+        cells = []
+        for d in days:
+            sd = (per_d.get(d) or {}).get(kind)
+            cells.append(None if sd is None else sum(1 for n in mem if (sd.get(n) or {}).get("holat") in ok))
+        seen = {n for d in days for n in mem if ((per_d.get(d) or {}).get(kind) or {}).get(n, {}).get("holat") in ok}
+        return {"group": name, "source": source, "total": len(mem), "members": sorted(mem), "cells": cells, "visited": len(seen),
+                "missed": sorted(set(mem) - seen)}
+    out = [row(g, "SmartGPS", mem) for g, mem in sorted(ctx["groups"][kind].items())]
+    lone = sorted(n for n, z in ctx[kind].items() if not z["guruh"])
+    if lone:
+        out.append(row("Гуруҳсиз", "Рўйхат шаблони", lone))
+    return {"district_id": district_id, "kind": kind, "gps_ok": ctx["gps_ok"], "from": w.d0.isoformat(),
+            "to": (w.d1 - timedelta(days=1)).isoformat(), "days": [{"date": d.isoformat(), "wd": HAFTA[d.weekday()]} for d in days],
+            "rows": out}

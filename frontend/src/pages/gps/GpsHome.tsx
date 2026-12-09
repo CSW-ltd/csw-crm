@@ -3,13 +3,10 @@ import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu
 import { SideNav, type SideNavItem } from "@/components/SideNav";
 import AlertsIcon from "@mui/icons-material/NotificationsActive";
 import CoverageIcon from "@mui/icons-material/Insights";
-import BookIcon from "@mui/icons-material/TableChart";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
-import ObjectsIcon from "@mui/icons-material/Place";
 import RedIcon from "@mui/icons-material/AssignmentLate";
 import ScheduleIcon from "@mui/icons-material/CalendarMonth";
-import TruckIcon from "@mui/icons-material/LocalShipping";
 import YellowIcon from "@mui/icons-material/AssignmentTurnedIn";
 import SiteIcon from "@mui/icons-material/Storefront";
 import ArrowDownIcon from "@mui/icons-material/ArrowDownward";
@@ -21,10 +18,7 @@ import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import { locationsApi, gpsApi, requestsApi } from "@/api/endpoints";
 import { AlertsTab, todayLocal } from "./AlertsTab";
 import { LiveTab } from "./LiveTab";
-import { CoverageTab } from "./CoverageTab";
-import { ObjectsTab } from "./ObjectsTab";
 import { ScheduleSection } from "./ScheduleSection";
-import { TexnikaTab } from "./TexnikaTab";
 import { CovBook } from "@/components/gps/CovBook";
 import { DistrictBook } from "@/components/gps/DistrictBook";
 import { LocationsTab } from "./LocationsTab";
@@ -49,17 +43,15 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "book" | "cov" | "alerts" | "red" | "yellow" | "schedule" | "obj" | "tex" | "live" | "locations" | "sites";
+type GpsSection = "book" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
-  { id: "book", label: "bk_title", icon: <BookIcon fontSize="small" />, group: "nav_g_control" },  // W1: faqat 2+ tumanli xodimga
-  { id: "cov", label: "cov_title", icon: <CoverageIcon fontSize="small" />, group: "nav_g_control" },
+  // W2b: «Qamrov» — bitta kitob (MFY, МСП, konteyner, texnika, guruhlar); 2+ tumanli xodimda avval matritsa
+  { id: "book", label: "bk_nav", icon: <CoverageIcon fontSize="small" />, group: "nav_g_control" },
   { id: "alerts", label: "gps_tab_alerts", icon: <AlertsIcon fontSize="small" />, group: "nav_g_control" },
   { id: "red", label: "gps_tab_red", icon: <RedIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "yellow", label: "gps_tab_yellow", icon: <YellowIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "schedule", label: "gps_tab_schedule", icon: <ScheduleIcon fontSize="small" />, group: "nav_g_plans" },
-  { id: "obj", label: "obj_title", icon: <ObjectsIcon fontSize="small" />, group: "nav_g_plans" },
-  { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" />, group: "nav_g_plans" },
   { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, group: "nav_g_map" },
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
   { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" />, group: "nav_g_map" },
@@ -75,7 +67,7 @@ export function GpsHome() {
   const now = useNow();
   const sound = useAlertSound();
   // Chap menyu (PR-G2b, v3): kirganda «MFY qamrovi» ochiladi (qaror №25)
-  const [tab, setTabRaw] = useState<GpsSection>("cov");
+  const [tab, setTabRaw] = useState<GpsSection>("book");
   const [locCount, setLocCount] = useState(0);
   const [red, setRed] = useState<DriverTask[]>([]);
   const [yellow, setYellow] = useState<RequestItem[]>([]);
@@ -96,10 +88,6 @@ export function GpsHome() {
   const scope: GpsScope | null = sel == null ? null : sel === "all" ? { all_districts: true } : { district_id: sel };
   const one = typeof sel === "number" ? sel : undefined;  // bitta tuman tanlangan bo'lsa — uning id'si
   // W1: 2+ tumanli xodim — kirganda «Qamrov (umumiy)» matritsasi; bitta tumanli — matritsa yo'q, darhol o'z tumani
-  const bookInit = useRef(false);
-  const [bookDist, setBookDist] = useState<{ id: number; name: string } | null>(null);  // W2: matritsadan tanlangan tuman — kitob
-  useEffect(() => { if (districts && !bookInit.current) { bookInit.current = true; if (districts.length > 1) setTabRaw((v) => (v === "cov" ? "book" : v)); } }, [districts]);
-  useEffect(() => { if (districts && districts.length <= 1 && tab === "book") setTabRaw("cov"); }, [districts, tab]);
   const dName = useCallback((id: number) => districts?.find((d) => d.id === id)?.name ?? "", [districts]);
 
   // Ogohlantirishlar (PR-G1): tanlangan tuman(lar)ning bugungi ochiq soni — tab badge'i; yangisi qo'shilsa ovoz (sukut — o'chiq)
@@ -170,7 +158,7 @@ export function GpsHome() {
 
   const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { alerts: [alertOpen, "error"], red: [red.length, "error"],
     yellow: [yellow.length, "warning"], locations: [locCount, "warning"] };
-  const items: SideNavItem<GpsSection>[] = NAV.filter((n) => n.id !== "book" || many).map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
+  const items: SideNavItem<GpsSection>[] = NAV.map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
     testId: `gps-tab-${n.id}` }));
 
   return (
@@ -233,19 +221,12 @@ export function GpsHome() {
         ))}
       </Stack>}
 
-      {tab === "book" && many && <Box data-wide sx={{ maxWidth: 1680 }}>
-        {bookDist ? <DistrictBook key={bookDist.id} district={bookDist.id} name={bookDist.name}
-          crumbs={[{ label: t("bk_title"), onClick: () => setBookDist(null) }]} />
-          : <CovBook onDistrict={(id, name) => setBookDist({ id, name })} />}
-      </Box>}
-      {/* Ish jadvali va qamrov jadvallari keng — kontent ustuni eniga (1680 px gacha) */}
-      {(tab === "cov" || tab === "obj" || tab === "tex") && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}>
-        <Stack spacing={2}>{(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(
-          districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }])).map((d) => tab === "cov"
-          ? <CoverageTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} canAck={canAck}
-            onGo={(to) => setTab(to === "mahalla" ? "cov" : "live")} onOpenVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} />
-          : tab === "obj" ? <ObjectsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />
-          : <TexnikaTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined} />)}</Stack>
+      {/* W2b: kitob — 2+ tumanli xodim: «Barcha tumanlarim» → matritsa, tuman tanlansa (yuqorida yoki matritsada) — kitob; bitta tumanli — darhol kitob */}
+      {tab === "book" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}>
+        {sel === "all" ? <CovBook onDistrict={(id) => setPicked(id)} />
+          : <DistrictBook key={sel} district={sel} name={dName(sel)} canEdit={user?.role === "gps"}
+            crumbs={many ? [{ label: t("bk_title"), onClick: () => setPicked("all") }] : []}
+            onOpenVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} />}
       </Box>}
       {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ maxWidth: 1680 }}>
         {sel === "all"
@@ -261,7 +242,7 @@ export function GpsHome() {
         {(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }]))
           .map((d) => <AlertsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined}
             canAck={canAck}
-            onGo={(to) => setTab(to === "mahalla" ? "cov" : "live")} />)}
+            onGo={(to) => setTab(to === "mahalla" ? "book" : "live")} />)}
       </Stack>}
       {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
         initialSelected={liveVehicle} />}

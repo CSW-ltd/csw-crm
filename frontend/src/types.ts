@@ -511,7 +511,7 @@ export interface CoverageStick { id: number; name: string | null; coords: [numbe
   at: string | null; speed: number | null; near_m: number | null }
 export interface CoverageMahalla { mahalla_id: number; name: string; day: string; total: number; counts: Record<StickStatus, number>;
   pct: number | null; boundary: [number, number][] | null; sticks: CoverageStick[]; history: { day: string; pct: number | null }[];
-  vehicles: string[]; computed_at: string | null }
+  vehicles: string[]; vehicle_refs?: { id: number; plate: string }[]; computed_at: string | null }
 /** H3 — agentdagi 5 holat: Борилди / Бошқа техника борди / Борилмади / Режада йўқ, борилган / Режада йўқ. */
 export type ObjectStatus = "bordi" | "boshqa" | "bormadi" | "qoshimcha" | "yoq";
 export interface ObjectVisitRow { unit: string; in: string | null; out: string | null; dur_s: number }
@@ -557,6 +557,14 @@ export interface BookObjRow { id: number | null; name: string; mahalla: string |
 export interface BookObjects { district_id: number; kind: "msp" | "kon"; from: string; to: string; days: { date: string; wd: string }[];
   rows: BookObjRow[]; day_total: { plan: number; done: number; pct: number | null; computed: boolean }[];
   total: { plan: number; done: number; other: number; missed: number; extra: number; pct: number | null } }
+/** W2b: tuman kitobi › Texnika — mashina × kun. */
+export type BookTexCell = { s: "go"; km: number } | { s: "idle"; days: number | null } | { s: "nogps" } | null;
+export interface BookTex { district_id: number; from: string; to: string; fleet: number; days: { date: string; wd: string }[];
+  rows: { vehicle_id: number; plate: string; model: string | null; values: Record<string, number | null>; cells: BookTexCell[] }[];
+  kpi: Record<string, number | null>; day_total: { km: number; went: number; computed: boolean }[] }
+export interface BookTexDay { day: string; row: TexRow; segs: [number, number, "mv" | "st"][]; final: boolean }
+export interface BookGroups { district_id: number; kind: "msp" | "kon"; gps_ok: boolean; from: string; to: string; days: { date: string; wd: string }[];
+  rows: { group: string; source: string; total: number; members: string[]; cells: (number | null)[]; visited: number; missed: string[] }[] }
 export interface StatSeries { grain: "hour" | "day" | "month"; labels: string[]; cur: number[]; prev: (number | null)[] }
 export interface StatDistrictRow { district_id: number; region_id?: number | null; name: string; values: Record<string, number | null>;
   prev?: Record<string, number | null>; trend: number[] }

@@ -203,6 +203,7 @@ async def mahalla_detail(db: AsyncSession, district_id: int, mahalla_id: int, da
     return {"mahalla_id": mahalla_id, "name": m.name, "day": day, "total": len(lines), "counts": counts,
             "pct": round(100 * (counts["ok"] + counts["prev"]) / len(lines), 1) if lines and row else None,
             "boundary": boundary, "sticks": out_sticks, "history": hist, "vehicles": list(plates.values()),
+            "vehicle_refs": [{"id": k, "plate": v} for k, v in plates.items()],
             "computed_at": row.computed_at.isoformat(timespec="seconds") if row else None}
 
 

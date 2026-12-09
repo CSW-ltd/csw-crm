@@ -1,9 +1,12 @@
 /** W2: tuman «kitobi» (wireframe «Tuman», «МСП») — admin Statistika va dispatch'da bitta komponent.
  * Tepada: yo'l (Respublika › Viloyat › Tuman), Hafta ‹ › / Oy, KPI qatori (W1 bilan bir xil tanlov); tablar: MFY qamrovi (agent varaqlari) ·
- * МСП · Konteyner (obyekt × kun); o'ng panel — tanlangan mahalla / obyekt / katak, KPI shu tanlovga o'tadi. Texnika, Guruhlar — W2b. */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Box, Breadcrumbs, Chip, CircularProgress, IconButton, Link, Paper, Stack, Tab, Tabs, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
+ * МСП · Konteyner (obyekt × kun) · Texnika (mashina × kun) · Guruhlar tekshiruvi; o'ng panel — tanlangan mahalla / obyekt / katak / mashina kuni,
+ * KPI shu tanlovga o'tadi. canEdit — GPS xodimi (turib qolgan sana); onOpenVehicle — dispatch jonli xaritasi. */
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Link, Paper, Stack, Tab, Tabs, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
+import DownloadIcon from "@mui/icons-material/Download";
+import MapIcon from "@mui/icons-material/Map";
 import PrevIcon from "@mui/icons-material/ChevronLeft";
 import NextIcon from "@mui/icons-material/ChevronRight";
 import { gpsApi } from "@/api/endpoints";
@@ -14,12 +17,15 @@ import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import { AgentMfy } from "@/pages/admin/stats/AgentMfy";
-import type { BookMatrix, BookObjCell, BookObjects, BookRow, CoverageMahalla, ObjectStatus } from "@/types";
+import type { BookGroups, BookMatrix, BookObjCell, BookObjects, BookRow, BookTex, BookTexDay, CoverageMahalla, ObjectStatus, StickStatus, TexRow } from "@/types";
+import { GroupsGrid, IdleDialog, TexDayPanel, TexGrid } from "./BookTex";
 import { KPI_MAX, KpiStrip, type KpiLevel, type KpiMeta } from "./KpiStrip";
 import { useStatFmt } from "./statFmt";
 
-type Tab3 = "mfy" | "msp" | "kon";
-type Sel = { t: "mah"; id: number; name: string } | { t: "obj"; kind: "msp" | "kon"; row: number; day: number | null } | null;
+const CoverageMap = lazy(() => import("@/components/CoverageMap"));  // Leaflet — alohida bo'lak
+
+type Tab3 = "mfy" | "msp" | "kon" | "tex" | "groups";
+type Sel = { t: "mah"; id: number; name: string } | { t: "obj"; kind: "msp" | "kon"; row: number; day: number | null } | { t: "tex"; row: number; day: number } | null;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (s: string, n: number) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
 const monday = (s: string) => { const d = new Date(s + "T00:00:00Z"); return addDays(s, -((d.getUTCDay() + 6) % 7)); };
@@ -32,7 +38,8 @@ export const OBJ_MARK: Record<ObjectStatus, [string, string]> = { bordi: ["✓",
 const OBJ_LABEL: Record<ObjectStatus, MessageKey> = { bordi: "obj_st_bordi", boshqa: "obj_st_boshqa", bormadi: "obj_st_bormadi",
   qoshimcha: "obj_st_qoshimcha", yoq: "obj_st_yoq" };
 
-export function DistrictBook({ district, name, crumbs }: { district: number; name: string; crumbs: { label: string; onClick: () => void }[] }) {
+export function DistrictBook({ district, name, crumbs, canEdit = false, onOpenVehicle }: { district: number; name: string;
+  crumbs: { label: string; onClick: () => void }[]; canEdit?: boolean; onOpenVehicle?: (id: number) => void }) {
   const { t, tErr } = useI18n();
   const fmt = useStatFmt();
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
@@ -61,11 +68,28 @@ export function DistrictBook({ district, name, crumbs }: { district: number; nam
   // tablar ma'lumoti
   const [objs, setObjs] = useState<BookObjects | null>(null);
   useEffect(() => { setSel(null); }, [qk, tab, district]);
+  const [tex, setTex] = useState<BookTex | null>(null);
+  const [gk, setGk] = useState<"msp" | "kon">("msp");
+  const [grp, setGrp] = useState<BookGroups | null>(null);
+  const [rel, setRel] = useState(0);  // turib qolgan sana saqlangach — qayta yuklash
   useEffect(() => {
-    if (tab === "mfy") return;
-    setObjs(null);
-    gpsApi.bookObjects(district, tab, q).then(setObjs).catch(fail);
-  }, [qk, tab, district]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (tab === "msp" || tab === "kon") { setObjs(null); gpsApi.bookObjects(district, tab, q).then(setObjs).catch(fail); }
+    if (tab === "tex") { setTex(null); gpsApi.bookTex(district, q).then(setTex).catch(fail); }
+    if (tab === "groups") { setGrp(null); gpsApi.bookGroups(district, gk, q).then(setGrp).catch(fail); }
+  }, [qk, tab, district, gk, rel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [texDay, setTexDay] = useState<BookTexDay | null>(null);
+  const texSel = sel?.t === "tex" && tex ? { v: tex.rows[sel.row]?.vehicle_id, d: tex.days[sel.day]?.date } : null;
+  useEffect(() => {
+    setTexDay(null);
+    if (texSel?.v && texSel.d) gpsApi.bookTexDay(district, texSel.v, texSel.d).then(setTexDay).catch(fail);
+  }, [texSel?.v, texSel?.d, district, rel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [idleEdit, setIdleEdit] = useState<TexRow | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const doExport = async () => {
+    setExporting(true);
+    try { await (tab === "tex" ? gpsApi.texnikaExport(lastDay, district) : gpsApi.objectsExport(tab === "kon" || (tab === "groups" && gk === "kon") ? "kon" : "msp", lastDay, district)); }
+    catch (e) { fail(e); } finally { setExporting(false); }
+  };
   const [mah, setMah] = useState<CoverageMahalla | null>(null);
   useEffect(() => {
     setMah(null);
@@ -75,6 +99,7 @@ export function DistrictBook({ district, name, crumbs }: { district: number; nam
   const level: KpiLevel = sel?.t === "mah"
     ? { name: sel.name, values: mah ? { c_pct: mah.pct, c_left: mah.total - mah.counts.ok - mah.counts.prev } : null, prev: {} }
     : sel?.t === "obj" && objs ? { name: objs.rows[sel.row]?.name ?? "", values: { [`${sel.kind}_pct`]: objs.rows[sel.row]?.pct ?? null }, prev: {} }
+    : sel?.t === "tex" && tex ? { name: tex.rows[sel.row]?.plate ?? "", values: {}, prev: {} }
     : { name, values: drow?.values ?? null, prev: drow?.prev ?? {} };
 
   return <Stack spacing={1.5} id="district-book">
@@ -96,21 +121,33 @@ export function DistrictBook({ district, name, crumbs }: { district: number; nam
     </Stack>
     {mx && <KpiStrip opts={opts} keys={pinned} setKeys={(k) => savePins(k.slice(0, KPI_MAX))} level={level} fmt={fmt} sortKey={sortKey} onSort={setSortKey}
       prevFrom={mx.prev_from} prevTo={mx.prev_to} id="book-kpis" />}
-    <Tabs value={tab} onChange={(_, v: Tab3) => setTab(v)} id="book-tabs"
-      sx={{ borderBottom: 1, borderColor: "divider", "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
+    <Stack direction="row" alignItems="center" sx={{ borderBottom: 1, borderColor: "divider" }}>
+    <Tabs value={tab} onChange={(_, v: Tab3) => setTab(v)} id="book-tabs" variant="scrollable" scrollButtons="auto"
+      sx={{ flex: 1, minWidth: 0, "& .MuiTab-root": { textTransform: "none", fontWeight: 700 } }}>
       <Tab value="mfy" label={t("st3_cov_mfy")} /><Tab value="msp" label="МСП" /><Tab value="kon" label={t("obj_kind_kon")} />
+      <Tab value="tex" label={t("tex_title")} /><Tab value="groups" label={t("bk_g_title")} />
     </Tabs>
+      {tab !== "mfy" && <Tooltip title={t("bk_xlsx_hint")}><span><Button size="small" variant="outlined" startIcon={<DownloadIcon />}
+        disabled={exporting} onClick={doExport} id="book-xlsx">{t("bk_xlsx")}</Button></span></Tooltip>}
+    </Stack>
     <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: sel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
         {tab === "mfy" ? <AgentMfy book district={district} districtName={name} months={[mfyMonth]} sheet0={mode === "week" ? ws : "hourly"}
           sel={sel?.t === "mah" ? sel.id : null} onPick={(id, n) => setSel(sel?.t === "mah" && sel.id === id ? null : { t: "mah", id, name: n })} />
+          : tab === "groups" ? <GroupsGrid d={grp} kind={gk} setKind={setGk} />
+          : tab === "tex" ? (!tex ? <CircularProgress size={24} /> : <TexGrid d={tex} sel={sel?.t === "tex" ? sel : null} onSel={(row, day) => setSel({ t: "tex", row, day })} />)
           : !objs ? <CircularProgress size={24} />
           : <ObjGrid d={objs} sel={sel?.t === "obj" ? sel : null} onSel={(row, day) => setSel({ t: "obj", kind: tab, row, day })} />}
       </Paper>
-      {sel && <SidePanel onClose={() => setSel(null)} title={sel.t === "mah" ? sel.name : objs?.rows[sel.row]?.name ?? ""}>
-        {sel.t === "mah" ? <MahPanel m={mah} /> : objs && <ObjPanel d={objs} row={sel.row} day={sel.day} />}
+      {sel && <SidePanel onClose={() => setSel(null)} title={sel.t === "mah" ? sel.name : sel.t === "tex" ? tex?.rows[sel.row]?.plate ?? "" : objs?.rows[sel.row]?.name ?? ""}>
+        {sel.t === "mah" ? <MahPanel m={mah} onOpenVehicle={onOpenVehicle} />
+          : sel.t === "tex" ? <TexDayPanel x={texDay} canEdit={canEdit} onEditIdle={setIdleEdit} onOpenVehicle={onOpenVehicle} />
+          : objs && <ObjPanel d={objs} row={sel.row} day={sel.day} />}
       </SidePanel>}
     </Box>
+    {idleEdit && <IdleDialog row={idleEdit} onClose={() => setIdleEdit(null)} onSave={async (d) => {
+      try { await gpsApi.setIdle(idleEdit.vehicle_id, d, district); setIdleEdit(null); toast(t("saved")); setRel((x) => x + 1); } catch (e) { fail(e); }
+    }} />}
   </Stack>;
 }
 
@@ -125,13 +162,26 @@ function SidePanel({ title, onClose, children }: { title: string; onClose: () =>
 }
 
 /** Mahalla: biriktirilgan mashinalar, tayoqchalar holati, qamrab olinmaganlar, 14 kunlik kunlik qamrov %. */
-function MahPanel({ m }: { m: CoverageMahalla | null }) {
+function MahPanel({ m, onOpenVehicle }: { m: CoverageMahalla | null; onOpenVehicle?: (id: number) => void }) {
   const { t } = useI18n();
+  const [map, setMap] = useState(false);
   if (!m) return <CircularProgress size={22} />;
+  const labels: Record<StickStatus, string> = { ok: t("cov_st_ok"), prev: t("cov_st_prev"), tez: t("cov_st_tez"), yoq: t("cov_st_yoq") };
+  const refs = m.vehicle_refs ?? [];
   const unc = m.sticks.filter((s) => s.status === "yoq" || s.status === "tez");
   const mx = 100;
   return <Stack spacing={1.25}>
-    <Typography variant="body2" color="text.secondary">{t("bk_p_vehicles")}: <b>{m.vehicles.join(", ") || "—"}</b></Typography>
+    <Typography variant="body2" color="text.secondary" component="div">{t("bk_p_vehicles")}:{" "}
+      {refs.length ? refs.map((v, i) => <span key={v.id}>{i > 0 && ", "}{onOpenVehicle
+        ? <Tooltip title={t("bk_live")}><Link component="button" onClick={() => onOpenVehicle(v.id)} sx={{ fontWeight: 700 }} data-veh={v.id}>{v.plate}</Link></Tooltip>
+        : <b>{v.plate}</b>}</span>) : <b>{m.vehicles.join(", ") || "—"}</b>}</Typography>
+    {(m.boundary || m.sticks.length > 0) && <Button size="small" variant="outlined" startIcon={<MapIcon />} onClick={() => setMap(true)}
+      sx={{ alignSelf: "flex-start" }} id="book-map">{t("bk_p_map")}</Button>}
+    {map && <Dialog open onClose={() => setMap(false)} fullWidth maxWidth="md">
+      <DialogTitle sx={{ display: "flex", alignItems: "center" }}><Box sx={{ flex: 1 }}>{m.name} · {dmy(m.day)}</Box>
+        <IconButton onClick={() => setMap(false)} aria-label="close"><CloseIcon /></IconButton></DialogTitle>
+      <DialogContent><Suspense fallback={<CircularProgress size={24} />}><CoverageMap boundary={m.boundary} sticks={m.sticks} labels={labels} /></Suspense></DialogContent>
+    </Dialog>}
     <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
       <Chip size="small" color="success" variant="outlined" label={`${t("bk_p_ok")} ${m.counts.ok + m.counts.prev}`} />
       <Chip size="small" color="error" variant="outlined" label={`${t("bk_p_left")} ${m.counts.yoq + m.counts.tez}`} />
