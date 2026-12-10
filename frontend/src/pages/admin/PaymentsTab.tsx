@@ -12,6 +12,7 @@ import { toast } from "@/lib/alerts";
 import type { CustomerListItem, PaymentImportResult, PaymentItem } from "@/types";
 import type { RefData } from "./AdminHome";
 import { fmtMoney } from "./CompaniesTab";
+import { useClosed } from "@/hooks/useClosed";
 
 const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 
@@ -19,6 +20,7 @@ const todayIso = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0
 export function PaymentsTab(_: RefData) {
   const { t, tErr } = useI18n();
   const can = useCan();
+  const closed = useClosed();  // R2b
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
@@ -42,7 +44,8 @@ export function PaymentsTab(_: RefData) {
         <TextField size="small" type="date" label={t("date_from")} value={from} onChange={(e) => { setFrom(e.target.value); setPage(0); }} InputLabelProps={{ shrink: true }} />
         <TextField size="small" type="date" label={t("date_to")} value={to} onChange={(e) => { setTo(e.target.value); setPage(0); }} InputLabelProps={{ shrink: true }} />
         <Box sx={{ flex: 1 }} />
-        {can("accounting.payments") && <>
+        {can("accounting.payments") && closed("acc_payments") && <Alert severity="info" sx={{ py: 0 }}>{t("fn_action_closed", { reason: closed("acc_payments")! })}</Alert>}
+        {can("accounting.payments") && !closed("acc_payments") && <>
           <Button id="pay-import" startIcon={<UploadIcon />} onClick={() => setImporting(true)}>{t("pay_import")}</Button>
           <Button id="pay-add" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setAdding(true)}>{t("pay_add")}</Button>
         </>}

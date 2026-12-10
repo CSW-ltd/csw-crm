@@ -250,6 +250,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }} id={`schedule-${district}`} data-schedule>
+      {data?.closed_reason && <Alert severity="warning" sx={{ mb: 1 }} id="schedule-closed">{t("fn_action_closed", { reason: data.closed_reason })}</Alert>}
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
         <Typography variant="h6">{title ? `${title} — ` : ""}{t("gps_tab_schedule")} — {dmy(day)}</Typography>
         <TextField size="small" type="date" value={day} onChange={(e) => setDay(e.target.value || localDay())} sx={{ width: 160 }}

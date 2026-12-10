@@ -16,7 +16,9 @@ import { useAppSelector } from "@/store";
 import PhoneIcon from "@mui/icons-material/PhoneInTalk";
 import ListIcon from "@mui/icons-material/ListAlt";
 import { SideNav, type SideNavItem } from "@/components/SideNav";
-import { HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
+import { HeadFunctions, HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
+import FunctionsIcon from "@mui/icons-material/ToggleOff";
+import { useClosed } from "@/hooks/useClosed";
 import HeadStaffIcon from "@mui/icons-material/ManageAccounts";
 import JournalIcon from "@mui/icons-material/History";
 import { usePersisted } from "@/hooks/usePersisted";
@@ -42,11 +44,12 @@ export function RequestChips({ r }: { r: Pick<RequestItem, "is_repeat" | "overdu
  * Call-center operatori: qo'ng'iroq → korxonani maxsus raqam bo'yicha topish → murojaat (telefon, chiqindi turi, kutib oluvchi)
  * yoki «Yangi korxona» (telefon, STIR, kutib oluvchi) — maxsus raqam SMS bilan korxonaga, murojaat yuridik bo'limga.
  */
-type OpSection = "call" | "requests" | "appeals" | "headstaff" | "headjournal";
+type OpSection = "call" | "requests" | "appeals" | "headstaff" | "headfunctions" | "headjournal";
 
 export function OperatorHome() {
   const { t, tErr } = useI18n();
   const me = useAppSelector((s) => s.auth.user);
+  const closed = useClosed();  // R2b
   const [q, setQ] = useState("");
   const [found, setFound] = useState<CustomerListItem[]>([]);
   const [picked, setPicked] = useState<CustomerListItem | null>(null);
@@ -142,6 +145,7 @@ export function OperatorHome() {
       badge: appeals.filter((a) => a.status === "new").length ? [appeals.filter((a) => a.status === "new").length, "warning"] : undefined },
     ...(me?.is_head ? [  // R2a: rol rahbari — «Boshqaruv»
       { id: "headstaff" as const, label: t("hd_nav_staff"), icon: <HeadStaffIcon fontSize="small" />, group: t("nav_g_head"), testId: "op-tab-headstaff" },
+      { id: "headfunctions" as const, label: t("hd_nav_functions"), icon: <FunctionsIcon fontSize="small" />, group: t("nav_g_head"), testId: "op-tab-headfunctions" },
       { id: "headjournal" as const, label: t("hd_nav_journal"), icon: <JournalIcon fontSize="small" />, group: t("nav_g_head"), testId: "op-tab-headjournal" },
     ] : []),
   ];
@@ -149,14 +153,15 @@ export function OperatorHome() {
 
   return (
     <SideNav items={items} value={sec} onPick={go} navId="op-nav">
-    <Box sx={{ maxWidth: sec === "headstaff" || sec === "headjournal" ? 1200 : 900 }}>
+    <Box sx={{ maxWidth: sec === "headstaff" || sec === "headfunctions" || sec === "headjournal" ? 1200 : 900 }}>
+      {sec === "headfunctions" && me?.is_head && <HeadFunctions />}
       {sec === "headstaff" && me?.is_head && <HeadStaff />}
       {sec === "headjournal" && me?.is_head && <HeadJournalView />}
       {sec === "call" && <Stack spacing={2}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
           <Typography variant="h5">{t("operator_title")}</Typography>
-          <Button id="op-new-company" variant="contained" disableElevation startIcon={<AddBusinessIcon />} onClick={() => { reset(); setNewMode(true); }}
-            sx={{ bgcolor: "#1f8a4c", "&:hover": { bgcolor: "#17703d" } }}>{t("nc_button")}</Button>
+          {!closed("op_new_company") && <Button id="op-new-company" variant="contained" disableElevation startIcon={<AddBusinessIcon />} onClick={() => { reset(); setNewMode(true); }}
+            sx={{ bgcolor: "#1f8a4c", "&:hover": { bgcolor: "#17703d" } }}>{t("nc_button")}</Button>}
         </Stack>
         <Paper variant="outlined" sx={{ p: 2 }}>
           {!picked && !newMode && <>
@@ -188,8 +193,10 @@ export function OperatorHome() {
                 onChange={(e) => setOrder({ ...order, caller_name: e.target.value })} sx={{ gridColumn: { sm: "1 / -1" } }} />
             </Box>
             <Stack direction="row" spacing={1}>
-              <Button id="op-submit" variant="contained" disableElevation disabled={busy || order.caller_name.trim().length < 2} onClick={submitRequest}>
-                {t("create_murojaat")}</Button>
+              {picked && closed("op_request", picked.district_id)
+                ? <Alert severity="info" sx={{ py: 0 }}>{t("fn_action_closed", { reason: closed("op_request", picked.district_id)! })}</Alert>
+                : <Button id="op-submit" variant="contained" disableElevation disabled={busy || order.caller_name.trim().length < 2} onClick={submitRequest}>
+                {t("create_murojaat")}</Button>}
               <Button onClick={reset}>{t("cancel")}</Button>
             </Stack>
           </Stack>}

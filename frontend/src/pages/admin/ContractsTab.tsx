@@ -25,6 +25,7 @@ import { PAGE, Pager } from "@/components/Pager";
 import { DropZone } from "@/components/DropZone";
 import { PeriodFilter, usePeriod } from "@/components/PeriodFilter";
 import { XTable, XTd, XTh } from "@/components/XTable";
+import { useClosed } from "@/hooks/useClosed";
 
 const dt = (s?: string | null) => (s ? formatDateTime(new Date(s + "Z")) : "—");
 /** Holat rangi — faqat chap chiziq va belgi uchun (fon o'zgarmaydi: yorug'/qorong'i rejimda ham o'qiladi). */
@@ -225,6 +226,7 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
   const [apr, setApr] = useState<{ platform: string; platform_id: string; signed_on: string } | null>(null);
   const [didoxId, setDidoxId] = useState("");
   const [markOn, setMarkOn] = useState(new Date().toISOString().slice(0, 10));
+  const fnShut = useClosed();  // R2b: rol rahbari yopgan amallar
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   useEffect(() => { contractsApi.get(id).then(setC).catch(fail); }, [id, fail]);
   const act = async (fn: () => Promise<ContractItem>, msg: MessageKey) => {
@@ -253,20 +255,23 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
             {t(c.didox_auto ? "ctr_sent_hint_auto" : "ctr_sent_hint_manual", { at: dt(c.didox_checked_at) })}
             {c.didox_state === "unknown" && <Box sx={{ color: "error.main", mt: 0.5 }}>{t("ctr_didox_unknown")}</Box>}</Alert>}
           <PaperReasonNote c={c} />
-          {isLegal && c.status === "ready" && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} id="ctr-send-form"
+          {isLegal && !fnShut("legal_sign", c.customer?.district_id) && c.status === "ready" && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} id="ctr-send-form"
             sx={{ p: 1.5, border: 2, borderColor: "primary.main", borderRadius: 1 }}>
             <TextField size="small" id="ctr-didox-id" required label={t("ctr_didox_id")} value={didoxId} sx={{ flex: 1 }}
               helperText={t("ctr_didox_id_hint")} onChange={(e) => setDidoxId(e.target.value)} />
             <Button variant="contained" disableElevation disabled={busy || didoxId.trim().length < 6} id="ctr-send"
               onClick={() => act(() => contractsApi.send(c.id, didoxId.trim()), "ctr_sent_ok")}>{t("ctr_send_didox")}</Button>
           </Stack>}
-          {isLegal && c.status === "sent" && c.didox_auto === false && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} id="ctr-mark-form"
+          {isLegal && !fnShut("legal_sign", c.customer?.district_id) && c.status === "sent" && c.didox_auto === false && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} id="ctr-mark-form"
             sx={{ p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
             <TextField size="small" type="date" label={t("signed_on")} value={markOn} InputLabelProps={{ shrink: true }}
               inputProps={{ max: new Date().toISOString().slice(0, 10) }} onChange={(e) => setMarkOn(e.target.value)} />
             <Button variant="outlined" disabled={busy || !markOn} id="ctr-mark-signed"
               onClick={() => act(() => contractsApi.markSigned(c.id, markOn), "ctr_marked_ok")}>{t("ctr_mark_signed")}</Button>
           </Stack>}
+          {((isLegal && (c.status === "ready" || c.status === "sent") && fnShut("legal_sign", c.customer?.district_id))
+            || (isAcc && (c.status === "review" || c.status === "signed") && fnShut("acc_contract_review", c.customer?.district_id))) &&
+            <Alert severity="info">{t("fn_action_closed", { reason: (fnShut("legal_sign", c.customer?.district_id) ?? fnShut("acc_contract_review", c.customer?.district_id))! })}</Alert>}
           <PriceOff c={c} />
           {c.awaiting_scan && <Alert severity="warning" id="ctr-await-alert">{t(needPdf ? "ex_pdf_hint" : "ctr_paper_wait_hint")}</Alert>}
           <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" } }}>
@@ -323,17 +328,17 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
         {isLegal && !needPdf && (c.status === "draft" || c.status === "returned") && <Button id="ctr-continue" variant="contained" disableElevation onClick={() => onEdit(c.id)}>
           {t(c.status === "returned" ? "ctr_fix" : "ctr_continue")}</Button>}
         <Box sx={{ flex: 1 }} />
-        {isAcc && c.status === "review" && ret === null && <>
+        {isAcc && !fnShut("acc_contract_review", c.customer?.district_id) && c.status === "review" && ret === null && <>
           <Button id="ctr-return" color="error" variant="outlined" startIcon={<UndoIcon />} onClick={() => setRet("")} disabled={busy}>{t("ctr_return")}</Button>
           <Button id="ctr-review-ok" variant="contained" disableElevation startIcon={<CheckIcon />} disabled={busy}
             onClick={() => act(() => contractsApi.reviewOk(c.id), "ctr_review_ok_done")}>{t("ctr_review_ok")}</Button>
         </>}
-        {isAcc && c.status === "review" && ret !== null && <>
+        {isAcc && !fnShut("acc_contract_review", c.customer?.district_id) && c.status === "review" && ret !== null && <>
           <Button onClick={() => setRet(null)} disabled={busy}>{t("cancel")}</Button>
           <Button id="ctr-return-send" color="error" variant="contained" disableElevation disabled={busy || ret.trim().length < 3}
             onClick={() => act(() => contractsApi.returnBack(c.id, ret.trim()), "ctr_returned_ok")}>{t("ctr_return_send")}</Button>
         </>}
-        {isAcc && c.status === "signed" && (ret === null
+        {isAcc && !fnShut("acc_contract_review", c.customer?.district_id) && c.status === "signed" && (ret === null
           ? <>
             {!apr && <Button id="ctr-return" color="error" variant="outlined" startIcon={<UndoIcon />} onClick={() => setRet("")} disabled={busy}>{t("ctr_return")}</Button>}
             {apr && <Button onClick={() => setApr(null)} disabled={busy}>{t("cancel")}</Button>}

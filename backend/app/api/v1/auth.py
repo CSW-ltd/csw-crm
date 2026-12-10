@@ -10,7 +10,7 @@ from app.core.security import ACCESS, REFRESH, create_token, decode_token
 from app.models import User
 from app.repositories import users as users_repo
 from app.schemas import ChangePasswordIn, LoginIn, LoginOut, MeOut, MfaCodeIn, MfaEnableOut, MfaSetupOut, MfaTokenIn, RefreshIn
-from app.services import auth_service, mfa_service
+from app.services import auth_service, closures, mfa_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 REFRESH_PATH = "/api/v1/auth"
@@ -110,6 +110,12 @@ async def logout(response: Response):
 @router.post("/change-password", response_model=MeOut)
 async def change_password(body: ChangePasswordIn, user: User = Depends(current_user), db: AsyncSession = DB):
     return await auth_service.change_password(db, user, body.current_password, body.new_password)
+
+
+@router.get("/closed")
+async def closed(user: User = Depends(current_user), db: AsyncSession = DB) -> dict:
+    """R2b: joriy xodim uchun yopilgan funksiyalar — {fn: {all, districts, reason}} (rahbar / admin — bo'sh)."""
+    return await closures.for_user(db, user)
 
 
 @router.get("/me", response_model=MeOut)

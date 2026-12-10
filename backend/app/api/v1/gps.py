@@ -14,7 +14,7 @@ from app.models import User
 from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
-from app.services import access, assignment_service, locations, mahalla_groups, schedule
+from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.gps import alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, texnika_view, today_view, visits_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -140,8 +140,9 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
     vehicles = (await db.execute(select(Vehicle).where(Vehicle.district_id == d, Vehicle.is_active).order_by(Vehicle.plate))).scalars()
     drivers = (await db.execute(select(U).where(U.role == Role.driver, U.district_id == d, U.is_active).order_by(U.full_name))).scalars()
     names = await schedule.mahalla_map(db, d)
+    closed_reason = await closures.reason_if_closed(db, user, "gps_schedule_edit", d)
     return {"day": day, "district_id": d, "rows": [schedule.row_out(r, names) for r in await schedule.day_rows(db, d, day)],
-            "can_edit": user.role == Role.gps,
+            "can_edit": user.role == Role.gps and not closed_reason, "closed_reason": closed_reason,  # R2b: rahbar yopgan bo'lsa
             "locked": await schedule.is_locked(db, d, day), "changes": await schedule.changes(db, d, day),
             "off": [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await schedule.day_off(db, d, day)],
             "facts": {str(k): v for k, v in (await grafik.facts(db, d, day)).items()},

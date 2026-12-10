@@ -22,6 +22,7 @@ import { MurojaatBoard } from "./MurojaatBoard";
 import { useAppSelector } from "@/store";
 import type { RefData } from "./AdminHome";
 import { usePersisted } from "@/hooks/usePersisted";
+import { useClosed } from "@/hooks/useClosed";
 
 type Sub = "board" | "yellow" | "green" | "appeals";
 
@@ -33,6 +34,7 @@ type Sub = "board" | "yellow" | "green" | "appeals";
 export function OrdersTab(ref: RefData) {
   const { t, tErr } = useI18n();
   const can = useCan();
+  const closed = useClosed();  // R2b
   const now = useNow();
   const sound = useAlertSound();
   const role = useAppSelector((st) => st.auth.user?.role);
@@ -93,7 +95,7 @@ export function OrdersTab(ref: RefData) {
         {yellow.map((r) => (
           <YellowCard key={r.id} r={r} now={now}>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              {can("orders.close") && r.order_form && <Button data-close={r.id} variant="contained" disableElevation startIcon={<TaskIcon />}
+              {can("orders.close") && !closed("legal_order_close", r.district_id) && r.order_form && <Button data-close={r.id} variant="contained" disableElevation startIcon={<TaskIcon />}
                 disabled={!r.order_form.printed || r.order_form.locked} onClick={() => setClosing(r)}
                 sx={{ bgcolor: "#1f8a4c", "&:hover": { bgcolor: "#17703d" } }}>{t("ord_close")}</Button>}
               <Button size="small" variant="outlined" color="inherit" startIcon={<DescriptionIcon />} onClick={() => setContractOf(r.customer.id)}>

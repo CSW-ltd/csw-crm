@@ -22,6 +22,7 @@ import { toast } from "@/lib/alerts";
 import type { Appeal, ContractCheck, ContractDraft, ContractItem, ContractType, District, LocationInfo, Requisites, Site, StirLookup, PaperReason } from "@/types";
 import { fmtMoney } from "./CompaniesTab";
 import { ExistingImport } from "./ExistingContracts";
+import { useClosed } from "@/hooks/useClosed";
 
 const PLATFORMS = ["didox", "hujjat", "soliq", "other"] as const;
 const MapEditor = lazy(() => import("@/components/MapEditor"));  // Leaflet — alohida bo'lak (faqat forma ochilganda yuklanadi)
@@ -83,6 +84,8 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     annual_trips: null, valid_from: todayIso(), valid_to: yearEnd(), place: "", sign_method: "electronic", price_reason: "" });
   const [form, setForm] = useState<Omit<ContractDraft, "customer_id">>(emptyForm);
   const can = useCan();
+  const closed = useClosed();  // R2b: rahbar yopgan «Yangi shartnoma» / «Mavjud shartnomalar»
+  const modeFn = (m: Mode) => (m === "new" ? "legal_new_contract" : "legal_existing");
   const errBox = useRef<HTMLDivElement>(null);
   const [checked, setChecked] = useState<ContractCheck | null>(null);
   const [busy, setBusy] = useState(false);
@@ -331,7 +334,8 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
         {!ct && !contractId && !customer && <Stack spacing={2} sx={{ mb: 2 }}>
           <ToggleButtonGroup exclusive fullWidth value={mode} onChange={(_, v) => { if (v && v !== mode) switchMode(v); }} id="ctr-mode"
             sx={{ flexWrap: { xs: "wrap", sm: "nowrap" } }}>
-            {(["new", "existing", "excel"] as const).map((m) => <ToggleButton key={m} value={m} data-mode={m} sx={{ fontWeight: 700, borderTop: 4,
+            {(["new", "existing", "excel"] as const).map((m) => <ToggleButton key={m} value={m} data-mode={m} disabled={!!closed(modeFn(m))}
+              title={closed(modeFn(m)) ?? undefined} sx={{ fontWeight: 700, borderTop: 4,
               borderTopColor: `${MODE_COLOR[m]} !important`, "&.Mui-selected, &.Mui-selected:hover": { bgcolor: MODE_COLOR[m], color: "#fff" } }}>
               {t(`ctr_mode_${m}` as MessageKey)}</ToggleButton>)}
           </ToggleButtonGroup>
@@ -351,7 +355,7 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
               <TextField id="cp-district" select size="small" label={t("district")} value={cpDistrict} sx={{ minWidth: 200 }}
                 onChange={(e) => { const d = Number(e.target.value); setCpDistrict(d); setChecked(null);
                   setForm((f) => ({ ...f, place: f.place || districtName(d) })); }}>
-                {districts.filter((d) => d.is_active).map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+                {districts.filter((d) => d.is_active && !closed(modeFn(mode), d.id)).map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
               </TextField>
             </Stack>}
           </Stack>}

@@ -5,6 +5,8 @@ import AlertsIcon from "@mui/icons-material/NotificationsActive";
 import TodayIcon from "@mui/icons-material/Speed";
 import HeadStaffIcon from "@mui/icons-material/ManageAccounts";
 import JournalIcon from "@mui/icons-material/History";
+import FunctionsIcon from "@mui/icons-material/ToggleOff";
+import { useClosed } from "@/hooks/useClosed";
 import CoverageIcon from "@mui/icons-material/Insights";
 import TruckIcon from "@mui/icons-material/LocalShipping";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
@@ -27,7 +29,7 @@ import { CovBook } from "@/components/gps/CovBook";
 import { DistrictBook } from "@/components/gps/DistrictBook";
 import { TexBook, TexDistricts } from "@/components/gps/TexBook";
 import { TodayWatch } from "@/components/gps/TodayWatch";
-import { HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
+import { HeadFunctions, HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
 import { LocationsTab } from "./LocationsTab";
 import { SitesTab } from "./SitesTab";
 import { errorCode, errorMessage } from "@/api/client";
@@ -50,7 +52,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "headstaff" | "headjournal" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "today" | "book" | "headstaff" | "headfunctions" | "headjournal" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); «Ogohlantirishlar» — sana bo'yicha tarix
@@ -67,9 +69,13 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" />, group: "nav_g_map" },
   // R2a: faqat rol rahbarida — «Boshqaruv»
   { id: "headstaff", label: "hd_nav_staff", icon: <HeadStaffIcon fontSize="small" />, group: "nav_g_head" },
+  { id: "headfunctions", label: "hd_nav_functions", icon: <FunctionsIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headjournal", label: "hd_nav_journal", icon: <JournalIcon fontSize="small" />, group: "nav_g_head" },
 ];
-const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headjournal"]);
+const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal"]);
+// R2b: menyu bo'limi → rahbar yopa oladigan funksiya
+const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", alerts: "gps_alerts", red: "gps_requests",
+  yellow: "gps_requests", schedule: "gps_schedule", tex: "gps_tex", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
 /**
@@ -109,6 +115,7 @@ export function GpsHome() {
   const [liveVehicle, setLiveVehicle] = useState<number | null>(null);  // «MFY qamrovi» vaqt chizig'idan → jonli xaritada shu mashina
   const setTab = (v: GpsSection) => { setTabRaw(v); };
   const canAck = user?.role === "gps" || user?.role === "admin";
+  const closed = useClosed();
   const [alertSound, setAlertSound] = usePersisted<boolean>("gps.alerts.sound", false);
   const alertIds = useMemo(() => (sel == null || !districts ? [] : sel === "all" ? districts.map((d) => d.id) : [sel]), [sel, districts]);
   const prevOpen = useRef<number | null>(null);
@@ -172,11 +179,14 @@ export function GpsHome() {
 
   const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { alerts: [alertOpen, "error"], red: [red.length, "error"],
     yellow: [yellow.length, "warning"], locations: [locCount, "warning"] };
-  const items: SideNavItem<GpsSection>[] = NAV.filter((n) => user?.is_head || !HEAD_ONLY.has(n.id)).map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
+  // R2b: rahbar yopgan bo'lim — butun rolda / barcha tumanlarida yopiq bo'lsa menyuda yo'q; tanlangan tumanda yopiq bo'lsa — izoh
+  const shownNav = NAV.filter((n) => (user?.is_head || !HEAD_ONLY.has(n.id)) && !(SECTION_FN[n.id] && closed(SECTION_FN[n.id]!)));
+  const hereClosed = SECTION_FN[tab] ? closed(SECTION_FN[tab]!, one ?? null) : null;
+  const items: SideNavItem<GpsSection>[] = shownNav.map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
     testId: `gps-tab-${n.id}` }));
 
   return (
-    <SideNav items={items} value={tab} onPick={(v) => { setTab(v); setLiveVehicle(null); }} navId="gps-nav">
+    <SideNav items={items} value={shownNav.some((n) => n.id === tab) ? tab : shownNav[0]?.id ?? tab} onPick={(v) => { setTab(v); setLiveVehicle(null); }} navId="gps-nav">
     <Stack spacing={2} sx={{ minWidth: 0 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} flexWrap="wrap" useFlexGap>
         <Stack direction="row" spacing={1} alignItems="center">
@@ -193,6 +203,8 @@ export function GpsHome() {
         </Stack>
       </Stack>
 
+      {hereClosed && <Alert severity="warning" id="fn-closed-here">{t("fn_closed_here", { reason: hereClosed })}</Alert>}
+      {!hereClosed && <>
       {tab === "red" && <Stack spacing={1.5} sx={{ maxWidth: 900 }}>
         <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" id="gps-filters" role="tablist">
           {FILTERS.map((f) => <Chip key={f} data-filter={f} role="tab" aria-selected={filter === f} clickable onClick={() => pickFilter(f)}
@@ -215,7 +227,8 @@ export function GpsHome() {
                     sx={{ bgcolor: "#fff", color: "#8b0f0f", fontWeight: 700, "&:hover": { bgcolor: "#ffe3e3" } }}>{t("of_open_print")}</Button>
                 </Stack>}
                 {/* Varaqa printerdan chiqqani tasdiqlanmaguncha boshqa mashinaga qayta biriktirish mumkin (raqam o'zgarmaydi) */}
-                <AssignBar r={r} onDone={onAssigned} onError={(e) => toast(tErr(errorCode(e), errorMessage(e)), "error")} />
+                {closed("gps_assign", r.district_id) ? <Alert severity="info" sx={{ py: 0 }}>{t("fn_action_closed", { reason: closed("gps_assign", r.district_id)! })}</Alert>
+                : <AssignBar r={r} onDone={onAssigned} onError={(e) => toast(tErr(errorCode(e), errorMessage(e)), "error")} />}
               </RedCard>
             </Box>
           ))}
@@ -255,10 +268,11 @@ export function GpsHome() {
           ? <Paper variant="outlined" sx={{ p: 2 }} id="today-pick"><Typography sx={{ mb: 1 }}>{t("gr_pick_district")}</Typography>
             <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">{districts!.map((d) =>
               <Chip key={d.id} label={d.name} clickable onClick={() => setPicked(d.id)} />)}</Stack></Paper>
-          : <TodayWatch key={sel} district={sel} title={many ? dName(sel) : undefined} canAck={canAck}
+          : <TodayWatch key={sel} district={sel} title={many ? dName(sel) : undefined} canAck={canAck && !closed("gps_alerts_ack", sel)}
             onStats={() => setTab("book")} onFullMap={() => setTab("live")} />}
       </Box>}
       {tab === "headstaff" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadStaff /></Box>}
+      {tab === "headfunctions" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadFunctions /></Box>}
       {tab === "headjournal" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadJournalView /></Box>}
       {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ maxWidth: 1680 }}>
         {sel === "all" && districts!.length > 5  // rol rahbari (respublika): avval tuman tanlanadi
@@ -277,7 +291,7 @@ export function GpsHome() {
         </Stack>
         {(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }]))
           .map((d) => <AlertsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined}
-            canAck={canAck}
+            canAck={canAck && !closed("gps_alerts_ack", d.id)}
             onGo={(to) => setTab(to === "mahalla" ? "book" : "live")} />)}
       </Stack>}
       {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
@@ -285,6 +299,7 @@ export function GpsHome() {
       {tab === "locations" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} /></Box>}
       {tab === "sites" && sel != null && districts && <Box sx={{ maxWidth: 1100 }}><SitesTab key={String(sel)} districtId={one} districts={districts}
         canEdit={canAck} /></Box>}
+      </>}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}
     </Stack>
     </SideNav>

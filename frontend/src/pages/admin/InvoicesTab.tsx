@@ -18,6 +18,7 @@ import type { RefData } from "./AdminHome";
 import { fmtM3, fmtMoney } from "./CompaniesTab";
 import { UsageBar } from "./ContractsTab";
 import { usePersisted } from "@/hooks/usePersisted";
+import { useClosed } from "@/hooks/useClosed";
 
 /** "YYYY-MM" — Toshkent vaqti bo'yicha; shift = -1 o'tgan oy */
 export const monthIso = (shift = 0) => {
@@ -152,7 +153,9 @@ export function InvoicesTab({ districts }: RefData) {
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const load = useCallback(() => accountingApi.invoices(asDate(month)).then(setData).catch(fail), [month, fail]);
   useEffect(() => { load(); }, [load]);
-  const canRun = can("accounting.payments");
+  const closed = useClosed();  // R2b
+  const invShut = closed("acc_invoices");
+  const canRun = can("accounting.payments") && !invShut;
   // Telefoni yo'q qoralamalar SMS bilan ketmaydi — buxgalter PDF'ni o'zi topshirib «Qo'lda yuborildi» deb belgilaydi
   const noPhone = useMemo(() => (data?.items ?? []).filter((i) => i.status === "draft" && !i.has_phone), [data]);
   const sendable = (data?.items ?? []).filter((i) => i.status === "draft" && i.has_phone).length;
@@ -195,6 +198,7 @@ export function InvoicesTab({ districts }: RefData) {
           {data && <Typography data-inv-summary>
             {t("inv_summary", { n: data.items.length, d: data.drafts, s: data.sent })} · <b>{fmtMoney(data.total)}</b></Typography>}
           <Box sx={{ flex: 1 }} />
+          {invShut && <Alert severity="info" sx={{ py: 0 }}>{t("fn_action_closed", { reason: invShut })}</Alert>}
           {canRun && <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
             <Button id="inv-generate" size="large" variant="outlined" startIcon={<EventAvailableIcon />} onClick={() => setAsk("generate")}
               sx={{ borderWidth: 2, "&:hover": { borderWidth: 2 } }}>{t("inv_generate")}</Button>

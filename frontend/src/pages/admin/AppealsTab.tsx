@@ -13,12 +13,14 @@ import type { Appeal } from "@/types";
 import { districtLabel, type RefData } from "./AdminHome";
 import { ContractWizard } from "./ContractWizard";
 import { usePersisted } from "@/hooks/usePersisted";
+import { useClosed } from "@/hooks/useClosed";
 
 /** Yangi korxona murojaatlari — «Yangi shartnomaga yo'naltirilgan»: yurist shu yerdan shartnoma tuzadi (korxona = kontragent,
  * murojaatda yaratilmaydi); shartnoma raqam olganda murojaat yopiladi. Yoki izoh bilan rad etadi. */
 export function AppealsTab({ districts }: RefData) {
   const { t, tErr } = useI18n();
   const can = useCan();
+  const closed = useClosed();  // R2b
   const [status, setStatus] = usePersisted<"new" | "accepted" | "rejected" | "">("appeals.status", "new");
   const [items, setItems] = useState<Appeal[]>([]);
   const pg = usePaged(items);
@@ -62,7 +64,7 @@ export function AppealsTab({ districts }: RefData) {
               {a.reject_reason && <Typography variant="body2" color="error">{a.reject_reason}</Typography>}
             </Box>
             <Stack direction="row" spacing={1} justifyContent="flex-end">
-              {a.status === "new" && can("appeals.review") && <>
+              {a.status === "new" && can("appeals.review") && !closed("legal_appeals_review", a.district_id) && <>
                 <Button color="error" onClick={() => setRejecting(a)}>{t("reject_appeal")}</Button>
                 {can("customers.contract") && <Button variant="contained" disableElevation data-to-contract onClick={() => setContractFor(a)}>
                   {t("appeal_to_contract")}</Button>}

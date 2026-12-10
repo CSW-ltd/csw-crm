@@ -11,6 +11,7 @@ from app.db.session import get_session
 from app.models import User
 from app.models.enums import Role
 from app.repositories import users as users_repo
+from app.services import closures
 from app.services.storage import Storage
 
 DB = Depends(get_session)
@@ -40,6 +41,8 @@ async def current_user(request: Request, db: AsyncSession = DB) -> User:
     # Vaqtinchalik parol bilan faqat /auth/* (me, parol almashtirish, chiqish) ishlaydi
     if user.must_change_password and not request.url.path.startswith("/api/v1/auth/"):
         raise AppError(403, "password_change_required", "Avval parolni almashtiring")
+    # R2b: rol rahbari yopgan funksiya — oddiy xodimga 403 (so'rovdagi tuman bo'yicha)
+    await closures.check(db, request, user)
     return user
 
 

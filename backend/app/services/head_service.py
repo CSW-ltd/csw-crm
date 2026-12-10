@@ -10,10 +10,11 @@ import json
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import conflict, forbidden, not_found
+from app.core.errors import conflict, forbidden, invalid, not_found
 from app.core.permissions import template
 from app.core.security import hash_password
-from app.models import District, RoleJournal, User
+from app.core.functions import BY_KEY, NAME_UZ, role_functions
+from app.models import District, RoleClosure, RoleJournal, User
 from app.models.enums import SituationLevel
 from app.repositories import catalog
 from app.repositories import users as users_repo
@@ -148,3 +149,77 @@ async def journal(db: AsyncSession, actor: User, offset: int = 0, limit: int = 1
 async def districts(db: AsyncSession) -> list[dict]:
     rows = (await db.execute(select(District).where(District.is_active.is_(True)).order_by(District.name))).scalars()
     return [{"id": d.id, "name": d.name} for d in rows]
+
+
+# --- R2b: funksiyalarni yopish ---
+
+async def functions(db: AsyncSession, actor: User) -> list[dict]:
+    rows = list((await db.execute(select(RoleClosure).where(RoleClosure.role == actor.role.value))).scalars())
+    names = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_({r.closed_by_id for r in rows} or {-1})))).all())
+    out = []
+    for f in role_functions(actor.role):
+        mine = [r for r in rows if r.fn == f.key]
+        last = max(mine, key=lambda r: r.id) if mine else None
+        out.append({"key": f.key, "kind": f.kind, "group": f.group, "parent": f.parent,
+                    "all": any(r.district_id is None for r in mine), "district_ids": sorted(r.district_id for r in mine if r.district_id),
+                    "reason": last.reason if last else None, "by": names.get(last.closed_by_id) if last else None,
+                    "at": last.closed_at.isoformat(timespec="seconds") if last else None})
+    return out
+
+
+def _fn(actor: User, key: str):
+    hit = BY_KEY.get(key)
+    if not hit or hit[0] != actor.role:
+        raise not_found("function")
+    return hit[1]
+
+
+def _reason(reason: str) -> str:
+    reason = (reason or "").strip()
+    if len(reason) < 10:
+        raise invalid("reason_required", "Izoh kamida 10 belgi")
+    return reason[:500]
+
+
+def _log_fn(db: AsyncSession, actor: User, action: str, key: str, scope: str, reason: str) -> None:
+    text = f"{actor.full_name} funksiyani {'yopdi' if action == 'closed' else 'ochdi'}: «{NAME_UZ.get(key, key)}» — {scope}. Izoh: {reason}"
+    params = {"head": actor.full_name, "role": actor.role.value, "action": f"fn_{action}", "fn": key, "name": NAME_UZ.get(key, key),
+              "scope": scope, "reason": reason}
+    db.add(RoleJournal(role=actor.role.value, actor_id=actor.id, kind=f"fn_{action}", text=text[:1000],
+                       params=json.dumps(params, ensure_ascii=False)))
+    situation.add(db, SituationLevel.warning if action == "closed" else SituationLevel.info, "head_function", text, params=params,
+                  actor_id=actor.id)
+
+
+async def _scope_text(db: AsyncSession, district_ids: list[int] | None) -> str:
+    if not district_ids:
+        return "butun rol"
+    names = await _district_names(db)
+    return ", ".join(names.get(d, str(d)) for d in district_ids)
+
+
+async def close_fn(db: AsyncSession, actor: User, key: str, district_ids: list[int] | None, reason: str) -> list[dict]:
+    """Yopish yoki doirani o'zgartirish: district_ids bo'sh/None — butun rolda, aks holda o'sha tumanlarda."""
+    _fn(actor, key)
+    reason = _reason(reason)
+    ids = sorted(set(district_ids or []))
+    if ids:
+        found = set((await db.execute(select(District.id).where(District.id.in_(ids)))).scalars())
+        if found != set(ids):
+            raise invalid("district_not_found", "Tuman topilmadi")
+    await db.execute(RoleClosure.__table__.delete().where(RoleClosure.role == actor.role.value, RoleClosure.fn == key))
+    for d in ids or [None]:
+        db.add(RoleClosure(role=actor.role.value, fn=key, district_id=d, reason=reason, closed_by_id=actor.id))
+    _log_fn(db, actor, "closed", key, await _scope_text(db, ids), reason)
+    await situation.commit(db)
+    return await functions(db, actor)
+
+
+async def open_fn(db: AsyncSession, actor: User, key: str, reason: str) -> list[dict]:
+    _fn(actor, key)
+    reason = _reason(reason)
+    res = await db.execute(RoleClosure.__table__.delete().where(RoleClosure.role == actor.role.value, RoleClosure.fn == key))
+    if res.rowcount:
+        _log_fn(db, actor, "opened", key, "butun rol", reason)
+        await situation.commit(db)
+    return await functions(db, actor)

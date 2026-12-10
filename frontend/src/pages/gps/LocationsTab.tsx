@@ -14,6 +14,7 @@ import { toast } from "@/lib/alerts";
 import type { Geofence, LocationQueue, LocationQueueItem } from "@/types";
 import type { MapValue } from "@/components/MapEditor";
 import { CustomerPhotos } from "@/components/CustomerPhotos";
+import { useClosed } from "@/hooks/useClosed";
 
 const MapEditor = lazy(() => import("@/components/MapEditor"));
 type Filter = "all" | "missing" | "pending";
@@ -120,6 +121,7 @@ function Editor({ item, others, onPick, onDone }: { item: LocationQueueItem; oth
   const [cad, setCad] = useState(c.cadastre ?? "");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
+  const shut = useClosed()("gps_loc_confirm", c.district_id);  // R2b
   const fromLegal = item.state === "pending" && c.location_source === "legal";
   const moved = fromLegal && val.lat != null && val.lng != null && c.lat != null && c.lng != null && distM([c.lat, c.lng], [val.lat, val.lng]) > 1;
   const cadChanged = fromLegal && !!c.cadastre && !!cad.trim() && cad.trim() !== c.cadastre;
@@ -156,7 +158,8 @@ function Editor({ item, others, onPick, onDone }: { item: LocationQueueItem; oth
             label={t("loc_comment_req")} value={comment} onChange={(e) => setComment(e.target.value)} inputProps={{ maxLength: 500 }} />}
           {!val.geofence && <Alert severity="info" sx={{ py: 0 }}>{t("loc_need_geofence")}</Alert>}
           <Stack direction="row" spacing={1}>
-            <Button id="loc-confirm" variant="contained" disableElevation onClick={save} disabled={busy || !ready}>{t("loc_confirm_next")}</Button>
+            {shut ? <Alert severity="info" sx={{ py: 0 }}>{t("fn_action_closed", { reason: shut })}</Alert>
+              : <Button id="loc-confirm" variant="contained" disableElevation onClick={save} disabled={busy || !ready}>{t("loc_confirm_next")}</Button>}
           </Stack>
           <Typography variant="caption" color="text.secondary">{t("loc_confirm_hint")}</Typography>
         </Stack>

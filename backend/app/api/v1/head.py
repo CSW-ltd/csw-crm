@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, current_user
 from app.models import User
-from app.schemas import AdminUserOut, HeadAccessIn, HeadStaffIn, HeadStaffUpdateIn, PasswordResetIn
+from app.schemas import AdminUserOut, HeadAccessIn, HeadCloseIn, HeadOpenIn, HeadStaffIn, HeadStaffUpdateIn, PasswordResetIn
 from app.services import head_service as svc
 
 router = APIRouter(prefix="/head", tags=["head"])
@@ -57,3 +57,19 @@ async def journal(page: int = Query(0, ge=0), user: User = Head, db: AsyncSessio
 @router.get("/districts")
 async def districts(user: User = Head, db: AsyncSession = DB) -> list[dict]:
     return await svc.districts(db)
+
+
+@router.get("/functions")
+async def functions(user: User = Head, db: AsyncSession = DB) -> list[dict]:
+    """R2b: rol funksiyalari va yopilish holati."""
+    return await svc.functions(db, user)
+
+
+@router.put("/functions/{key}")
+async def close_fn(key: str, body: HeadCloseIn, user: User = Head, db: AsyncSession = DB) -> list[dict]:
+    return await svc.close_fn(db, user, key, body.district_ids, body.reason)
+
+
+@router.post("/functions/{key}/open")
+async def open_fn(key: str, body: HeadOpenIn, user: User = Head, db: AsyncSession = DB) -> list[dict]:
+    return await svc.open_fn(db, user, key, body.reason)

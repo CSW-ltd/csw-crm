@@ -1,7 +1,7 @@
 /** R2a: rol rahbari «Boshqaruv» — «Xodimlar» (o'z roli, barcha tumanlar: yaratish darhol faol, tahrir, bloklash, parol,
  * huquqlar faqat rol shabloni ichida) va «O'zgarishlar jurnali». gps / legal / operator / accountant portallarida bir xil. */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack,
+import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Radio, RadioGroup, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/PersonAdd";
 import { headApi } from "@/api/endpoints";
@@ -11,7 +11,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { MESSAGES, type MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import { useAppSelector } from "@/store";
-import type { AdminUser, HeadJournal } from "@/types";
+import type { AdminUser, HeadFunction, HeadJournal } from "@/types";
 
 const SINGLE = new Set(["gps"]);  // GPS xodimi — asosiy tuman + qo'shimcha; qolganlari — bir nechta tuman
 const dt = (iso: string) => new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit",
@@ -170,6 +170,108 @@ export function HeadJournalView() {
         </TableContainer>
         <Box><Pager total={data.total} page={page} onPage={setPage} /></Box>
       </>}
+    </Paper>
+  );
+}
+
+/** R2b: «Funksiyalar» — bo'lim / amalni butun rolda yoki tanlangan tumanlarda yopish (izoh majburiy). */
+export function HeadFunctions() {
+  const { t, tErr } = useI18n();
+  const role = useAppSelector((s) => s.auth.user?.role) ?? "";
+  const [rows, setRows] = useState<HeadFunction[] | null>(null);
+  const [districts, setDistricts] = useState<{ id: number; name: string }[]>([]);
+  const [staff, setStaff] = useState<AdminUser[]>([]);
+  const [dlg, setDlg] = useState<{ f: HeadFunction; mode: "close" | "open"; all: boolean; ids: number[]; reason: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
+  useEffect(() => {
+    headApi.functions().then(setRows).catch(fail);
+    headApi.districts().then(setDistricts).catch(fail);
+    headApi.staff().then(setStaff).catch(() => undefined);
+  }, [fail]);
+  const dName = (id: number) => districts.find((d) => d.id === id)?.name ?? `#${id}`;
+  const fnName = (k: string) => t(`fn_${k}` as MessageKey);
+  const n = { open: 0, part: 0, closed: 0 };
+  (rows ?? []).forEach((f) => { if (f.all) n.closed++; else if (f.district_ids.length) n.part++; else n.open++; });
+  const impact = dlg?.mode === "close"
+    ? staff.filter((u) => u.is_active && (dlg.all || u.district_ids.some((d) => dlg.ids.includes(d)))).length : 0;
+  const submit = async () => {
+    if (!dlg) return;
+    setBusy(true);
+    try {
+      setRows(dlg.mode === "open" ? await headApi.openFn(dlg.f.key, dlg.reason.trim())
+        : await headApi.closeFn(dlg.f.key, dlg.all ? [] : dlg.ids, dlg.reason.trim()));
+      toast(t("saved"), "success");
+      setDlg(null);
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  let lastGroup = "";
+  return (
+    <Paper variant="outlined" sx={{ p: 2 }} id="head-functions">
+      <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
+        <Typography variant="h6" sx={{ flex: 1 }}>{t("fn_title", { role: t(`r_${role}` as MessageKey) })}</Typography>
+        <Chip size="small" color="success" variant="outlined" label={t("fn_n_open", { n: n.open })} />
+        <Chip size="small" color="warning" variant="outlined" label={t("fn_n_part", { n: n.part })} />
+        <Chip size="small" color="error" variant="outlined" label={t("fn_n_closed", { n: n.closed })} />
+      </Stack>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("fn_hint")}</Typography>
+      {!rows ? <Typography color="text.secondary">…</Typography> :
+        <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+          <Table size="small" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
+            <TableHead><TableRow><TableCell>{t("fn_col_fn")}</TableCell><TableCell sx={{ width: 220 }}>{t("hd_col_state")}</TableCell>
+              <TableCell>{t("fn_col_reason")}</TableCell><TableCell align="right" /></TableRow></TableHead>
+            <TableBody>{rows.flatMap((f) => {
+              const out = [];
+              if (f.group !== lastGroup) {
+                lastGroup = f.group;
+                out.push(<TableRow key={`g-${f.group}`}><TableCell colSpan={4} sx={{ bgcolor: "action.hover", fontSize: 12, fontWeight: 800,
+                  textTransform: "uppercase", color: "text.secondary" }}>{t(f.group as MessageKey)}</TableCell></TableRow>);
+              }
+              const closed = f.all || f.district_ids.length > 0;
+              out.push(<TableRow key={f.key} data-fn={f.key}>
+                <TableCell sx={{ pl: f.parent ? 4 : 2 }}>{f.parent ? "↳ " : ""}<b>{fnName(f.key)}</b>
+                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{t(f.kind === "section" ? "fn_section" : "fn_action")}</Typography></TableCell>
+                <TableCell>{f.all ? <Chip size="small" color="error" label={t("fn_closed_all")} />
+                  : f.district_ids.length ? <Chip size="small" color="warning" label={t("fn_closed_n", { n: f.district_ids.length })}
+                    title={f.district_ids.map(dName).join(", ")} />
+                  : <Chip size="small" color="success" variant="outlined" label={t("fn_open")} />}</TableCell>
+                <TableCell sx={{ fontSize: 13 }}>{closed ? <>{!f.all && <b>{f.district_ids.map(dName).join(", ")} — </b>}{f.reason}
+                  <Typography variant="caption" display="block" color="text.secondary">{f.by}{f.at ? ` · ${dt(f.at)}` : ""}</Typography></> : "—"}</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                  {closed && <Button size="small" onClick={() => setDlg({ f, mode: "close", all: f.all, ids: f.district_ids, reason: "" })}>{t("fn_change")}</Button>}
+                  {closed ? <Button size="small" color="success" data-fn-open={f.key} onClick={() => setDlg({ f, mode: "open", all: true, ids: [], reason: "" })}>{t("fn_do_open")}</Button>
+                    : <Button size="small" color="error" data-fn-close={f.key} onClick={() => setDlg({ f, mode: "close", all: true, ids: [], reason: "" })}>{t("fn_do_close")}</Button>}
+                </TableCell>
+              </TableRow>);
+              return out;
+            })}</TableBody>
+          </Table>
+        </TableContainer>}
+
+      {dlg && <Dialog open onClose={() => !busy && setDlg(null)} fullWidth maxWidth="sm" id="fn-dialog">
+        <DialogTitle>{t(dlg.mode === "open" ? "fn_open_title" : "fn_close_title", { name: fnName(dlg.f.key) })}</DialogTitle>
+        <DialogContent dividers><Stack spacing={1.5}>
+          {dlg.mode === "close" && <>
+            {dlg.f.kind === "section" && <Typography variant="body2" color="text.secondary">{t("fn_section_note")}</Typography>}
+            <RadioGroup value={dlg.all ? "all" : "some"} onChange={(e) => setDlg({ ...dlg, all: e.target.value === "all" })}>
+              <FormControlLabel value="all" control={<Radio size="small" />} label={t("fn_scope_all")} />
+              <FormControlLabel value="some" control={<Radio size="small" />} label={t("fn_scope_some")} />
+            </RadioGroup>
+            {!dlg.all && <TextField select size="small" label={t("hd_col_districts")} required
+              SelectProps={{ multiple: true, renderValue: (v) => (v as number[]).map(dName).join(", ") }} value={dlg.ids}
+              onChange={(e) => setDlg({ ...dlg, ids: e.target.value as unknown as number[] })}>
+              {districts.map((d) => <MenuItem key={d.id} value={d.id}><Checkbox size="small" checked={dlg.ids.includes(d.id)} sx={{ p: 0.25, mr: 1 }} />{d.name}</MenuItem>)}
+            </TextField>}
+          </>}
+          <TextField size="small" multiline minRows={2} label={t("fn_reason")} value={dlg.reason} required id="fn-reason"
+            helperText={t("fn_reason_hint")} onChange={(e) => setDlg({ ...dlg, reason: e.target.value })} />
+          {dlg.mode === "close" && <Alert severity="warning">{t("fn_impact", { n: impact })}</Alert>}
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setDlg(null)} disabled={busy}>{t("cancel")}</Button>
+          <Button variant="contained" disableElevation color={dlg.mode === "open" ? "success" : "error"} onClick={submit} id="fn-submit"
+            disabled={busy || dlg.reason.trim().length < 10 || (dlg.mode === "close" && !dlg.all && !dlg.ids.length)}>
+            {t(dlg.mode === "open" ? "fn_do_open" : "fn_do_close")}</Button></DialogActions>
+      </Dialog>}
     </Paper>
   );
 }

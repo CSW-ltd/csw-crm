@@ -266,7 +266,7 @@ export interface ScheduleDay { day: string; district_id: number; rows: ScheduleR
   mahalla_groups: MahallaGroup[]; objects: GpsObjectItem[];
   vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[];
   /** W3a Grafik: tahrir — faqat GPS xodimi; «Chiqmaydi» (sabab bilan); «Kecha fakt» — mashina id → kechagi ko'rsatkich */
-  can_edit?: boolean; off?: DayOff[]; facts?: Record<string, ScheduleFact>;
+  can_edit?: boolean; closed_reason?: string | null; off?: DayOff[]; facts?: Record<string, ScheduleFact>;
   /** G1: bugungi / o'tgan kun saqlangan — o'zgarish izoh bilan; shu kun o'zgarishlari tarixi */
   locked?: boolean; changes?: ScheduleChangeItem[] }
 export interface ScheduleChangeItem { at: string; by: string; reason: string; summary: string }
@@ -681,3 +681,9 @@ export interface TplVersion { id: number; template_id: number; version: number; 
 
 /** R2a: rol rahbari — o'zgarishlar jurnali */
 export interface HeadJournal { total: number; items: { id: number; at: string; who: string; kind: string; text: string }[] }
+
+/** R2b: yopilgan funksiyalar — {fn: {all, districts, reason}} */
+export type ClosedMap = Record<string, { all: boolean; districts: number[]; reason: string }>;
+/** R2b: rahbar «Funksiyalar» ekrani */
+export interface HeadFunction { key: string; kind: "section" | "action"; group: string; parent: string | null; all: boolean; district_ids: number[];
+  reason: string | null; by: string | null; at: string | null }

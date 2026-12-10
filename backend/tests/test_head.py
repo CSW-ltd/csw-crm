@@ -87,3 +87,71 @@ async def test_head_cannot_touch_others(world, app, heads, sessionmaker, client_
     for who in ("gps", "manager", "admin"):
         c = await client_factory(who)
         assert (await c.get(f"{H}/staff")).status_code == 403, who
+
+
+# --- R2b: funksiyalarni yopish ---
+
+async def test_functions_close_open(world, app, heads, sessionmaker, client_factory):
+    boss = await _login(app, "gps.boss")
+    a, b = world["districts"]["a"], world["districts"]["b"]
+    gps = await client_factory("gps")  # tuman a
+    fns = {f["key"]: f for f in (await boss.get(f"{H}/functions")).json()}
+    assert fns["gps_schedule_edit"]["parent"] == "gps_schedule" and not fns["gps_schedule"]["all"]
+
+    # izoh majburiy; boshqa rol funksiyasi — 404
+    r = await boss.put(f"{H}/functions/gps_schedule_edit", json={"district_ids": [b], "reason": "qisqa"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "reason_required"
+    assert (await boss.put(f"{H}/functions/legal_sign", json={"reason": "Sinov uchun yopildi"})).status_code == 404
+
+    day = "2026-12-20"
+    # b tumanida yopiq — a tumanidagi xodim ishlayveradi
+    r = await boss.put(f"{H}/functions/gps_schedule_edit", json={"district_ids": [b], "reason": "Grafik bosh ofisda tuziladi"})
+    assert r.status_code == 200
+    put = lambda c: c.put("/api/v1/gps/schedule", params={"day": day}, json={"rows": []})
+    assert (await put(gps)).status_code != 403
+    assert (await gps.get("/api/v1/auth/closed")).json()["gps_schedule_edit"]["districts"] == [b]
+
+    # a tumanida ham — 403, ko'rish ochiq
+    await boss.put(f"{H}/functions/gps_schedule_edit", json={"district_ids": [a, b], "reason": "Grafik bosh ofisda tuziladi"})
+    r = await put(gps)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "function_closed"
+    assert (await gps.get("/api/v1/gps/schedule", params={"day": day})).status_code == 200
+
+    # bo'lim butun rolda yopilsa — ko'rish ham yopiq; rahbarga ta'sir qilmaydi
+    await boss.put(f"{H}/functions/gps_schedule", json={"reason": "Bo'lim vaqtincha yopildi"})
+    assert (await gps.get("/api/v1/gps/schedule", params={"day": day})).json()["error"]["code"] == "function_closed"
+    assert (await boss.get("/api/v1/gps/schedule", params={"day": day, "district_id": a})).status_code == 200
+    assert (await boss.get("/api/v1/auth/closed")).json() == {}
+
+    # ochish — izoh bilan; jurnal va Vaziyat
+    for k in ("gps_schedule", "gps_schedule_edit"):
+        assert (await boss.post(f"{H}/functions/{k}/open", json={"reason": "Tekshiruv tugadi, ochildi"})).status_code == 200
+    assert (await gps.get("/api/v1/gps/schedule", params={"day": day})).status_code == 200
+    assert (await gps.get("/api/v1/auth/closed")).json() == {}
+    kinds = [j["kind"] for j in (await boss.get(f"{H}/journal")).json()["items"]]
+    assert kinds[:5] == ["fn_opened", "fn_opened", "fn_closed", "fn_closed", "fn_closed"]
+    async with sessionmaker() as db:
+        assert len(list((await db.execute(select(SituationEvent).where(SituationEvent.kind == "head_function"))).scalars())) == 5
+
+
+async def test_function_closed_by_request_district(world, app, heads, client_factory):
+    """Legal (tumanlar a, b): b tumanida yopilgan «Yangi shartnoma» — a da ishlaydi, b da 403 (so'rov tanasidagi tuman)."""
+    boss = await _login(app, "legal.boss")
+    a, b = world["districts"]["a"], world["districts"]["b"]
+    await boss.put(f"{H}/functions/legal_new_contract", json={"district_ids": [b], "reason": "Tuman tekshiruvdan o'tmoqda"})
+    legal = await client_factory("legal")
+    body = {"stir": "301234567", "name": "Namuna MChJ", "phone": "+998901234567"}
+    r = await legal.post("/api/v1/contracts/counterparty", json={**body, "district_id": b})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "function_closed"
+    r = await legal.post("/api/v1/contracts/counterparty", json={**body, "district_id": a})
+    assert r.status_code != 403, r.text
+
+
+def test_function_routes_exist(app):
+    """Katalogdagi har (metod, yo'l) — ilovadagi haqiqiy yo'lga mos (prefiks* — kamida bittasiga)."""
+    from app.core.functions import FUNCTIONS, _hit
+    routes = [(m, r.path) for r in app.routes if hasattr(r, "methods") for m in r.methods]
+    for fns in FUNCTIONS.values():
+        for f in fns:
+            for method, pattern in f.routes:
+                assert any(m == method and _hit(pattern, p) for m, p in routes), (f.key, method, pattern)

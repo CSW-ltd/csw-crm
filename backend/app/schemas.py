@@ -131,6 +131,16 @@ class HeadStaffUpdateIn(BaseModel):
     is_active: bool | None = None
 
 
+class HeadCloseIn(BaseModel):
+    """R2b: funksiyani yopish — district_ids bo'sh bo'lsa butun rolda."""
+    district_ids: list[int] = Field(default_factory=list, max_length=300)
+    reason: str = Field(max_length=500)
+
+
+class HeadOpenIn(BaseModel):
+    reason: str = Field(max_length=500)
+
+
 class HeadAccessIn(BaseModel):
     permissions: list[str] = Field(default_factory=list, max_length=100)
 
