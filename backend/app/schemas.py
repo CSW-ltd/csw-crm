@@ -111,6 +111,30 @@ class UserUpdateIn(BaseModel):
     is_active: bool | None = None
 
 
+class HeadStaffIn(BaseModel):
+    """R2a: rol rahbari yangi xodim yaratadi — rol rahbarnikidek, rahbar belgisi yo'q."""
+    username: str = Field(pattern=USERNAME_PATTERN)
+    full_name: str = Field(min_length=2, max_length=150)
+    phone: str | None = Field(default=None, max_length=30)
+    district_id: int | None = None
+    district_ids: list[int] = []
+    language: str = Field(default="uz", pattern=r"^(uz|cy|ru|en)$")
+    password: str = Field(min_length=1, max_length=128)
+
+
+class HeadStaffUpdateIn(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    phone: str | None = Field(default=None, max_length=30)
+    district_id: int | None = None
+    district_ids: list[int] | None = None
+    language: str | None = Field(default=None, pattern=r"^(uz|cy|ru|en)$")
+    is_active: bool | None = None
+
+
+class HeadAccessIn(BaseModel):
+    permissions: list[str] = Field(default_factory=list, max_length=100)
+
+
 class PasswordResetIn(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 

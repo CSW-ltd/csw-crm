@@ -1,0 +1,59 @@
+"""R2a: rol rahbari «Boshqaruv» — o'z roli xodimlari va o'zgarishlar jurnali. Faqat rahbar (`users.is_head`, HEAD_ROLES)."""
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import DB, current_user
+from app.models import User
+from app.schemas import AdminUserOut, HeadAccessIn, HeadStaffIn, HeadStaffUpdateIn, PasswordResetIn
+from app.services import head_service as svc
+
+router = APIRouter(prefix="/head", tags=["head"])
+
+
+async def _head(user: User = Depends(current_user)) -> User:
+    svc.require_head(user)
+    return user
+
+
+Head = Depends(_head)
+
+
+@router.get("/staff", response_model=list[AdminUserOut])
+async def staff(user: User = Head, db: AsyncSession = DB):
+    return await svc.list_staff(db, user)
+
+
+@router.post("/staff", response_model=AdminUserOut, status_code=201)
+async def create(body: HeadStaffIn, user: User = Head, db: AsyncSession = DB):
+    return await svc.create_staff(db, user, body)
+
+
+@router.patch("/staff/{user_id}", response_model=AdminUserOut)
+async def update(user_id: int, body: HeadStaffUpdateIn, user: User = Head, db: AsyncSession = DB):
+    return await svc.update_staff(db, user, user_id, body)
+
+
+@router.post("/staff/{user_id}/reset-password", response_model=AdminUserOut)
+async def reset_password(user_id: int, body: PasswordResetIn, user: User = Head, db: AsyncSession = DB):
+    return await svc.reset_password(db, user, user_id, body.password)
+
+
+@router.get("/staff/{user_id}/access")
+async def get_access(user_id: int, user: User = Head, db: AsyncSession = DB) -> dict:
+    return await svc.get_access(db, user, user_id)
+
+
+@router.put("/staff/{user_id}/access")
+async def put_access(user_id: int, body: HeadAccessIn, user: User = Head, db: AsyncSession = DB) -> dict:
+    return await svc.set_access(db, user, user_id, body.permissions)
+
+
+@router.get("/journal")
+async def journal(page: int = Query(0, ge=0), user: User = Head, db: AsyncSession = DB) -> dict:
+    """Rol bo'yicha o'zgarishlar jurnali, yangisi yuqorida, 10 tadan."""
+    return await svc.journal(db, user, page * 10, 10)
+
+
+@router.get("/districts")
+async def districts(user: User = Head, db: AsyncSession = DB) -> list[dict]:
+    return await svc.districts(db)

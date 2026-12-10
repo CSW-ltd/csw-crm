@@ -16,6 +16,9 @@ import { useAppSelector } from "@/store";
 import PhoneIcon from "@mui/icons-material/PhoneInTalk";
 import ListIcon from "@mui/icons-material/ListAlt";
 import { SideNav, type SideNavItem } from "@/components/SideNav";
+import { HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
+import HeadStaffIcon from "@mui/icons-material/ManageAccounts";
+import JournalIcon from "@mui/icons-material/History";
 import { usePersisted } from "@/hooks/usePersisted";
 
 /** Telefonning oxirgi 9 raqami (998 kodisiz) */
@@ -39,7 +42,7 @@ export function RequestChips({ r }: { r: Pick<RequestItem, "is_repeat" | "overdu
  * Call-center operatori: qo'ng'iroq → korxonani maxsus raqam bo'yicha topish → murojaat (telefon, chiqindi turi, kutib oluvchi)
  * yoki «Yangi korxona» (telefon, STIR, kutib oluvchi) — maxsus raqam SMS bilan korxonaga, murojaat yuridik bo'limga.
  */
-type OpSection = "call" | "requests" | "appeals";
+type OpSection = "call" | "requests" | "appeals" | "headstaff" | "headjournal";
 
 export function OperatorHome() {
   const { t, tErr } = useI18n();
@@ -137,12 +140,18 @@ export function OperatorHome() {
       badge: mine.length ? [mine.length, "warning"] : undefined },
     { id: "appeals", label: t("my_appeals"), icon: <AddBusinessIcon fontSize="small" />, group: t("nav_g_appeals"), testId: "op-tab-appeals",
       badge: appeals.filter((a) => a.status === "new").length ? [appeals.filter((a) => a.status === "new").length, "warning"] : undefined },
+    ...(me?.is_head ? [  // R2a: rol rahbari — «Boshqaruv»
+      { id: "headstaff" as const, label: t("hd_nav_staff"), icon: <HeadStaffIcon fontSize="small" />, group: t("nav_g_head"), testId: "op-tab-headstaff" },
+      { id: "headjournal" as const, label: t("hd_nav_journal"), icon: <JournalIcon fontSize="small" />, group: t("nav_g_head"), testId: "op-tab-headjournal" },
+    ] : []),
   ];
   const go = (v: OpSection) => { setSec(v); if (v !== "call") reset(); };
 
   return (
     <SideNav items={items} value={sec} onPick={go} navId="op-nav">
-    <Box sx={{ maxWidth: 900 }}>
+    <Box sx={{ maxWidth: sec === "headstaff" || sec === "headjournal" ? 1200 : 900 }}>
+      {sec === "headstaff" && me?.is_head && <HeadStaff />}
+      {sec === "headjournal" && me?.is_head && <HeadJournalView />}
       {sec === "call" && <Stack spacing={2}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
           <Typography variant="h5">{t("operator_title")}</Typography>

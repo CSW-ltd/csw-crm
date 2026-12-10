@@ -33,7 +33,7 @@ def is_own_staff(actor: User, target: User) -> bool:
     """Manager uchun "o'z xodimi": GPS/yurist/operator/haydovchi, barcha tumanlari manager doirasida."""
     if is_admin(actor):
         return True
-    if is_head(target) or is_head(actor):  # rahbarni faqat admin boshqaradi; rahbar xodimlari — keyingi R-bosqich
+    if is_head(target) or is_head(actor):  # rahbarni faqat admin boshqaradi; rahbar o'z xodimlarini /head orqali (head_service)
         return False
     s = scope(actor) or set()
     ids = set(target.district_ids)

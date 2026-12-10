@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { AgMfy, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { AgMfy, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey } from "@/types";
 
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
@@ -160,6 +160,20 @@ export type UserCreate = { username: string; full_name: string; phone?: string |
   district_ids?: number[]; language?: string; password: string ; is_head?: boolean };
 export type UserPatch = Partial<Pick<AdminUser, "full_name" | "phone" | "role" | "district_id" | "district_ids" | "language" | "is_active" | "is_head">>;
 type Settings = { gps_radius_m: number; districts: DistrictRadius[] };
+
+/** R2a: rol rahbari «Boshqaruv» — o'z roli xodimlari va jurnal */
+type HeadStaffBody = { username?: string; full_name?: string; phone?: string | null; password?: string; district_id?: number | null;
+  district_ids?: number[]; is_active?: boolean };
+export const headApi = {
+  staff: () => api.get<AdminUser[]>("/head/staff").then((r) => r.data),
+  create: (body: HeadStaffBody) => api.post<AdminUser>("/head/staff", body).then((r) => r.data),
+  update: (id: number, body: HeadStaffBody) => api.patch<AdminUser>(`/head/staff/${id}`, body).then((r) => r.data),
+  resetPassword: (id: number, password: string) => api.post<AdminUser>(`/head/staff/${id}/reset-password`, { password }).then((r) => r.data),
+  access: (id: number) => api.get<{ user_id: number; permissions: string[]; template: string[] }>(`/head/staff/${id}/access`).then((r) => r.data),
+  setAccess: (id: number, permissions: string[]) => api.put(`/head/staff/${id}/access`, { permissions }).then((r) => r.data),
+  journal: (page: number) => api.get<HeadJournal>("/head/journal", { params: { page } }).then((r) => r.data),
+  districts: () => api.get<{ id: number; name: string }[]>("/head/districts").then((r) => r.data),
+};
 
 export const adminApi = {
   users: () => api.get<AdminUser[]>("/admin/users").then((r) => r.data),

@@ -678,3 +678,6 @@ export interface TplVersionMeta { id: number; version: number; active: boolean; 
 export interface TplItem { id: number; name: string; kind: "main" | "amendment"; provider_id: number | null; provider: string | null; archived?: boolean; versions: TplVersionMeta[] }
 export interface TplList { templates: TplItem[]; placeholders: string[]; sample: Record<string, string> }
 export interface TplVersion { id: number; template_id: number; version: number; active: boolean; note: string | null; blocks: TplBlock[] }
+
+/** R2a: rol rahbari — o'zgarishlar jurnali */
+export interface HeadJournal { total: number; items: { id: number; at: string; who: string; kind: string; text: string }[] }

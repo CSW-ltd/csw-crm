@@ -33,7 +33,7 @@ KIND_UZ = {
     "act_payment_cancelled": "To'lov bekor qilindi", "act_payment_import": "To'lovlar importi",
     "act_invoices_generated": "Oy yopildi (fakturalar)", "act_invoices_sent": "Fakturalar jo'natildi",
     "act_invoice_manual_sent": "Faktura qo'lda topshirildi", "act_gps_import": "GPS geozonalari importi", "act_gps_connect": "GPS ulanishi", "act_gps_sync": "GPS sinxronlash", "act_gps_token_ok": "GPS tokeni tiklandi", "gps_token_dead": "GPS tokeni yaroqsiz (zaxiraga o'tildi)", "gps_token_down": "GPS ma'lumoti to'xtadi (token yo'q)", "gps_no_entry": "Mahallaga texnika kirmagan", "gps_day_summary": "GPS kun yakuni",
-    "act_location_confirmed": "Shartnomadagi koordinata tasdiqlandi", "location_mismatch": "Koordinata mos kelmadi", "location_changed": "GPS joylashuvni o'zgartirdi", "schedule_changed": "Grafik o'zgartirildi (izoh bilan)",
+    "act_location_confirmed": "Shartnomadagi koordinata tasdiqlandi", "location_mismatch": "Koordinata mos kelmadi", "location_changed": "GPS joylashuvni o'zgartirdi", "schedule_changed": "Grafik o'zgartirildi (izoh bilan)", "head_staff": "Rol rahbari xodim bo'yicha amal",
     "request_overdue": "Muddati o'tgan murojaatlar", "act_suspect": "Shubhali dalolatnoma", "order_locked": "Varaqa bloklandi",
     "order_reprint": "Qayta chop etishga ruxsat", "customer_updated": "Korxona o'zgartirildi", "customer_created": "Korxona qo'shildi",
     "mfa_enabled": "2FA ulandi", "mfa_reset": "2FA qayta o'rnatildi", "mfa_backup_used": "Zaxira kod bilan kirildi",

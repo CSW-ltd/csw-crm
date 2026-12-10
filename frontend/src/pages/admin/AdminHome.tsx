@@ -39,8 +39,11 @@ import { UsersTab } from "./UsersTab";
 import { VehiclesTab } from "./VehiclesTab";
 import { GeozonesTab } from "./GeozonesTab";
 import { GpsWatchTab } from "./GpsWatchTab";
+import { HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
+import HeadStaffIcon from "@mui/icons-material/ManageAccounts";
+import JournalIcon from "@mui/icons-material/History";
 
-const TABS = ["stats", "situation", "gpswatch", "appeals", "companies", "customers", "contracts", "orderforms", "invoices", "payments", "users", "districts", "vehicles", "geozones", "settings"] as const;
+const TABS = ["stats", "situation", "gpswatch", "appeals", "companies", "customers", "contracts", "orderforms", "invoices", "payments", "users", "districts", "vehicles", "geozones", "settings", "headstaff", "headjournal"] as const;
 type TabId = (typeof TABS)[number];
 
 // Chap menyu: guruh va ikonka (Nazorat · Ish · Moliya · Ma'lumotnoma · Tizim)
@@ -53,6 +56,7 @@ const NAV_META: Record<TabId, [MessageKey, JSX.Element]> = {
   users: ["nav_g_ref", <UsersIcon fontSize="small" />], districts: ["nav_g_ref", <DistrictsIcon fontSize="small" />],
   vehicles: ["nav_g_ref", <VehiclesIcon fontSize="small" />], geozones: ["nav_g_ref", <GeozonesIcon fontSize="small" />],
   settings: ["nav_g_system", <SettingsIcon fontSize="small" />],
+  headstaff: ["nav_g_head", <HeadStaffIcon fontSize="small" />], headjournal: ["nav_g_head", <JournalIcon fontSize="small" />],  // R2a
 };
 
 export interface RefData { regions: Region[]; districts: District[]; reload: () => Promise<void>; canWrite: boolean }
@@ -61,18 +65,21 @@ export interface RefData { regions: Region[]; districts: District[]; reload: () 
 const TAB_PERM: Record<TabId, string[] | "admin"> = {
   situation: "admin", gpswatch: "admin", stats: ["stats.view"], appeals: ["appeals.view", "orders.view", "requests.view"], customers: ["customers.view"], companies: ["accounting.view"], contracts: ["customers.contract", "accounting.payments"], orderforms: ["accounting.payments"], invoices: ["accounting.payments"], payments: ["accounting.payments"], users: ["staff.view"], districts: "admin",
   vehicles: ["vehicles.view"], geozones: ["dispatch.import"], settings: ["settings.view", "settings.radius_edit"],
+  headstaff: "admin", headjournal: "admin",  // R2a: aslida — faqat rol rahbari (pastda)
 };
 
 /** Boshqaruv paneli: yorliqlar ruxsatlarga qarab (admin — hammasi). Server har amalni o'zi ham tekshiradi. */
 export function AdminHome() {
   const { t } = useI18n();
   const role = useAppSelector((s) => s.auth.user?.role);
+  const isHead = useAppSelector((s) => !!s.auth.user?.is_head);
   const can = useCan();
   const canWrite = role === "admin";
   // Legal va buxgalter uchun «Korxonalar» — faqat statistika (debitor/kreditor); admin/manager — korxonalar bazasi
   const statsOnly = role === "legal" || role === "accountant";
   const tabs = TABS.filter((x) => (x === "companies" ? statsOnly : x === "customers" ? !statsOnly : true))
-    .filter((x) => x === "situation" ? role === "admin" || role === "manager" || role === "accountant"  // o'z tumanlari
+    .filter((x) => x === "headstaff" || x === "headjournal" ? isHead  // R2a: rol rahbari (legal / buxgalter)
+      : x === "situation" ? role === "admin" || role === "manager" || role === "accountant"  // o'z tumanlari
       : x === "gpswatch" ? role === "admin" || role === "manager"  // GPS nazorat (PR-G3) — manager o'z tumanlari
       : x === "stats" ? statsOnly || can("stats.view")  // Statistika v3: legal — Shartnomalar, Murojaatlar; buxgalter — Tushum (o'z mavzulari)
       : x === "contracts" && (role === "admin" || (role === "manager" && can("stats.view"))) ? false  // S8b: Statistika › Shartnomalar ichida
@@ -125,6 +132,8 @@ export function AdminHome() {
       {tab === "situation" && <SituationTab {...ref} />}
       {tab === "stats" && <StatsTab {...ref} />}
       {tab === "gpswatch" && <GpsWatchTab />}
+      {tab === "headstaff" && <HeadStaff />}
+      {tab === "headjournal" && <HeadJournalView />}
       {tab === "appeals" && <OrdersTab {...ref} />}
       {tab === "customers" && <AdminCompaniesTab {...ref} />}
       {tab === "companies" && <CompaniesTab {...ref} />}

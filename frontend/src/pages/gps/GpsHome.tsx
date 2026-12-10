@@ -3,6 +3,8 @@ import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu
 import { SideNav, type SideNavItem } from "@/components/SideNav";
 import AlertsIcon from "@mui/icons-material/NotificationsActive";
 import TodayIcon from "@mui/icons-material/Speed";
+import HeadStaffIcon from "@mui/icons-material/ManageAccounts";
+import JournalIcon from "@mui/icons-material/History";
 import CoverageIcon from "@mui/icons-material/Insights";
 import TruckIcon from "@mui/icons-material/LocalShipping";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
@@ -25,6 +27,7 @@ import { CovBook } from "@/components/gps/CovBook";
 import { DistrictBook } from "@/components/gps/DistrictBook";
 import { TexBook, TexDistricts } from "@/components/gps/TexBook";
 import { TodayWatch } from "@/components/gps/TodayWatch";
+import { HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
 import { LocationsTab } from "./LocationsTab";
 import { SitesTab } from "./SitesTab";
 import { errorCode, errorMessage } from "@/api/client";
@@ -47,7 +50,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "today" | "book" | "headstaff" | "headjournal" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); «Ogohlantirishlar» — sana bo'yicha tarix
@@ -62,7 +65,11 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, group: "nav_g_map" },
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
   { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" />, group: "nav_g_map" },
+  // R2a: faqat rol rahbarida — «Boshqaruv»
+  { id: "headstaff", label: "hd_nav_staff", icon: <HeadStaffIcon fontSize="small" />, group: "nav_g_head" },
+  { id: "headjournal", label: "hd_nav_journal", icon: <JournalIcon fontSize="small" />, group: "nav_g_head" },
 ];
+const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headjournal"]);
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
 /**
@@ -165,7 +172,7 @@ export function GpsHome() {
 
   const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { alerts: [alertOpen, "error"], red: [red.length, "error"],
     yellow: [yellow.length, "warning"], locations: [locCount, "warning"] };
-  const items: SideNavItem<GpsSection>[] = NAV.map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
+  const items: SideNavItem<GpsSection>[] = NAV.filter((n) => user?.is_head || !HEAD_ONLY.has(n.id)).map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
     testId: `gps-tab-${n.id}` }));
 
   return (
@@ -251,6 +258,8 @@ export function GpsHome() {
           : <TodayWatch key={sel} district={sel} title={many ? dName(sel) : undefined} canAck={canAck}
             onStats={() => setTab("book")} onFullMap={() => setTab("live")} />}
       </Box>}
+      {tab === "headstaff" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadStaff /></Box>}
+      {tab === "headjournal" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadJournalView /></Box>}
       {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ maxWidth: 1680 }}>
         {sel === "all" && districts!.length > 5  // rol rahbari (respublika): avval tuman tanlanadi
           ? <Paper variant="outlined" sx={{ p: 2 }} id="schedule-pick"><Typography sx={{ mb: 1 }}>{t("gr_pick_district")}</Typography>
