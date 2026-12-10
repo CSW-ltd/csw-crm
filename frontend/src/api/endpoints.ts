@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { AgMfy, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, CoveragePanel, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { AgMfy, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueueItem, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey } from "@/types";
 
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
@@ -66,8 +66,7 @@ export const gpsApi = {
   // MFY qamrovi va МСП/konteynerlar (PR-E)
   coverage: (day: string, district_id: number) => api.get<CoverageData>("/gps/coverage", { params: { day, district_id } }).then((r) => r.data),
   compare: (day: string) => api.get<GpsCompare>("/gps/compare", { params: { day } }).then((r) => r.data),
-  coveragePanel: (day: string, district_id: number) =>
-    api.get<CoveragePanel>("/gps/coverage/panel", { params: { day, district_id } }).then((r) => r.data),
+  today: (district_id: number) => api.get<GpsToday>("/gps/today", { params: { district_id } }).then((r) => r.data),
   coverageMahalla: (id: number, day: string, district_id: number) =>
     api.get<CoverageMahalla>(`/gps/coverage/mahallas/${id}`, { params: { day, district_id } }).then((r) => r.data),
   coverageExport: async (day: string, district_id: number) => {

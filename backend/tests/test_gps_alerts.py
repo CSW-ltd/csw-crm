@@ -160,20 +160,23 @@ async def test_poligon_and_panel(world, client_factory, sessionmaker):
     await runner.poller.close()
     assert not [k for k in await _alerts(sessionmaker, a) if k.startswith("out:")]  # poligonga qatnov — ogohlantirish emas
 
-    p = (await gps.get("/api/v1/gps/coverage/panel", params={"day": MON.isoformat()})).json()
-    segs = p["timeline"]["rows"][0]["segs"]
-    assert p["timeline"]["rows"][0]["plate"] == "60 101 AB" and [s[2] for s in segs] == ["out", "in", "pol", "in"]
+    # «GPS nazorat — bugun» (W4): o'tgan kun — barcha nazorat soatlari o'tgan; keyingi soat yo'q
+    p = (await gps.get("/api/v1/gps/today", params={"day": MON.isoformat()})).json()
+    assert p["checkpoints"] == ["09:00", "10:00", "12:00", "15:00", "18:00"] and p["next"] is None and p["current"] == 4
     k = p["kpi"]
-    assert (k["pct"], k["yesterday"], k["vehicles"], k["went"], k["fast"]) == (50.0, 0.0, 1, 1, 0)
-    assert k["pol_s"] == 90 * 60 and k["out_s"] == k["pol_s"] + (ts(MON, 9, 30) - ts(MON, 7, 0)) and k["in_s"] > 0
-    ch = p["chart"]
-    assert ch["start"] == "07:00" and ch["step_s"] == 900 and len(ch["today"]) == 45
-    assert ch["today"][0] == 0.0 and ch["today"][12] == 50.0 and ch["today"][20] is None  # 07:00, 10:00, 12:00 (hali kelmagan)
-    assert ch["yesterday"] == [None] * 45
-    st = p["sticks"][0]
-    assert (st["name"], st["ok"], st["yoq"], st["tez"]) == ("Test MFY-1", ["1"], ["2"], [])
+    assert (k["vehicles"], k["went"], k["yesterday"]) == (1, 1, 0.0) and k["alerts"] >= 0
+    r = p["rows"][0]
+    assert (r["mahalla_id"], r["name"], [v["plate"] for v in r["vehicles"]]) == (mid, "Test MFY-1", ["60 101 AB"])
+    # 09:00 — hali kirmagan (09:30 da kirdi); 10:00 — 50%; 12:00 dan — hisob 11:55 da bo'lgan, kutilmoqda
+    assert [c["st"] for c in r["cells"]] == ["no_entry", "ok", "wait", "wait", "wait"]
+    assert r["cells"][1]["pct"] == 50.0 and k["pct"] is None and k["day_pct"] == 50.0
     assert p["mahallas"] == {str(mid): 50.0} and p["worker"]["stale"] is False  # sinxron tick heartbeat yozgan
-    assert (await gps.get("/api/v1/gps/coverage/panel", params={"district_id": world["districts"]["b"]})).status_code == 403
+    assert (await gps.get("/api/v1/gps/today", params={"district_id": world["districts"]["b"]})).status_code == 403
+    # kun o'rtasi (11:55): hozirgi — 10:00 nazorati, keyingi — 12:00 gacha 5 daqiqa
+    from app.services.gps import today_view
+    async with sessionmaker() as db:
+        t = await today_view.today(db, a, MON, utc(MON, 11, 55))
+    assert (t["current"], t["next"], t["kpi"]["pct"]) == (1, {"at": "12:00", "in_s": 300}, 50.0)
     assert v1
 
 
@@ -212,7 +215,12 @@ async def test_compare(world, client_factory, sessionmaker):
     assert (await manager.get("/api/v1/gps/compare", params={"day": MON.isoformat()})).json()["districts"][0]["district_id"] == a
     assert (await gps.get("/api/v1/gps/compare")).status_code == 403
     # manager tuman paneli — faqat o'qish (ochiq), «Ko'rdim» — rad
-    assert (await manager.get("/api/v1/gps/coverage/panel", params={"day": MON.isoformat(), "district_id": a})).status_code == 200
+    r = await manager.get("/api/v1/gps/today", params={"day": MON.isoformat(), "district_id": a})
+    assert r.status_code == 200
+    t = r.json()
+    # to'liq kun: 10:00 dan keyin qamrov o'zgarmagan, texnika kirgan — «o'zgarmadi»; hozirgi qamrov — oxirgi soat (18:00)
+    assert [c["st"] for c in t["rows"][0]["cells"]] == ["no_entry", "ok", "same", "same", "same"]
+    assert (t["kpi"]["pct"], t["kpi"]["alerts"], t["next"]) == (50.0, 4, None)
 
 
 def test_week_pcts():

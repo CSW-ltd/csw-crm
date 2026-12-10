@@ -9,7 +9,9 @@ import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
 import type { GpsCompare, GpsCompareRow } from "@/types";
-import { CoverageTab } from "@/pages/gps/CoverageTab";
+import { useNavigate } from "react-router-dom";
+import { useAppSelector } from "@/store";
+import { TodayWatch } from "@/components/gps/TodayWatch";
 import { todayLocal } from "@/pages/gps/AlertsTab";
 
 type SortKey = "name" | "pct" | "yesterday" | "went" | "alerts" | "no_gps" | "unassigned" | "idle";
@@ -18,10 +20,12 @@ const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 
 /**
  * «GPS nazorat» (GPS PR-G3, qaror №34): admin — barcha GPS ulangan tumanlar, manager — o'z tumanlari. Faqat o'qish.
- * Sukut — eng past qamrov yuqorida. Qator bosilsa — shu tumanning «MFY qamrovi» paneli (Ko'rdim'siz).
+ * Sukut — eng past qamrov yuqorida. Qator bosilsa — shu tumanning «GPS nazorat — bugun» sahifasi (W4; «Ko'rdim» — faqat admin).
  */
 export function GpsWatchTab() {
   const { t, tErr } = useI18n();
+  const nav = useNavigate();
+  const role = useAppSelector((s) => s.auth.user?.role);
   const [day, setDay] = useState(todayLocal());
   const [data, setData] = useState<GpsCompare | null>(null);
   const [open, setOpen] = useState<GpsCompareRow | null>(null);
@@ -49,7 +53,8 @@ export function GpsWatchTab() {
   if (open) return (
     <Stack spacing={1.5} data-gps-watch-district={open.district_id}>
       <Box><Button startIcon={<ArrowBackIcon />} onClick={() => { setOpen(null); load(); }} id="gps-watch-back">{t("gw_back")}</Button></Box>
-      <CoverageTab district={open.district_id} title={open.name} />
+      <TodayWatch district={open.district_id} title={open.name} canAck={role === "admin"}
+        onStats={() => nav({ hash: "#stats" }, { replace: true })} />
     </Stack>
   );
 

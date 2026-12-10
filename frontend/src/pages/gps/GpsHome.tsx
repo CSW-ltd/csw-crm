@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { SideNav, type SideNavItem } from "@/components/SideNav";
 import AlertsIcon from "@mui/icons-material/NotificationsActive";
+import TodayIcon from "@mui/icons-material/Speed";
 import CoverageIcon from "@mui/icons-material/Insights";
 import TruckIcon from "@mui/icons-material/LocalShipping";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
@@ -23,6 +24,7 @@ import { ScheduleSection } from "./ScheduleSection";
 import { CovBook } from "@/components/gps/CovBook";
 import { DistrictBook } from "@/components/gps/DistrictBook";
 import { TexBook, TexDistricts } from "@/components/gps/TexBook";
+import { TodayWatch } from "@/components/gps/TodayWatch";
 import { LocationsTab } from "./LocationsTab";
 import { SitesTab } from "./SitesTab";
 import { errorCode, errorMessage } from "@/api/client";
@@ -45,9 +47,11 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "book" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "today" | "book" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
+  // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); «Ogohlantirishlar» — sana bo'yicha tarix
+  { id: "today", label: "tw_nav", icon: <TodayIcon fontSize="small" />, group: "nav_g_control" },
   // W2b: «Qamrov» — bitta kitob (MFY, МСП, konteyner, texnika, guruhlar); 2+ tumanli xodimda avval matritsa
   { id: "book", label: "bk_nav", icon: <CoverageIcon fontSize="small" />, group: "nav_g_control" },
   { id: "alerts", label: "gps_tab_alerts", icon: <AlertsIcon fontSize="small" />, group: "nav_g_control" },
@@ -237,6 +241,15 @@ export function GpsHome() {
           : <DistrictBook key={sel} district={sel} name={dName(sel)}
             crumbs={many ? [{ label: t("bk_title"), onClick: () => setPicked("all") }] : []}
             onOpenVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} />}
+      </Box>}
+      {/* W4: bitta tuman — nazorat sahifasi; «Barcha tumanlarim» — avval tuman tanlanadi */}
+      {tab === "today" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}>
+        {sel === "all"
+          ? <Paper variant="outlined" sx={{ p: 2 }} id="today-pick"><Typography sx={{ mb: 1 }}>{t("gr_pick_district")}</Typography>
+            <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">{districts!.map((d) =>
+              <Chip key={d.id} label={d.name} clickable onClick={() => setPicked(d.id)} />)}</Stack></Paper>
+          : <TodayWatch key={sel} district={sel} title={many ? dName(sel) : undefined} canAck={canAck}
+            onStats={() => setTab("book")} onFullMap={() => setTab("live")} />}
       </Box>}
       {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ maxWidth: 1680 }}>
         {sel === "all" && districts!.length > 5  // rol rahbari (respublika): avval tuman tanlanadi

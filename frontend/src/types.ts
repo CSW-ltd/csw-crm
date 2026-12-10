@@ -535,15 +535,15 @@ export interface CoverageSettings { vmax: number; checkpoints: string[]; workday
   final_at: string; tex_min_km: number; tex_hours: string; alert_out_min: number; alert_nogps_min: number; alert_entry: string;
   alert_same: boolean }
 
-// --- GPS PR-G2: «MFY qamrovi» paneli ---
-export type SegState = "in" | "pol" | "out" | "no";
-export interface CoveragePanel { day: string; district_id: number; workday: string; computed_at: string | null; final: boolean;
+// --- W4: «GPS nazorat — bugun» ---
+export type TodayCellSt = "ok" | "same" | "no_entry" | "wait";
+export interface GpsToday { day: string; district_id: number; checkpoints: string[]; current: number | null;
+  next: { at: string; in_s: number } | null; computed_at: string | null; final: boolean;
   worker: { seen_at: string | null; stale: boolean };
-  kpi: { pct: number | null; yesterday: number | null; vehicles: number; went: number; out_s: number; pol_s: number; in_s: number; fast: number };
-  mahallas: Record<string, number | null>;
-  chart: { step_s: number; start: string; today: (number | null)[]; yesterday: (number | null)[] };
-  timeline: { start: number; end: number; rows: { vehicle_id: number; plate: string; has_gps: boolean; segs: [number, number, SegState][] }[] };
-  sticks: { mahalla_id: number; name: string; total: number; ok: string[]; tez: string[]; yoq: string[] }[] }
+  kpi: { pct: number | null; day_pct: number | null; vehicles: number; went: number; alerts: number; yesterday: number | null };
+  rows: { mahalla_id: number; name: string; total: number; day: number | null;
+    vehicles: { vehicle_id: number; plate: string; has_gps: boolean }[]; cells: { st: TodayCellSt; pct: number | null }[] }[];
+  mahallas: Record<string, number | null> }
 
 // --- Statistika — mavzular (wireframe v3, S1) ---
 export type StatTopic = "cov" | "pay" | "ctr" | "tex" | "wrk" | "ident" | "req" | StatRoleView;
