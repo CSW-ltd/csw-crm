@@ -71,7 +71,7 @@ async def test_svodka_warnings_and_gps_less(world, client_factory, sessionmaker)
                           [3, "75 999 ZZZ", "Наряд", ""]])        # topilmadi — boshqalarni to'xtatmaydi
     r = await gps.post("/api/v1/gps/schedule/import/apply", files={"file": ("s.xlsx", content, XLSX)}, data={"days": str(day)})
     assert r.status_code == 200, r.text
-    assert r.json()["written"] == [{"day": day.isoformat(), "rows": 2, "warnings": 2}]
+    assert r.json()["written"] == [{"day": day.isoformat(), "rows": 2, "unlinked": 1, "warnings": 2}]
     async with sessionmaker() as db:
         planned = set((await db.execute(select(WorkSchedule.vehicle_id).where(WorkSchedule.day == day))).scalars())
         assert planned == {nogps, world["vehicles"]["v1"]}

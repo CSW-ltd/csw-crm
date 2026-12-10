@@ -79,7 +79,7 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
             "nogps_min": int(fresh.total_seconds() // 60)}
 
 
-async def add_no_gps(db: AsyncSession, user: User, plate: str, district_id: int, model: str | None) -> dict:
+async def add_no_gps(db: AsyncSession, user: User, plate: str, district_id: int, model: str | None, commit: bool = True) -> dict:
     """GPS o'rnatilmagan mashina (agent `gps_siz`): GPS xodimi — o'z tumanida, admin — hammasi. Raqam ТЕХ СВОДКА bilan
     agent qoidasida moslanadi; SmartGPS'da obyekti paydo bo'lsa sinxron bog'laydi va belgini olib tashlaydi."""
     from app.models.enums import Role as R
@@ -103,8 +103,12 @@ async def add_no_gps(db: AsyncSession, user: User, plate: str, district_id: int,
     from app.services import situation
     situation.activity(db, "act_vehicle_no_gps", f"GPS'siz mashina qo'shildi: {p}", params={"plate": p}, district_id=district_id,
                        actor_id=user.id)
+    if not commit:
+        return {"id": v.id, "plate": v.plate}
+    from app.services.gps import unmatched
+    n = await unmatched.link(db, district_id, [v.id])  # ТЕХ СВОДКА'dagi bog'lanmagan qatorlar (o'tgan kunlar ham)
     await db.commit()
-    return {"id": v.id, "plate": v.plate}
+    return {"id": v.id, "plate": v.plate, "linked": n}
 
 
 async def set_no_gps(db: AsyncSession, user: User, vehicle_id: int, no_gps: bool | None, is_active: bool | None) -> dict:

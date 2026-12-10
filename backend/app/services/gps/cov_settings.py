@@ -24,6 +24,8 @@ DEFAULTS = {
     "alert_nogps_min": 30,      # ... jadvaldagi mashinadan shuncha daqiqa GPS signali yo'q
     "alert_entry": "09:00",     # ... shu vaqtgacha mahallaga texnika kirmagan
     "alert_same": True,         # ... nazorat soatida qamrov o'zgarmagan
+    # ТЕХ СВОДКА «Йўналиш»: shu so'zlar bilan boshlansa — mahalla emas, maxsus topshiriq (agent NOT_MFY)
+    "special_prefixes": ["НАРЯ", "ТУНГИ", "ЮРИДИК", "ЗАХИРА", "РЕМОНТ", "ТАМИР", "ШАРТНОМА", "ХИЗМАТ"],
 }
 _HM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
@@ -92,6 +94,13 @@ def clean(data: dict) -> dict:
                 assert 5 <= out[k] <= 600
         if "alert_entry" in data:
             out["alert_entry"] = "%02d:%02d" % hm(data["alert_entry"])
+        if "special_prefixes" in data:
+            from app.services.gps.names import prefix_key
+            raw = data["special_prefixes"]
+            raw = re.split(r"[,;\n]", raw) if isinstance(raw, str) else list(raw)
+            ps = list(dict.fromkeys(k for k in (prefix_key(x) for x in raw) if k))
+            assert 1 <= len(ps) <= 40 and all(2 <= len(k) <= 30 for k in ps)
+            out["special_prefixes"] = ps
         if "alert_same" in data:
             assert isinstance(data["alert_same"], bool)
             out["alert_same"] = data["alert_same"]
@@ -111,3 +120,8 @@ async def put(db: AsyncSession, data: dict) -> dict:
         db.add(AppSetting(key=KEY, value=v))
     await db.commit()
     return cur
+
+
+def prefixes(settings: dict) -> tuple[str, ...]:
+    from app.services.gps.names import prefix_key
+    return tuple(k for k in (prefix_key(x) for x in settings.get("special_prefixes") or DEFAULTS["special_prefixes"]) if k)

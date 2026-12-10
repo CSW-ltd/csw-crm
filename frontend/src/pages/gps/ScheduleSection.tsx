@@ -28,7 +28,7 @@ const dmy = (iso: string) => iso.split("-").reverse().join(".");
 /** Qator holati: jismoniy (mahallalar bilan) / yuridik (korxonalar) / chiqmaydi (sabab bilan, W3a) / belgilanmagan. */
 type Mode = Service | "off" | "none";
 interface Line { vehicle_id: number; plate: string; driver_id: number | null; mode: Mode; mahalla_ids: number[]; object_ids: number[];
-  note: string | null; reason: string }
+  note: string | null; reason: string; driver_text?: string | null; task?: string | null }
 const sorted = (a: number[]) => [...a].sort((x, y) => x - y);
 const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, sorted(l.mahalla_ids), sorted(l.object_ids), l.note, l.mode === "off" ? l.reason : ""]);
 const working = (l: Line) => l.mode === "individual" || l.mode === "legal";
@@ -48,7 +48,8 @@ function toLines(d: ScheduleDay): Line[] {
   return order.map((id) => {
     const r = by.get(id), v = d.vehicles.find((x) => x.id === id)!;
     return { vehicle_id: id, plate: v.plate, driver_id: r?.driver_id ?? null, mode: r ? r.service : off.has(id) ? "off" : "none",
-      mahalla_ids: r?.mahalla_ids ?? [], object_ids: r?.object_ids ?? [], note: r?.mahallas ?? null, reason: off.get(id) ?? "" };
+      mahalla_ids: r?.mahalla_ids ?? [], object_ids: r?.object_ids ?? [], note: r?.mahallas ?? null, reason: off.get(id) ?? "",
+      driver_text: r?.driver_text ?? null, task: r?.task ?? null };
   });
 }
 
@@ -328,6 +329,8 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                       </Select>
                       {phone(l.driver_id) && <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "ui-monospace, monospace" }}>
                         {phone(l.driver_id)}</Typography>}
+                      {l.driver_id == null && l.driver_text && <Typography variant="caption" color="warning.main" component="div" data-driver-text>
+                        {t("sch_driver_text", { name: l.driver_text })}</Typography>}
                     </TableCell>
                     <TableCell>
                       {l.mode === "individual" ? <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" alignItems="center" data-mahallas>
@@ -340,6 +343,8 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                       </Stack>
                         : <Typography variant="body2" color="text.secondary" sx={{ pt: 0.5 }}>
                           {l.mode === "legal" ? t("sch_legal_no_mahalla") : "—"}</Typography>}
+                      {l.task && <Chip size="small" color="info" variant="outlined" sx={{ mt: 0.5, mr: 0.5, maxWidth: "100%" }} data-task
+                        label={t("sch_task", { name: l.task })} />}
                       {l.note && <Chip size="small" color="warning" variant="outlined" sx={{ mt: 0.5, maxWidth: "100%" }} data-note
                         label={t("sch_note", { text: l.note })} onDelete={ro ? undefined : () => set(l.vehicle_id, { note: null })} />}
                     </TableCell>
@@ -354,6 +359,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         </TableContainer>
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
           {!ro && <>{t("sch_changed_note")} </>}{t("gr_fact_hint")}</Typography>
+        {!!data.unlinked?.length && <UnlinkedBlock rows={data.unlinked} district={district} canAdd={!!data.can_edit} onLinked={load} />}
         {!!data.changes?.length && <Box sx={{ mt: 1.5 }} id="grafik-history">
           <Button size="small" onClick={() => setHist(!hist)} sx={{ fontWeight: 700 }}>{hist ? "▾" : "▸"} {t("gr_history", { n: data.changes.length })}</Button>
           {hist && <Stack spacing={1} sx={{ mt: 0.5 }}>{data.changes.map((c, i) => <Paper key={i} variant="outlined" sx={{ p: 1.25 }} data-change>
@@ -646,6 +652,16 @@ function SvodkaDialog({ district, title, onClose, onDone }: { district: number; 
       onDone(r.written.map((w) => w.day));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
+  const [added, setAdded] = useState<Set<string>>(new Set());
+  const addNoGps = async (plate: string) => {
+    setBusy(true);
+    try {
+      const r = await gpsApi.unmatchedAddVehicle(district, plate);
+      setAdded((x) => new Set(x).add(plate));
+      toast(t("svk_added_n", { plate: r.plate, n: r.linked }));
+      if (file) setPreview(await gpsApi.svodkaPreview(file, district));
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
   const anyExisting = preview?.days.some((d) => d.exists && pick.has(d.day));
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="md">
@@ -675,11 +691,20 @@ function SvodkaDialog({ district, title, onClose, onDone }: { district: number; 
                   <TableCell align="right"><Button size="small" onClick={() => setOpen(open === d.day ? null : d.day)}>{t("svk_details")}</Button></TableCell>
                 </TableRow>,
                 open === d.day && <TableRow key={`${d.day}-x`}><TableCell colSpan={5} sx={{ bgcolor: "action.hover" }}>
-                  {d.rows.map((r) => <Typography key={r.vehicle_id} variant="body2">
-                    <b style={{ fontFamily: "ui-monospace, monospace" }}>{r.plate}</b> · {t(`svc_${r.service}`)}
-                    {r.driver_name ? ` · ${r.driver_name}` : ""}{r.mahalla_names.length ? ` · ${r.mahalla_names.join(", ")}` : ""}
+                  {[...d.rows, ...d.unlinked].map((r) => <Typography key={r.vehicle_id ?? `u${r.raw_plate}`} variant="body2">
+                    <b style={{ fontFamily: "ui-monospace, monospace" }}>{r.plate ?? r.raw_plate}</b>
+                    {r.vehicle_id == null && <Box component="span" sx={{ color: "warning.main" }}> · {t("svk_not_found")}</Box>} · {t(`svc_${r.service}`)}
+                    {r.task ? ` · ${t("sch_task", { name: r.task })}` : ""}
+                    {r.driver_name ? ` · ${r.driver_name}` : r.driver_text ? ` · ${r.driver_text}?` : ""}{r.mahalla_names.length ? ` · ${r.mahalla_names.join(", ")}` : ""}
                     {r.mahallas && <Box component="span" sx={{ color: "warning.main" }}> · {t("sch_note", { text: r.mahallas })}</Box>}</Typography>)}
-                  {d.unknown_vehicles.length > 0 && <Alert severity="warning" sx={{ mt: 1 }}>{t("svk_unknown_vehicles")}: {d.unknown_vehicles.join(", ")}</Alert>}
+                  {d.unknown_vehicles.length > 0 && <Alert severity="warning" sx={{ mt: 1 }} data-svk-unknown>
+                    {t("svk_unknown_vehicles")}:
+                    <Stack spacing={0.5} sx={{ mt: 0.5 }}>{d.unknown_vehicles.map((p) => <Stack key={p} direction="row" spacing={1} alignItems="center">
+                      <b style={{ fontFamily: "ui-monospace, monospace" }}>{p}</b>
+                      <Button size="small" variant="outlined" disabled={busy || added.has(p)} onClick={() => addNoGps(p)} data-svk-add={p}>
+                        {added.has(p) ? t("svk_added") : t("svk_add_nogps")}</Button></Stack>)}</Stack>
+                  </Alert>}
+                  {d.letter_warnings?.length > 0 && <Alert severity="info" sx={{ mt: 1 }}>{d.letter_warnings.map((w) => <div key={w.texnika}>{w.text}</div>)}</Alert>}
                   {d.unmatched_mahallas.length > 0 && <Alert severity="warning" sx={{ mt: 1 }}>{t("svk_unmatched_mahallas")}: {d.unmatched_mahallas.join(", ")}</Alert>}
                   {d.unknown_drivers.length > 0 && <Alert severity="info" sx={{ mt: 1 }}>{t("svk_unknown_drivers")}: {d.unknown_drivers.join(", ")}</Alert>}
                 </TableCell></TableRow>,
@@ -698,5 +723,36 @@ function SvodkaDialog({ district, title, onClose, onDone }: { district: number; 
           {t("svk_apply", { n: pick.size })}</Button>
       </DialogActions>
     </Dialog>
+  );
+}
+
+
+/** Grafik: ТЕХ СВОДКА'dagi bog'lanmagan qatorlar (mashinasi CRM'da topilmagan) — saqlangan; «GPS'siz mashina sifatida qo'shish». */
+function UnlinkedBlock({ rows, district, canAdd, onLinked }: { rows: NonNullable<ScheduleDay["unlinked"]>; district: number; canAdd: boolean;
+  onLinked: () => void }) {
+  const { t, tErr } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const add = async (plate: string) => {
+    setBusy(true);
+    try {
+      const r = await gpsApi.unmatchedAddVehicle(district, plate);
+      toast(t("svk_added_n", { plate: r.plate, n: r.linked }));
+      onLinked();
+    } catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); } finally { setBusy(false); }
+  };
+  return (
+    <Paper variant="outlined" sx={{ p: 1.25, mt: 1.5, borderColor: "warning.main" }} id="grafik-unlinked">
+      <Typography variant="subtitle2">{t("sch_unlinked_title", { n: rows.length })}</Typography>
+      <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1 }}>{t("sch_unlinked_hint")}</Typography>
+      <Stack spacing={0.75}>{rows.map((r) => <Stack key={r.id} direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap"
+        data-unlinked={r.raw_plate}>
+        <Typography sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, color: "text.secondary" }}>{r.raw_plate}</Typography>
+        <Chip size="small" color="warning" label={t("svk_not_found")} />
+        <Typography variant="body2" color="text.secondary">{t(`svc_${r.service}`)}
+          {r.task ? ` · ${t("sch_task", { name: r.task })}` : ""}{r.driver_name ? ` · ${r.driver_name}` : r.driver_text ? ` · ${r.driver_text}?` : ""}
+          {r.mahalla_names.length ? ` · ${r.mahalla_names.join(", ")}` : ""}{r.mahallas ? ` · ${r.mahallas}` : ""}</Typography>
+        {canAdd && <Button size="small" variant="outlined" disabled={busy} onClick={() => add(r.raw_plate)}>{t("svk_add_nogps")}</Button>}
+      </Stack>)}</Stack>
+    </Paper>
   );
 }

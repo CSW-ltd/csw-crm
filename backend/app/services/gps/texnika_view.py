@@ -71,6 +71,14 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
         r, s = rows.get(v.id), sched.get(v.id)
         vals = json.loads(r.report) if r else {}
         went = bool(r and r.went)
+        if r is None and v.no_gps:  # GPS o'rnatilmagan (agent gps_siz): worker hisoblamagan kunlar ham — grafik / svodka bo'yicha
+            out.append({"vehicle_id": v.id, "plate": v.plate, "model": v.model, "computed": True, "went": s is not None,
+                        "has_gps": False, "error": None,
+                        "driver": drivers.get(s.driver_id) if s and s.driver_id else (s.driver_text if s else None),
+                        "mahallas": [names[i] for i in s.mahalla_ids if i in names] if s else [],
+                        "service": s.service if s else None, "task": s.task if s else None,
+                        "shift": None, "shift_ts": (None, None, False), "v": {}, "trip": None, "idle": None})
+            continue
         it = None
         if r is not None and not went:
             since, unknown, manual = idle[v.id]
@@ -79,7 +87,7 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
                     "has_gps": bool(r.has_gps) if r else None, "error": r.error if r else None,
                     "driver": drivers.get(s.driver_id) if s and s.driver_id else None,
                     "mahallas": [names[i] for i in s.mahalla_ids if i in names] if s else [],
-                    "service": s.service if s else None,
+                    "service": s.service if s else None, "task": s.task if s else None,
                     "shift": {"start": _clock(r.shift_start, day), "end": None if r.shift_open else _clock(r.shift_end, day),
                               "open": r.shift_open} if r and r.shift_start else None,
                     "shift_ts": (_epoch(r.shift_start), _epoch(r.shift_end), r.shift_open) if r and r.shift_start else (None, None, False),

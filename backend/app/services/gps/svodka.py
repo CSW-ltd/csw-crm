@@ -6,7 +6,10 @@ Format (Windows agentdagi o'qish qoidalari bilan bir xil):
 - «Йўналиш» — mahallalar («... МФЙ, ... МФЙ»); «Юридик» — yuridik xizmat; «Наряд», «Захира», «Таъмир» — mahalla emas.
 
 Moslash: mashina — davlat raqami; mahalla — mfy_key + o'xshashlik (raqamli mahallalar adashmaydi); haydovchi — ism.
-Topilmagan mahalla nomlari qator izohida qoladi (keyin qo'lda tanlanadi); topilmagan mashina — qator o'tkaziladi.
+Topilmagan mahalla nomlari qator izohida qoladi (keyin qo'lda tanlanadi). Qator hech qachon tashlanmaydi (agentdagidek):
+mashinasi CRM'da topilmasa — `work_schedule_unmatched`ga (raqam matni, biriktirish, haydovchi), mashina qo'shilganda bog'lanadi
+(`services/gps/unmatched.py`); haydovchi topilmasa — ismi `driver_text`da. «Наряд», «Захира» kabi maxsus ish — `task`
+(prefikslar — qamrov sozlamalarida `special_prefixes`).
 Bazaga faqat `apply` yozadi; `analyze` — dry-run. Fayl ikkala bosqichda qayta yuboriladi (serverda saqlanmaydi)."""
 import io
 import re
@@ -18,10 +21,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import invalid
-from app.models import User, Vehicle, WorkSchedule
+from app.models import User, Vehicle, WorkSchedule, WorkScheduleUnmatched
 from app.models.enums import Role
 from app.services import schedule
-from app.services.gps.names import match_person, match_plate, mfy_key, plate_key, resolve_mfy, split_mfy_names
+from app.services.gps import cov_settings
+from app.services.gps.names import match_person, match_plate, mfy_key, plate_key, resolve_mfy, special_task, split_mfy_names
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_EMPTY_ROWS = 30
@@ -111,31 +115,38 @@ async def _context(db: AsyncSession, district_id: int) -> dict:
     keys: dict[str, int] = {}
     for i, n in names.items():
         keys.setdefault(mfy_key(n), i)
-    return {"vehicles": vehicles, "gps_names": gps_names, "drivers": drivers, "names": names, "keys": keys}
+    return {"vehicles": vehicles, "gps_names": gps_names, "drivers": drivers, "names": names, "keys": keys,
+            "prefixes": cov_settings.prefixes(await cov_settings.get(db))}
 
 
 def _plan_day(ctx: dict, raw: list[RawRow]) -> dict:
-    """Bir kun: CRM jadval qatorlari + topilmaganlar. Mashina/haydovchi kuniga bir marta (birinchisi olinadi)."""
-    rows, unknown_vehicles, unknown_drivers, unmatched, letters = [], [], [], [], []
+    """Bir kun: CRM jadval qatorlari (rows) + mashinasi topilmagan, lekin saqlanadigan qatorlar (unlinked).
+    Haydovchi kuniga bir marta (birinchisi olinadi); topilmagan haydovchi ismi qatorda qoladi."""
+    rows, unlinked, unknown_vehicles, unknown_drivers, unmatched, letters = [], [], [], [], [], []
     seen_d: set[int] = set()
-    merged: dict[int, RawRow] = {}  # bir mashina turli yozuvda bir necha qatorda — birlashtiriladi
+    merged: dict[object, RawRow] = {}  # bir mashina turli yozuvda bir necha qatorda — birlashtiriladi
     for r in raw:
         w: list[str] = []
         vid = match_plate(ctx["vehicles"], r.texnika, w, ctx.get("gps_names"))
         if vid is None:
-            unknown_vehicles.append(r.texnika)  # xato emas — qolgan mashinalar yoziladi, ogohlantirish saqlanadi
-            continue
-        if w:
-            letters.append({"texnika": r.texnika, "vehicle_id": vid, "text": w[0]})
-        m = merged.setdefault(vid, RawRow(texnika=r.texnika))
+            key: object = ("?", plate_key(r.texnika))
+            if key not in merged:
+                unknown_vehicles.append(r.texnika)  # xato emas — qator saqlanadi (bog'lanmagan), ogohlantirish yoziladi
+        else:
+            key = vid
+            if w:
+                letters.append({"texnika": r.texnika, "vehicle_id": vid, "text": w[0]})
+        m = merged.setdefault(key, RawRow(texnika=r.texnika))
         m.yonalish += [y for y in r.yonalish if y not in m.yonalish]
         m.haydovchi = m.haydovchi or r.haydovchi
-    for vid, r in merged.items():
+    pre = ctx.get("prefixes")
+    for key, r in merged.items():
         text = ", ".join(r.yonalish)
         found, rest = [], []
-        for nm in split_mfy_names(text):
+        for nm in split_mfy_names(text, pre):
             k = resolve_mfy(ctx["keys"], nm)
             (found if k else rest).append(ctx["keys"][k] if k else nm)
+        task = special_task(r.yonalish, pre)
         legal = not found and any(w in mfy_key(y) for y in r.yonalish for w in LEGAL_WORDS)
         did = match_person(ctx["drivers"], r.haydovchi) if r.haydovchi else None
         if did is not None and did in seen_d:
@@ -146,12 +157,16 @@ def _plan_day(ctx: dict, raw: list[RawRow]) -> dict:
             unknown_drivers.append(r.haydovchi)
         unmatched += rest
         ids = list(dict.fromkeys(found))
-        rows.append({"vehicle_id": vid, "plate": ctx["vehicles"][vid], "texnika": r.texnika,
-                     "driver_id": did, "driver_name": ctx["drivers"].get(did), "driver_text": r.haydovchi or None,
-                     "service": "legal" if legal or not (ids or rest) else "individual",
-                     "mahalla_ids": ids, "mahalla_names": [ctx["names"][i] for i in ids],
-                     "mahallas": ", ".join(rest)[:500] or None})
-    return {"rows": rows, "unknown_vehicles": unknown_vehicles, "unknown_drivers": unknown_drivers,
+        row = {"texnika": r.texnika, "driver_id": did, "driver_name": ctx["drivers"].get(did),
+               "driver_text": r.haydovchi if did is None and r.haydovchi else None,
+               "service": "legal" if legal or not (ids or rest) else "individual", "task": task,
+               "mahalla_ids": ids, "mahalla_names": [ctx["names"][i] for i in ids], "mahallas": ", ".join(rest)[:500] or None}
+        if isinstance(key, tuple):
+            unlinked.append({"vehicle_id": None, "plate": None, "raw_plate": r.texnika.strip()[:40], "plate_key": key[1][:40],
+                             "not_found": True, **row})
+        else:
+            rows.append({"vehicle_id": key, "plate": ctx["vehicles"][key], **row})
+    return {"rows": rows, "unlinked": unlinked, "unknown_vehicles": unknown_vehicles, "unknown_drivers": unknown_drivers,
             "unmatched_mahallas": list(dict.fromkeys(unmatched)), "letter_warnings": letters}
 
 
@@ -179,12 +194,30 @@ async def _warn(db: AsyncSession, district_id: int, day: date, p: dict) -> int:
     return n
 
 
+async def _existing(db: AsyncSession, district_id: int, days: list[date]) -> set[date]:
+    out = set((await db.execute(select(WorkSchedule.day).where(WorkSchedule.district_id == district_id,
+                                                               WorkSchedule.day.in_(days)))).scalars())
+    return out | set((await db.execute(select(WorkScheduleUnmatched.day).where(
+        WorkScheduleUnmatched.district_id == district_id, WorkScheduleUnmatched.day.in_(days)))).scalars())
+
+
+async def save_unlinked(db: AsyncSession, actor: User | None, district_id: int, day: date, items: list[dict]) -> None:
+    """Kunning bog'lanmagan qatorlari to'liq almashtiriladi (svodka qayta import qilinganda)."""
+    from sqlalchemy import delete
+    await db.execute(delete(WorkScheduleUnmatched).where(WorkScheduleUnmatched.district_id == district_id,
+                                                         WorkScheduleUnmatched.day == day))
+    for x in items:
+        db.add(WorkScheduleUnmatched(day=day, district_id=district_id, raw_plate=x["raw_plate"], plate_key=x["plate_key"],
+                                     driver_id=x["driver_id"], driver_text=(x["driver_text"] or "")[:150] or None,
+                                     service=x["service"], mahalla_ids=",".join(map(str, x["mahalla_ids"])) or None,
+                                     mahallas=x["mahallas"], task=x["task"], created_by_id=actor.id if actor else None))
+
+
 async def analyze(db: AsyncSession, district_id: int, content: bytes) -> dict:
     """Dry-run: fayldagi har kun bo'yicha natija; CRM'da shu kunga jadval bormi (almashtirish belgisi kerak)."""
     data = read(content)
     ctx = await _context(db, district_id)
-    existing = set((await db.execute(select(WorkSchedule.day).where(WorkSchedule.district_id == district_id,
-                                                                    WorkSchedule.day.in_(list(data))))).scalars())
+    existing = await _existing(db, district_id, list(data))
     days = []
     for day in sorted(data):
         p = _plan_day(ctx, data[day])
@@ -200,8 +233,7 @@ async def apply(db: AsyncSession, actor: User, district_id: int, content: bytes,
     want = [d for d in dict.fromkeys(days) if d in data]
     if not want:
         raise invalid("svodka_no_days", "Import uchun kun tanlanmagan")
-    existing = set((await db.execute(select(WorkSchedule.day).where(WorkSchedule.district_id == district_id,
-                                                                    WorkSchedule.day.in_(want)))).scalars())
+    existing = await _existing(db, district_id, want)
     written, skipped = [], []
     for day in sorted(want):
         if day in existing and not replace:
@@ -209,9 +241,10 @@ async def apply(db: AsyncSession, actor: User, district_id: int, content: bytes,
             continue
         p = _plan_day(ctx, data[day])
         await schedule.save_day(db, actor, district_id, day, [
-            {k: r[k] for k in ("vehicle_id", "driver_id", "service", "mahalla_ids", "mahallas")} for r in p["rows"]],
-            change_reason=reason)
+            {k: r[k] for k in ("vehicle_id", "driver_id", "service", "mahalla_ids", "mahallas", "driver_text", "task")}
+            for r in p["rows"]], change_reason=reason)
+        await save_unlinked(db, actor, district_id, day, p["unlinked"])
         warned = await _warn(db, district_id, day, p)
-        written.append({"day": day.isoformat(), "rows": len(p["rows"]), "warnings": warned})
+        written.append({"day": day.isoformat(), "rows": len(p["rows"]), "unlinked": len(p["unlinked"]), "warnings": warned})
     await db.commit()
     return {"written": written, "skipped_existing": skipped}

@@ -37,7 +37,8 @@ def row_out(r: WorkSchedule, names: dict[int, str] | None = None) -> dict:
     mahalla_names — tanlanganlar nomi (names berilsa), tashqi integratsiya va ko'rinish uchun."""
     out = {"id": r.id, "day": r.day, "district_id": r.district_id, "vehicle_id": r.vehicle_id, "plate": r.vehicle.plate,
            "model": r.vehicle.model, "driver_id": r.driver_id, "driver_name": r.driver.full_name if r.driver else None,
-           "service": r.service, "mahalla_ids": r.mahalla_ids, "mahallas": r.mahallas, "object_ids": r.object_ids}
+           "service": r.service, "mahalla_ids": r.mahalla_ids, "mahallas": r.mahallas, "object_ids": r.object_ids,
+           "driver_text": r.driver_text if r.driver_id is None else None, "task": r.task}
     if names is not None:
         out["mahalla_names"] = [names[i] for i in r.mahalla_ids if i in names]
     return out
@@ -229,6 +230,7 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
         prepared.append((r, ids, note))
     old_rows = await day_rows(db, district_id, day)
     old_objs = {w.vehicle_id: w.object_ids for w in old_rows}
+    old_extra = {w.vehicle_id: (w.driver_text, w.task) for w in old_rows}  # UI yubormaydi — svodkadagi matn saqlanadi
     objs = {o.id for o in await object_list(db, district_id)}
     final = []
     for r, ids, note in prepared:
@@ -261,8 +263,12 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
     for vid, why_off in off_rows:
         db.add(VehicleDayOff(day=day, district_id=district_id, vehicle_id=vid, reason=why_off, created_by_id=actor_id))
     for r, ids, note, oids in final:
+        dt0, task0 = old_extra.get(r["vehicle_id"], (None, None))
+        dtext = (r["driver_text"] if "driver_text" in r else dt0) if r.get("driver_id") is None else None
+        task = r["task"] if "task" in r else task0
         db.add(WorkSchedule(day=day, district_id=district_id, vehicle_id=r["vehicle_id"], driver_id=r.get("driver_id"),
                             service=r.get("service", "legal"), mahallas=note, created_by_id=actor_id,
+                            driver_text=(dtext or "").strip()[:150] or None, task=(task or "").strip()[:40] or None,
                             mahalla_rows=[WorkScheduleMahalla(mahalla_id=i) for i in ids],
                             object_rows=[WorkScheduleObject(object_id=i) for i in oids]))
     if summary:
@@ -281,7 +287,7 @@ async def copy_day(db: AsyncSession, actor: User, district_id: int, day: date, f
     objs = {o.id for o in await object_list(db, district_id)}
     off = [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await day_off(db, district_id, from_day)]
     return await save_day(db, actor, district_id, day, off=off, change_reason=change_reason, rows=[
-        {"vehicle_id": r.vehicle_id, "driver_id": r.driver_id, "service": r.service, "mahallas": r.mahallas,
+        {"vehicle_id": r.vehicle_id, "driver_id": r.driver_id, "service": r.service, "mahallas": r.mahallas, "task": r.task,
          "mahalla_ids": [i for i in r.mahalla_ids if i in names], "object_ids": [i for i in r.object_ids if i in objs]}
         for r in src if r.vehicle.is_active])
 

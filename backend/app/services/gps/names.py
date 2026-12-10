@@ -63,10 +63,30 @@ def mfy_key(s) -> str:
     return re.sub(r"[^А-Я]", "", s) + (str(int(m.group(1))) if m else "")
 
 
-def is_mfy_name(s) -> bool:
-    """«Наряд», «Тунги навбатчи», «Юридик», «Захира», «Таъмир» — mahalla emas."""
+def prefix_key(s) -> str:
+    """Maxsus topshiriq prefiksi (sozlamada, «Наряд» / «NARYA») → mfy_key bilan solishtiriladigan ko'rinish («НАРЯД»)."""
+    return re.sub(r"[^А-Я]", "", lat2cyr(s).upper().translate(UZ))
+
+
+def is_mfy_name(s, prefixes: tuple[str, ...] | None = None) -> bool:
+    """«Наряд», «Тунги навбатчи», «Юридик», «Захира», «Таъмир» — mahalla emas (prefikslar — sozlamadan, standart NOT_MFY)."""
     k = mfy_key(s)
-    return bool(k) and not k.startswith(NOT_MFY)
+    return bool(k) and not k.startswith(prefixes or NOT_MFY)
+
+
+def _parts(text) -> list[str]:
+    txt = re.sub(r"(МФЙ|мфй|Мфй|MFY)", r"\1\n", str(text or ""))
+    return [s.strip() for s in re.split(r"[\n;,+/]| ва |\s{3,}", txt) if s.strip()]
+
+
+def special_task(texts, prefixes: tuple[str, ...] | None = None) -> str | None:
+    """«Йўналиш»dagi maxsus ish («Наряд», «Нарят», «Тунги навбатчи», «Захира»...) — birinchisi, asl yozuvida (≤40)."""
+    for t in texts:
+        for s in _parts(t):
+            k = mfy_key(s)
+            if k and k.startswith(prefixes or NOT_MFY):
+                return re.sub(r"\s+", " ", s)[:40]
+    return None
 
 
 def _match_unit(units: dict[int, str], plate: str, warn: list | None = None) -> int | None:
@@ -102,11 +122,10 @@ def match_unit(units: dict[int, str], plate: str, warn: list | None = None) -> i
     return uid
 
 
-def split_mfy_names(text) -> list[str]:
+def split_mfy_names(text, prefixes: tuple[str, ...] | None = None) -> list[str]:
     """ТЕХ СВОДКА «Йўналиш» katagi / jadval izohi → mahalla nomlari (agentdagidek: har «МФЙ»dan keyin, «,», «;», «+», «/», « ва »).
-    «Наряд», «Юридик», «Захира» kabi so'zlar tashlab ketiladi."""
-    txt = re.sub(r"(МФЙ|мфй|Мфй|MFY)", r"\1\n", str(text or ""))
-    return [s.strip() for s in re.split(r"[\n;,+/]| ва |\s{3,}", txt) if is_mfy_name(s)]
+    «Наряд», «Юридик», «Захира» kabi so'zlar (maxsus topshiriq prefikslari) tashlab ketiladi."""
+    return [s for s in _parts(text) if is_mfy_name(s, prefixes)]
 
 
 def resolve_mfy(keys, name) -> str | None:

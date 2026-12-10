@@ -6,11 +6,12 @@ import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { CoverageSettings } from "@/types";
 
-type Form = Omit<CoverageSettings, "checkpoints"> & { checkpoints: string };
+type Form = Omit<CoverageSettings, "checkpoints" | "special_prefixes"> & { checkpoints: string; special_prefixes: string };
 /** Windows agentidagi qiymatlar (backend cov_settings.DEFAULTS bilan bir xil). */
 const DEFAULTS: CoverageSettings = { vmax: 15, checkpoints: ["09:00", "10:00", "12:00", "15:00", "18:00"], workday: "07:00-18:00",
   gap_s: 600, visit_min_s: 120, visit_day: "05:00", final_at: "10:05", tex_min_km: 1, tex_hours: "06:05-18:05",
-  alert_out_min: 60, alert_nogps_min: 30, alert_entry: "09:00", alert_same: true };
+  alert_out_min: 60, alert_nogps_min: 30, alert_entry: "09:00", alert_same: true,
+  special_prefixes: ["НАРЯ", "ТУНГИ", "ЮРИДИК", "ЗАХИРА", "РЕМОНТ", "ТАМИР", "ШАРТНОМА", "ХИЗМАТ"] };
 
 /** Qamrov sozlamalari (GPS PR-E): standart qiymatlar — Windows agentidagidek. O'zgarish keyingi 5 daqiqalik hisobdan amal qiladi. */
 export function CoverageSettingsCard() {
@@ -18,7 +19,8 @@ export function CoverageSettingsCard() {
   const [f, setF] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
-  const fill = (s: CoverageSettings) => setF({ ...s, checkpoints: s.checkpoints.join(", ") });
+  const fill = (s: CoverageSettings) => setF({ ...s, checkpoints: s.checkpoints.join(", "),
+    special_prefixes: (s.special_prefixes ?? DEFAULTS.special_prefixes ?? []).join(", ") });
   useEffect(() => { dispatchApi.coverageSettings().then(fill).catch(fail); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   if (!f) return null;
   const save = async () => {
@@ -26,7 +28,8 @@ export function CoverageSettingsCard() {
     try {
       fill(await dispatchApi.saveCoverageSettings({ ...f, vmax: Number(f.vmax), gap_s: Number(f.gap_s),
         visit_min_s: Number(f.visit_min_s), tex_min_km: Number(f.tex_min_km), alert_out_min: Number(f.alert_out_min),
-        alert_nogps_min: Number(f.alert_nogps_min), checkpoints: f.checkpoints.split(",").map((x) => x.trim()).filter(Boolean) }));
+        alert_nogps_min: Number(f.alert_nogps_min), checkpoints: f.checkpoints.split(",").map((x) => x.trim()).filter(Boolean),
+        special_prefixes: f.special_prefixes.split(",").map((x) => x.trim()).filter(Boolean) }));
       toast(t("saved"));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
@@ -58,6 +61,8 @@ export function CoverageSettingsCard() {
         <FormControlLabel sx={{ mt: 0.5 }} label={t("covs_alert_same")} control={<Switch id="cov-alert_same" checked={!!f.alert_same}
           onChange={(e) => setF({ ...f, alert_same: e.target.checked })} />} />
       </Stack>
+      <Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>{t("covs_special_title")}</Typography>
+      {field("special_prefixes", t("covs_special"), t("covs_special_hint"), 640, false)}
       <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
         <Button variant="contained" disableElevation onClick={save} disabled={busy} id="cov-save">{t("save")}</Button>
         <Button onClick={() => fill(DEFAULTS)} disabled={busy} id="cov-defaults">{t("covs_defaults")}</Button>

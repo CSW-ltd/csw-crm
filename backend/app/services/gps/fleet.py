@@ -92,4 +92,7 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
             lk.vehicle_id, lk.ext_name = vid, nm
             st["vehicles_linked"] += 1
     st["plate_conflicts"] = st["plate_conflicts"][:20]
+    if st["vehicles_created"] or st["vehicles_reactivated"]:  # ТЕХ СВОДКА'dagi bog'lanmagan qatorlar — yangi mashinaga
+        from app.services.gps import unmatched
+        st["schedule_linked"] = await unmatched.link(db, district_id)
     return st

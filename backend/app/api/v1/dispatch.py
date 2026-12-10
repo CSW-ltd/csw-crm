@@ -96,6 +96,7 @@ class CoverageSettingsIn(BaseModel):
     alert_nogps_min: int | None = None
     alert_entry: str | None = Field(default=None, max_length=5)
     alert_same: bool | None = None
+    special_prefixes: list[str] | None = Field(default=None, max_length=40)
 
 
 @router.get("/coverage-settings")

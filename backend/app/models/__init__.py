@@ -553,6 +553,8 @@ class WorkSchedule(TimestampMixin, Base):
     driver_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     service: Mapped[str] = mapped_column(String(12), default="legal")  # "legal" | "individual"
     mahallas: Mapped[str | None] = mapped_column(String(500))  # izoh: ro'yxatda topilmagan mahalla nomlari / erkin matn (PR-D)
+    driver_text: Mapped[str | None] = mapped_column(String(150))  # ТЕХ СВОДКА'dagi haydovchi ismi — CRM'da topilmagan bo'lsa
+    task: Mapped[str | None] = mapped_column(String(40))  # maxsus topshiriq («Наряд», «Захира») — mahalla emas
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     vehicle: Mapped[Vehicle] = relationship()
     driver: Mapped[User | None] = relationship(foreign_keys=[driver_id])
@@ -581,6 +583,31 @@ class WorkScheduleObject(Base):
     __tablename__ = "work_schedule_objects"
     work_schedule_id: Mapped[int] = mapped_column(ForeignKey("work_schedule.id", ondelete="CASCADE"), primary_key=True)
     object_id: Mapped[int] = mapped_column(ForeignKey("gps_objects.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class WorkScheduleUnmatched(Base):
+    """ТЕХ СВОДКА qatori, mashinasi CRM'da topilmagan (agentdagidek qator tashlanmaydi): biriktirish, haydovchi, maxsus ish
+    saqlanadi; mashina qo'shilganda (GPS'siz yoki SmartGPS sinxroni) plate_key bo'yicha work_schedule'ga ko'chadi.
+    Qamrov / texnika hisobiga kirmaydi — faqat ko'rinish va bog'lash uchun."""
+    __tablename__ = "work_schedule_unmatched"
+    __table_args__ = (UniqueConstraint("district_id", "day", "plate_key", name="uq_ws_unmatched"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    raw_plate: Mapped[str] = mapped_column(String(40))
+    plate_key: Mapped[str] = mapped_column(String(40))
+    driver_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    driver_text: Mapped[str | None] = mapped_column(String(150))
+    service: Mapped[str] = mapped_column(String(12), default="legal")
+    mahalla_ids: Mapped[str | None] = mapped_column(String(1000))  # vergul bilan
+    mahallas: Mapped[str | None] = mapped_column(String(500))
+    task: Mapped[str | None] = mapped_column(String(40))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    @property
+    def ids(self) -> list[int]:
+        return [int(x) for x in (self.mahalla_ids or "").split(",") if x.strip().isdigit()]
 
 
 class VehicleDayOff(Base):
@@ -1172,7 +1199,7 @@ class RegistryEntity(Base):
 __all__ = [
     "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "ContractTemplate", "DidoxAccount", "ContractTemplateVersion", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehicleDayOff", "ScheduleChange", "RoleJournal", "RoleClosure", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "WorkScheduleUnmatched", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehicleDayOff", "ScheduleChange", "RoleJournal", "RoleClosure", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
     "RegistryBatch", "RegistryEntity",
 ]
 

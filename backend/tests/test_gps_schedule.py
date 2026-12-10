@@ -107,7 +107,7 @@ async def test_svodka_import(world, client_factory, mahallas):
     r = await gps.post("/api/v1/gps/schedule/import/apply", files=files(), data={"days": str(D1)})
     assert r.json() == {"written": [], "skipped_existing": [D1.isoformat()]}
     r = await gps.post("/api/v1/gps/schedule/import/apply", files=files(), data={"days": str(D1), "replace": "true"})
-    assert r.json()["written"] == [{"day": D1.isoformat(), "rows": 2, "warnings": 0}]  # «99 999 ZZZ» ogohlantirishi birinchi importda yozilgan
+    assert r.json()["written"] == [{"day": D1.isoformat(), "rows": 2, "unlinked": 1, "warnings": 0}]  # «99 999 ZZZ» ogohlantirishi birinchi importda yozilgan
     key = lambda rs: sorted((x["plate"], x["service"], x["driver_id"], tuple(x["mahalla_ids"]), x["mahallas"]) for x in rs)  # noqa: E731
     assert key((await gps.get("/api/v1/gps/schedule", params={"day": D1.isoformat()})).json()["rows"]) == key(sch)
 

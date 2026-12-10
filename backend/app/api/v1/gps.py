@@ -141,7 +141,9 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
     drivers = (await db.execute(select(U).where(U.role == Role.driver, U.district_id == d, U.is_active).order_by(U.full_name))).scalars()
     names = await schedule.mahalla_map(db, d)
     closed_reason = await closures.reason_if_closed(db, user, "gps_schedule_edit", d)
+    from app.services.gps import unmatched
     return {"day": day, "district_id": d, "rows": [schedule.row_out(r, names) for r in await schedule.day_rows(db, d, day)],
+            "unlinked": await unmatched.day_items(db, d, day),
             "can_edit": user.role == Role.gps and not closed_reason, "closed_reason": closed_reason,  # R2b: rahbar yopgan bo'lsa
             "locked": await schedule.is_locked(db, d, day), "changes": await schedule.changes(db, d, day),
             "off": [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await schedule.day_off(db, d, day)],
@@ -179,6 +181,20 @@ async def schedule_week(from_: date = Query(..., alias="from"), district_id: int
     """W3a: Grafik hafta lentasi (Du–Ya) — jadval / «Chiqmaydi» soni, kunlik MFY qamrovi %."""
     d = _district(user, district_id)
     return await grafik.week(db, d, from_ - timedelta(days=from_.weekday()))
+
+
+class UnmatchedLinkIn(BaseModel):
+    raw_plate: str = Field(min_length=2, max_length=40)
+    model: str | None = Field(default=None, max_length=80)
+
+
+@router.post("/schedule/unmatched/add-vehicle")
+async def unmatched_add_vehicle(body: UnmatchedLinkIn, district_id: int | None = Query(None), user: User = Gps,
+                                db: AsyncSession = DB) -> dict:
+    """ТЕХ СВОДКА'da topilmagan raqam → GPS'siz mashina (yoki shu raqamli mavjud mashina); tumandagi barcha bog'lanmagan
+    qatorlar (o'tgan kunlar ham) shu mashinaga bog'lanadi."""
+    from app.services.gps import unmatched
+    return await unmatched.add_and_link(db, user, _district(user, district_id), body.raw_plate, body.model)
 
 
 # --- mahalla guruhlari (PR-E1): GPS xodimi tuzgan to'plamlar ---

@@ -268,11 +268,15 @@ export interface ScheduleRow { id?: number; vehicle_id: number; plate?: string; 
   driver_name?: string | null; service: Service;
   /** izoh: ro'yxatda topilmagan nomlar / erkin matn */ mahallas: string | null;
   mahalla_ids: number[]; mahalla_names?: string[];
-  /** МСП / konteynerlar (PR-E1) */ object_ids: number[] }
+  /** МСП / konteynerlar (PR-E1) */ object_ids: number[];
+  /** ТЕХ СВОДКА: CRM'da topilmagan haydovchi ismi; maxsus topshiriq («Наряд») */ driver_text?: string | null; task?: string | null }
+/** ТЕХ СВОДКА qatori, mashinasi CRM'da topilmagan — saqlangan, bog'lanmagan */
+export interface UnlinkedRow { id: number; raw_plate: string; not_found: true; service: Service; task: string | null; driver_id: number | null;
+  driver_name: string | null; driver_text: string | null; mahalla_ids: number[]; mahalla_names: string[]; mahallas: string | null }
 export type GpsObjectKind = "msp" | "kon";
 export interface GpsObjectItem { id: number; kind: GpsObjectKind; name: string; group: string; mahalla_id: number | null }
 export interface MahallaGroup { id: number; name: string; mahalla_ids: number[] }
-export interface ScheduleDay { day: string; district_id: number; rows: ScheduleRow[]; mahallas: { id: number; name: string }[];
+export interface ScheduleDay { day: string; district_id: number; rows: ScheduleRow[]; unlinked?: UnlinkedRow[]; mahallas: { id: number; name: string }[];
   mahalla_groups: MahallaGroup[]; objects: GpsObjectItem[];
   vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[];
   /** W3a Grafik: tahrir — faqat GPS xodimi; «Chiqmaydi» (sabab bilan); «Kecha fakt» — mashina id → kechagi ko'rsatkich */
@@ -517,10 +521,11 @@ export interface VehicleTrackDay { vehicle_id: number; plate: string; day: strin
 export interface PositionsEvent { district_id: number; items: (LivePosition & { vehicle_id: number })[] }
 
 // --- ТЕХ СВОДКА importi (GPS PR-D) ---
-export interface SvodkaRow { vehicle_id: number; plate: string; texnika: string; driver_id: number | null; driver_name: string | null;
-  driver_text: string | null; service: Service; mahalla_ids: number[]; mahalla_names: string[]; mahallas: string | null }
-export interface SvodkaDay { day: string; exists: boolean; rows: SvodkaRow[]; unknown_vehicles: string[]; unknown_drivers: string[];
-  unmatched_mahallas: string[] }
+export interface SvodkaRow { vehicle_id: number | null; plate: string | null; raw_plate?: string; texnika: string; driver_id: number | null;
+  driver_name: string | null; driver_text: string | null; service: Service; task: string | null; mahalla_ids: number[]; mahalla_names: string[];
+  mahallas: string | null }
+export interface SvodkaDay { day: string; exists: boolean; rows: SvodkaRow[]; unlinked: SvodkaRow[]; unknown_vehicles: string[];
+  unknown_drivers: string[]; unmatched_mahallas: string[]; letter_warnings: { texnika: string; vehicle_id: number; text: string }[] }
 export interface SvodkaPreview { district_id: number; days: SvodkaDay[] }
 
 // --- GPS PR-E: MFY qamrovi va МСП/konteyner holati ---
@@ -549,7 +554,7 @@ export interface ObjectsStatusData { day: string; district_id: number; final: bo
   rule: { min_s: number; day_start: string }; kinds: Record<GpsObjectKind, ObjectKindData> }
 export interface CoverageSettings { vmax: number; checkpoints: string[]; workday: string; gap_s: number; visit_min_s: number; visit_day: string;
   final_at: string; tex_min_km: number; tex_hours: string; alert_out_min: number; alert_nogps_min: number; alert_entry: string;
-  alert_same: boolean }
+  alert_same: boolean; special_prefixes?: string[] }
 
 // --- W4: «GPS nazorat — bugun» ---
 export type TodayCellSt = "ok" | "same" | "no_entry" | "wait";

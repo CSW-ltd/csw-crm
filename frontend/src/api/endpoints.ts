@@ -116,6 +116,10 @@ export const gpsApi = {
     const fd = new FormData(); fd.append("file", file);
     return api.post<SvodkaPreview>("/gps/schedule/import/preview", fd, { params: { district_id }, timeout: 120_000 }).then((r) => r.data);
   },
+  /** ТЕХ СВОДКА'da topilmagan raqam → GPS'siz mashina; tumandagi bog'lanmagan qatorlar (o'tgan kunlar ham) bog'lanadi */
+  unmatchedAddVehicle: (district_id: number, raw_plate: string) =>
+    api.post<{ vehicle_id: number; plate: string; created: boolean; linked: number }>("/gps/schedule/unmatched/add-vehicle",
+      { raw_plate }, { params: { district_id } }).then((r) => r.data),
   svodkaApply: (file: File, days: string[], replace: boolean, district_id: number, reason?: string) => {
     const fd = new FormData(); fd.append("file", file); fd.append("days", days.join(",")); fd.append("replace", String(replace));
     if (reason) fd.append("reason", reason);
