@@ -2819,6 +2819,10 @@ export const MESSAGES = {
   mv_st_inactive: ["Faolsiz", "Неактивна", "Inactive"],
   mv_manual_add: ["Qo'lda qo'shish (zaxira)", "Добавить вручную (резерв)", "Add manually (fallback)"],
   fn_gps_vehicles: ["Mening mashinalarim", "Мои машины", "My vehicles"],
+  gpsc_mahallas: ["mahalla {m} (yangi {n}) · tayoqchasiz {s} · chegarasiz {b}", "махалля {m} (новых {n}) · без палочек {s} · без границы {b}",
+    "mahallas {m} (new {n}) · no sticks {s} · no boundary {b}"],
+  gpsc_fleet: ["obyektlar {u} · yangi mashina {c} · faolsizlangan {d}", "объектов {u} · новых машин {c} · деактивировано {d}",
+    "units {u} · new vehicles {c} · deactivated {d}"],
   // backend xato kodlari
   err_single_template: ["Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi", "Шаблон единый по республике — шаблон области не создаётся", "Template is nationwide — regional templates are not created"],
   err_template_archived: ["Arxivdagi shablon tahrirlanmaydi", "Шаблон в архиве не редактируется", "Archived template cannot be edited"],

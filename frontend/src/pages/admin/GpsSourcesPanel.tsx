@@ -133,6 +133,9 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
               {s.last_stats && <Typography variant="caption" display="block" color="text.secondary">
                 {t("gpsc_stats", { z: s.zones, n: s.last_stats.zones_new, c: s.last_stats.zones_changed, d: s.last_stats.zones_deactivated,
                   g: s.groups, v: s.vehicles_linked })}</Typography>}
+              {s.last_stats?.mahallas !== undefined && <Typography variant="caption" display="block" color="text.secondary" data-mahallas>
+                {t("gpsc_mahallas", { m: s.last_stats.mahallas, n: s.last_stats.mahallas_created ?? 0, s: s.last_stats.mahallas_no_sticks ?? 0,
+                  b: s.last_stats.mahallas_no_boundary ?? 0 })}</Typography>}
               {(s.templates.msp || s.templates.kon) && <Typography variant="caption" display="block" color="text.secondary" data-objects>
                 {t("gpsc_objects", { m: s.objects.msp, k: s.objects.kon })}</Typography>}
               {s.last_error && <Typography variant="caption" display="block" color="error">{s.last_error}</Typography>}
@@ -232,6 +235,11 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
             <TableCell>{r.ok && r.stats
               ? <>{t("gpsc_stats", { z: r.stats.zones, n: r.stats.zones_new, c: r.stats.zones_changed, d: r.stats.zones_deactivated, g: r.stats.groups,
                 v: r.stats.vehicles_linked })}
+                {r.stats.mahallas !== undefined && <Typography variant="caption" display="block" color="text.secondary">
+                  {t("gpsc_mahallas", { m: r.stats.mahallas, n: r.stats.mahallas_created ?? 0, s: r.stats.mahallas_no_sticks ?? 0,
+                    b: r.stats.mahallas_no_boundary ?? 0 })}</Typography>}
+                <Typography variant="caption" display="block" color="text.secondary">
+                  {t("gpsc_fleet", { u: r.stats.units ?? 0, c: r.stats.vehicles_created ?? 0, d: r.stats.vehicles_deactivated ?? 0 })}</Typography>
                 {(r.stats.msp_total !== undefined || r.stats.kon_total !== undefined) && <Typography variant="caption" display="block" color="text.secondary">
                   {t("gpsc_objects_log", { m: r.stats.msp_total ?? 0, mg: r.stats.msp_groups ?? 0, k: r.stats.kon_total ?? 0, kg: r.stats.kon_groups ?? 0 })}</Typography>}
                 {r.stats.templates_missing?.length ? <Typography variant="caption" display="block" color="warning.main">

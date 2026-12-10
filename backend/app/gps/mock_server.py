@@ -69,11 +69,17 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
         **_mfy2(),
     },
     "zgroups": {1: {"id": 1, "n": "Test МСП guruhi", "zns": [4, 6]}, 2: {"id": 2, "n": "Test konteynerlar — 1-zona", "zns": [5, 7]},
-                3: {"id": 3, "n": "Test konteynerlar — 2-zona", "zns": [8]}},
+                3: {"id": 3, "n": "Test konteynerlar — 2-zona", "zns": [8]},
+                # mahalla shabloni (MFY): «Test MFY-2» guruhi va barcha jadvallarda takrorlanadigan umumiy guruh (mahallaga tegishli emas)
+                4: {"id": 4, "n": "Test MFY-2 guruhi", "zns": [9, 10, 11, 12, 13, 14, 15]},
+                5: {"id": 5, "n": "Test barcha tayoqchalar", "zns": [1, 2, 10, 11, 12, 13, 14, 15]}},
     # hisobot shablonlari (PR-E1): har tuman uchun alohida — mahalla / МСП / konteyner. tbl[].p.geozones — Wialon ko'rinishida
     "reports": {
-        1: {"id": 1, "n": "Test MFY hisoboti", "tbl": [{"n": "unit_group_zones_pass", "l": "(1)Test MFY-1",
-                                                       "p": json.dumps({"geozones": f"gr{RID}_1"})}]},
+        1: {"id": 1, "n": "Test MFY hisoboti", "tbl": [
+            {"n": "unit_group_zones_pass", "l": "(1)Test MFY-1✅", "p": json.dumps({"geozones": f"gr{RID}_5,{RID}_1,{RID}_2,{RID}_3"})},
+            {"n": "unit_group_zones_pass", "l": "(2)Test MFY-2", "p": json.dumps({"geozones": f"gr{RID}_4,gr{RID}_5"})},
+            {"n": "unit_group_zones_pass", "l": "(3)Test MFY-3  (12)  40", "p": json.dumps({"geozones": f"gr{RID}_5"})},
+            {"n": "unit_zones_visit", "l": "Boshqa jadval", "p": json.dumps({"geozones": f"gr{RID}_1"})}]},
         2: {"id": 2, "n": "Test МСП hisoboti", "tbl": [{"n": "unit_group_zones_visit", "l": "МСП", "p": json.dumps({"geozones": f"gr{RID}_1"})}]},
         3: {"id": 3, "n": "Test konteyner hisoboti", "tbl": [
             {"n": "unit_group_zones_visit", "l": "Konteynerlar", "p": json.dumps({"geozones": f"gr{RID}_2,gr{RID}_3"})}]},

@@ -301,34 +301,8 @@ async def apply(db: AsyncSession, actor: User, b: Bundle, mapping: dict[str, int
         did = mapping.get(s["tuman"])
         if not did:
             continue
-        rows = {m.name_key: m for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == did))).scalars()}
-        seen = set()
-        for x in s["mahallas"]:
-            m = rows.get(x["key"])
-            if m is None:
-                m = Mahalla(district_id=did, name=x["name"], name_key=x["key"], source_id=src.id, is_active=True)
-                db.add(m)
-                rows[x["key"]] = m
-                stats["mahallas_created"] += 1
-            elif m.name != x["name"] or not m.is_active or m.source_id != src.id:
-                m.name, m.is_active, m.source_id = x["name"], True, src.id
-                stats["mahallas_updated"] += 1
-            seen.add(x["key"])
-        for key, m in rows.items():
-            if key not in seen and m.source_id == src.id and m.is_active:
-                m.is_active = False
-                stats["mahallas_deactivated"] += 1
-        await db.flush()
-        for x in s["mahallas"]:
-            m = rows[x["key"]]
-            want = {(zid[k], "stick") for k in x["sticks"] if k in zid}
-            if x["boundary"] and x["boundary"] in zid:
-                want.add((zid[x["boundary"]], "boundary"))
-            have = {(r.geozone_id, r.role) for r in (await db.execute(select(MahallaGeozone).where(MahallaGeozone.mahalla_id == m.id))).scalars()}
-            if want != have:
-                await db.execute(delete(MahallaGeozone).where(MahallaGeozone.mahalla_id == m.id))
-                db.add_all([MahallaGeozone(mahalla_id=m.id, geozone_id=g, role=r) for g, r in sorted(want)])
-                stats["links_changed"] += 1
+        for k, v in (await apply_mahallas(db, src.id, did, s["mahallas"], zid)).items():
+            stats[k] += v
         # --- mashinalar
         stats["vehicles_linked"] += await link_vehicles(db, src.id, did, s["units"])
     z = report["zones"]
@@ -358,3 +332,38 @@ async def summary(db: AsyncSession) -> dict:
                                     .where(Geozone.source_id == s.id, Geozone.is_active.is_(True)))).one()
         srcs.append({"id": s.id, "system": s.system, "server": s.server, "account": s.account, "zones": n, "updated_at": last})
     return {"districts": sorted(rows, key=lambda r: r["district"] or ""), "sources": srcs}
+
+
+async def apply_mahallas(db: AsyncSession, source_id: int, district_id: int, mahallas: list[dict], zid: dict) -> dict:
+    """Tuman mahallalari ↔ tayoqcha / chegara (zip importi va sinxron «mahalla» shabloni — bir xil). Ro'yxatda yo'q
+    (shu manbadan kelgan) mahalla o'chirilmaydi — is_active=False. zid: {(resurs, geozona): geozones.id}."""
+    stats = {"mahallas_created": 0, "mahallas_updated": 0, "mahallas_deactivated": 0, "links_changed": 0}
+    rows = {m.name_key: m for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == district_id))).scalars()}
+    seen = set()
+    for x in mahallas:
+        m = rows.get(x["key"])
+        if m is None:
+            m = Mahalla(district_id=district_id, name=x["name"], name_key=x["key"], source_id=source_id, is_active=True)
+            db.add(m)
+            rows[x["key"]] = m
+            stats["mahallas_created"] += 1
+        elif m.name != x["name"] or not m.is_active or m.source_id != source_id:
+            m.name, m.is_active, m.source_id = x["name"], True, source_id
+            stats["mahallas_updated"] += 1
+        seen.add(x["key"])
+    for key, m in rows.items():
+        if key not in seen and m.source_id == source_id and m.is_active:
+            m.is_active = False
+            stats["mahallas_deactivated"] += 1
+    await db.flush()
+    for x in mahallas:
+        m = rows[x["key"]]
+        want = {(zid[k], "stick") for k in x["sticks"] if k in zid}
+        if x["boundary"] and x["boundary"] in zid:
+            want.add((zid[x["boundary"]], "boundary"))
+        have = {(r.geozone_id, r.role) for r in (await db.execute(select(MahallaGeozone).where(MahallaGeozone.mahalla_id == m.id))).scalars()}
+        if want != have:
+            await db.execute(delete(MahallaGeozone).where(MahallaGeozone.mahalla_id == m.id))
+            db.add_all([MahallaGeozone(mahalla_id=m.id, geozone_id=g, role=r) for g, r in sorted(want)])
+            stats["links_changed"] += 1
+    return stats

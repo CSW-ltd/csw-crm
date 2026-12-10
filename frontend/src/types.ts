@@ -416,6 +416,7 @@ export interface GpsImportSummary {
 export type GpsTokenStatus = "none" | "pending" | "ok" | "invalid";
 export interface GpsSyncStats { resources: number; zones: number; zones_new: number; zones_changed: number; zones_deactivated: number;
   groups: number; groups_new: number; groups_changed: number; groups_deactivated: number; units: number; vehicles_linked: number;
+  vehicles_created?: number; vehicles_deactivated?: number; mahallas?: number; mahallas_created?: number; mahallas_no_sticks?: number; mahallas_no_boundary?: number;
   unit_group_found: boolean; msp_total?: number; msp_groups?: number; kon_total?: number; kon_groups?: number;
   templates_missing?: string[] }
 export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; server: string; account: string; district_id: number | null;

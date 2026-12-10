@@ -15,12 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import secretbox
 from app.db.base import utcnow
-from app.gps import objects, tokens
+from app.gps import mahallas, objects, tokens
 from app.gps.client import GpsError, WialonClient
 from app.models import Geozone, GeozoneGroup, GpsSource, GpsSyncLog
 from app.services import situation
 from app.services.gps import fleet
-from app.services.gps.importer import Zone, upsert_zones, zone_from_wialon
+from app.services.gps.importer import Zone, apply_mahallas, upsert_zones, zone_from_wialon
 from app.services.gps.names import mfy_key
 
 F_BASE, F_ZONES, F_ZGROUPS = 0x1, 0x1000, 0x100000
@@ -97,7 +97,19 @@ async def _fetch(c: WialonClient, unit_group: str | None, want: dict[str, str] |
                 groups[(rid, int(g["id"]))] = (str(g["n"]).strip(), sorted(int(x) for x in g.get("zns") or []))
     units, group_found = await _units(c, unit_group)
     tpls = await _templates(c, resources, want or {})
-    return resources, zones, groups, units, group_found, tpls
+    return resources, zones, groups, units, group_found, tpls, await _mahalla_tpl(c, resources, (want or {}).get("mahalla"))
+
+
+async def _mahalla_tpl(c: WialonClient, resources: list[dict], name: str | None):
+    """«mahalla» (MFY) shabloni: (shablon, resurs id) | None — shablon tanlanmagan; False — SmartGPS'da topilmadi."""
+    if not name:
+        return None
+    ref = objects.find_template(resources, name)
+    if ref is None:
+        return False
+    data = await c.call("report/get_report_data", {"itemId": ref[0], "col": [ref[1]], "flags": 0})
+    tpl = (data[0] if isinstance(data, list) and data else data) or {}
+    return (tpl if isinstance(tpl, dict) else {}), ref[0]
 
 
 async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> GpsSyncLog:
@@ -129,18 +141,37 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                 tokens.mark_dead(src, slot, e)
                 if i == len(slots) - 1:
                     raise
-        resources, zones, groups, units, group_found, tpls = fetched
+        resources, zones, groups, units, group_found, tpls, mtpl = fetched
         active = (await db.execute(select(func.count()).where(Geozone.source_id == src.id, Geozone.is_active.is_(True)))).scalar_one()
         if not zones and active:
             raise GpsError("SmartGPS'dan birorta geozona kelmadi — CRM'dagi geozonalar o'zgartirilmadi")
-        zn, _ = await upsert_zones(db, src.id, zones)
+        missing: list[str] = []
+        warn_m: list[str] = []
+        zn, zid = await upsert_zones(db, src.id, zones)
         gn = await _upsert_groups(db, src.id, groups)
         fl = await fleet.sync_vehicles(db, src.id, src.district_id, units) if src.district_id else {"units": len(units)}
         await db.flush()  # yangi geozonalar id oladi — obyektlar ularga bog'lanadi
+        mst: dict = {}
+        if mtpl is False:
+            missing.append(objects.templates_of(src)["mahalla"])
+        elif mtpl and src.district_id:  # mahallalar «mahalla» shablonidan (agent load_structure) — obyektlardan oldin
+            built = mahallas.structure(mtpl[0], mtpl[1], groups, zones)
+            mst = await apply_mahallas(db, src.id, src.district_id, built, zid) if built else {}
+            mst["mahallas"] = len(built)
+            no_stick = [m["name"] for m in built if not m["sticks"]]
+            no_bound = [m["name"] for m in built if m["sticks"] and not m["boundary"]]
+            mst["mahallas_no_sticks"], mst["mahallas_no_boundary"] = len(no_stick), len(no_bound)
+            if not built:
+                warn_m.append(f"«{objects.templates_of(src)['mahalla']}» shablonida mahalla jadvali topilmadi")
+            if no_stick:
+                warn_m.append(f"Tayoqchasi yo'q mahallalar: {len(no_stick)} ({', '.join(no_stick[:5])})")
+            if no_bound:
+                warn_m.append(f"Chegarasi aniqlanmagan mahallalar: {len(no_bound)} ({', '.join(no_bound[:5])})")
+            await db.flush()
         sett = objects.settings_of(src)
         sett["seen_templates"] = objects.seen_templates(resources)
         src.settings = json.dumps(sett, ensure_ascii=False)
-        obj_stats, missing = {}, []
+        obj_stats = {}
         for kind, tables in tpls.items():
             if tables is None:
                 missing.append(objects.templates_of(src)[kind])
@@ -151,7 +182,7 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                     obj_stats[f"{kind}_{k}"] = v
         stats = {"resources": len(resources), "zones": len(zones), **{f"zones_{k}": v for k, v in zn.items()},
                  "groups": len(groups), **{f"groups_{k}": v for k, v in gn.items()},
-                 **{k: v for k, v in fl.items() if k != "plate_conflicts"}, "unit_group_found": group_found, **obj_stats,
+                 **{k: v for k, v in fl.items() if k != "plate_conflicts"}, "unit_group_found": group_found, **mst, **obj_stats,
                  **({"templates_missing": missing} if missing else {})}
         log.ok = True
         warn = [] if group_found else [f"Mashinalar guruhi «{src.unit_group}» SmartGPS'da topilmadi — akkauntning barcha obyektlari olindi"]
@@ -159,6 +190,7 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
             warn.append(f"Raqami boshqa tumanda band yoki admin o'chirgan: {len(fl['plate_conflicts'])} ta obyekt "
                         f"({', '.join(fl['plate_conflicts'][:5])})")
         warn += [f"Hisobot shabloni «{m}» SmartGPS'da topilmadi" for m in missing]
+        warn += warn_m
         src.last_error = "; ".join(warn)[:500] or None
     except GpsError as e:  # bazaga yozish faqat barcha ma'lumot olingandan keyin — bu yerda yarim yozilgan narsa yo'q
         log.error = str(e)[:500]

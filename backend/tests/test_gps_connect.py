@@ -77,9 +77,9 @@ async def test_connect_and_sync(world, client_factory, sessionmaker):
     row = next(x for x in s["sources"] if x["id"] == sid)
     assert (row["token_status"], row["token_user"], row["last_error"]) == ("ok", mock_server.MOCK_USER, None)
     # guruhda: 60 101 AB (CRM'da bor — bog'lanadi) va 01 001 AAA (CRM'da yo'q — tumanga yaratiladi)
-    assert (row["zones"], row["groups"], row["vehicles_linked"]) == (15, 3, 2)
+    assert (row["zones"], row["groups"], row["vehicles_linked"]) == (15, 5, 2)
     st = row["last_stats"]
-    assert (st["zones_new"], st["groups_new"], st["units"], st["vehicles_created"]) == (15, 3, 2, 1)
+    assert (st["zones_new"], st["groups_new"], st["units"], st["vehicles_created"]) == (15, 5, 2, 1)
     async with sessionmaker() as db:
         links = {lk.ext_unit_id: lk.vehicle_id for lk in (await db.execute(select(VehicleLink).where(VehicleLink.source_id == sid))).scalars()}
         assert links[9002] == world["vehicles"]["v1"]
