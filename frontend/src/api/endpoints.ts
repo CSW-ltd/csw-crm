@@ -131,6 +131,11 @@ export const gpsApi = {
   /** «Mening mashinalarim» — doira bo'yicha, sahifa 1 dan */
   vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; page?: number }) =>
     api.get<FleetList>("/gps/vehicles", { params }).then((r) => r.data),
+  /** GPS o'rnatilmagan mashina (GPS xodimi — o'z tumani, admin) */
+  addNoGps: (body: { plate: string; district_id: number; model?: string | null }) =>
+    api.post<{ id: number; plate: string }>("/gps/vehicles", body).then((r) => r.data),
+  vehicleFlags: (id: number, body: { no_gps?: boolean; is_active?: boolean }) =>
+    api.patch<{ id: number; no_gps: boolean; is_active: boolean }>(`/gps/vehicles/${id}`, body).then((r) => r.data),
 };
 
 export const authApi = {

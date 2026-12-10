@@ -299,7 +299,8 @@ export function GpsHome() {
             onGo={(to) => setTab(to === "mahalla" ? "book" : "live")} />)}
       </Stack>}
       {tab === "vehicles" && sel != null && <Box sx={{ maxWidth: 1400 }}>
-        <MyVehicles key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }} />
+        <MyVehicles key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
+          canNoGps={user?.role === "gps" && !closed("gps_vehicles_edit")} />
       </Box>}
       {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
         initialSelected={liveVehicle} />}

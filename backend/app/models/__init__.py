@@ -150,6 +150,8 @@ class Vehicle(Base):
     # manual — admin qo'shgan; gps — sinxron SmartGPS/Wialon «Мониторинг» ro'yxatidan yaratgan (ro'yxatdan chiqsa faolsizlanadi)
     origin: Mapped[str] = mapped_column(String(10), default="manual", server_default="manual")
     gps_name: Mapped[str | None] = mapped_column(String(150))  # SmartGPS'dagi obyekt nomi (oxirgi sinxron)
+    # GPS o'rnatilmagan (agent `gps_siz`): texnikada yurgan = o'sha kuni grafik / ТЕХ СВОДКА'da bor; «topilmadi» ogohlantirishi chiqmaydi
+    no_gps: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
 
 
 class Shift(TimestampMixin, Base):
@@ -823,7 +825,8 @@ class CoverageVehicle(Base):
 class GpsAlert(Base):
     """GPS ogohlantirishi (PR-G): gps-worker yozadi, GPS xodimi «Ko'rdim» bosadi. Turlar: out_long (mahallalardan uzoq
     tashqarida), no_gps (signal yo'q), no_entry (nazorat vaqtigacha mahallaga kirilmagan), cov_same (nazorat soatida qamrov
-    o'zgarmagan). `key` — takror yozilmasligi uchun (tur + obyekt + boshlanish); ended_at — holat tugagan vaqt (ochiq — null)."""
+    o'zgarmagan), gps_missing (grafikdagi mashina GPS tizimida topilmadi), sv_missing / sv_letters (ТЕХ СВОДКА raqami
+    topilmadi / harflari mos emas — raqam bo'yicha olindi). `key` — takror yozilmasligi uchun (tur + obyekt + boshlanish); ended_at — holat tugagan vaqt (ochiq — null)."""
     __tablename__ = "gps_alerts"
     __table_args__ = (UniqueConstraint("district_id", "day", "key", name="uq_gps_alerts_district_day_key"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -836,6 +839,7 @@ class GpsAlert(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime)
     value: Mapped[float | None] = mapped_column(Float)  # out_long/no_gps — daqiqa; cov_same — foiz
+    note: Mapped[str | None] = mapped_column(String(150))  # sv_missing / sv_letters — ТЕХ СВОДКА'dagi raqam (CRM'da mashina bo'lmasa ham)
     acked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     acked_at: Mapped[datetime | None] = mapped_column(DateTime)
     ack_note: Mapped[str | None] = mapped_column(String(300))

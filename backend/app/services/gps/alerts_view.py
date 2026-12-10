@@ -11,7 +11,7 @@ from app.models import GpsAlert, Mahalla, User, Vehicle
 from app.services import access, schedule
 
 TZ = timezone(timedelta(hours=5))
-ORDER = {"no_entry": 1, "cov_same": 1, "out_long": 2, "no_gps": 3}
+ORDER = {"no_entry": 1, "cov_same": 1, "out_long": 2, "no_gps": 3, "gps_missing": 3, "sv_missing": 4, "sv_letters": 5}
 
 
 def _local(d: datetime | None) -> str | None:
@@ -23,7 +23,7 @@ def item(a: GpsAlert, plates: dict[int, str], names: dict[int, str], users: dict
     if a.kind in ("out_long", "no_gps") and mins is None:
         mins = round(((a.ended_at or now) - a.started_at).total_seconds() / 60)
     return {"id": a.id, "kind": a.kind, "district_id": a.district_id, "day": a.day.isoformat(),
-            "vehicle_id": a.vehicle_id, "plate": plates.get(a.vehicle_id) if a.vehicle_id else None,
+            "vehicle_id": a.vehicle_id, "plate": plates.get(a.vehicle_id) if a.vehicle_id else None, "note": a.note,
             "mahalla_id": a.mahalla_id, "mahalla": names.get(a.mahalla_id) if a.mahalla_id else None,
             "started": _local(a.started_at), "ended": _local(a.ended_at), "active": a.ended_at is None,
             "minutes": mins, "pct": a.value if a.kind == "cov_same" else None,

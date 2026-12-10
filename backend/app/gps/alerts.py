@@ -7,6 +7,8 @@ Turlar (chegaralar — admin › Qamrov sozlamalari, `gps_coverage`):
   `vehicle_positions.at`). Signal kelsa — yopiladi.
 - no_entry — `alert_entry` vaqtigacha mahallaga biriktirilgan texnikaning birortasi ham kirmagan. «Ko'rdim»gacha ochiq.
 - cov_same — nazorat soatida qamrov oldingi soatdagidek (texnika kirgan, qamrov to'liq emas). «Ko'rdim»gacha ochiq.
+- gps_missing — bugungi grafikdagi mashina GPS tizimida topilmadi (bog'lanmagan, «GPS o'rnatilmagan» emas). Bog'lansa — yopiladi.
+- sv_missing / sv_letters — ТЕХ СВОДКА importi yozadi (services/gps/svodka.py), «Ko'rdim»gacha ochiq.
 
 Vaziyat paneliga faqat ikkitasi (kuniga bir marta, tuman bo'yicha): `gps_no_entry` va ish kuni tugagach `gps_day_summary`."""
 import json
@@ -18,12 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.base import utcnow
 from app.gps import geometry, tokens
-from app.models import (CoverageVehicle, GpsAlert, GpsSource, SituationEvent, VehicleLink, VehiclePosition, WorkSchedule)
+from app.models import (CoverageVehicle, GpsAlert, GpsSource, SituationEvent, Vehicle, VehicleLink, VehiclePosition, WorkSchedule)
 from app.models.enums import SituationLevel
 from app.services import situation
 from app.services.gps import cov_settings
 
-KINDS = ("no_entry", "cov_same", "out_long", "no_gps")
+KINDS = ("no_entry", "cov_same", "out_long", "no_gps", "gps_missing", "sv_missing", "sv_letters")
 SITUATION_REF = "gps_day"
 
 
@@ -219,6 +221,7 @@ async def gps_tick(sessionmaker: async_sessionmaker, now: datetime | None = None
         vids = set().union(*by_d.values())
         equipped = {v for (v,) in (await db.execute(select(VehicleLink.vehicle_id).where(
             VehicleLink.source_id.in_(srcs or [-1]), VehicleLink.has_gps.is_(True), VehicleLink.vehicle_id.in_(vids)))).all()}
+        no_gps = set((await db.execute(select(Vehicle.id).where(Vehicle.id.in_(vids), Vehicle.no_gps.is_(True)))).scalars())
         last = {p.vehicle_id: epoch(p.at) for p in (await db.execute(select(VehiclePosition).where(
             VehiclePosition.vehicle_id.in_(equipped or {-1})))).scalars()}
         thr = int(st["alert_nogps_min"]) * 60
@@ -232,5 +235,9 @@ async def gps_tick(sessionmaker: async_sessionmaker, now: datetime | None = None
                                                    "ended_at": None if now_ts < w1 else dt(w1),
                                                    "value": None if now_ts < w1 else round((w1 - start) / 60)}
             n += len(await _sync(db, did, day, ("no_gps",), found, now, close_missing=True))
+            # grafikdagi mashina GPS tizimida topilmadi (bog'lanmagan va «GPS o'rnatilmagan» belgisi yo'q) — bog'lansa yopiladi
+            miss = {f"missing:{v}": {"kind": "gps_missing", "vehicle_id": v, "started_at": dt(w0), "ended_at": None, "value": None}
+                    for v in sorted(vs - equipped - no_gps)}
+            n += len(await _sync(db, did, day, ("gps_missing",), miss, now, close_missing=True))
         await db.commit()
     return n

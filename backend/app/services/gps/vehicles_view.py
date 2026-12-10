@@ -1,14 +1,15 @@
 """«Mening mashinalarim»: tuman mashinalari (SmartGPS «Мониторинг» ro'yxatidan sinxron, `services/gps/fleet.py`) — faqat o'qish.
 
 Doira: GPS xodimi va manager — o'z tumanlari; GPS rol rahbari va admin — hammasi (viloyat → tuman filtri).
-Holat: faolsiz (Monitoring ro'yxatidan chiqqan yoki admin o'chirgan) / bog'lanmagan (GPS obyekti yo'q) /
+Holat: faolsiz (Monitoring ro'yxatidan chiqqan yoki admin o'chirgan) / GPS yo'q (o'rnatilmagan, `no_gps`) /
+bog'lanmagan (GPS tizimida topilmadi) /
 onlayn (oxirgi signal `alert_nogps_min` ichida) / signal yo'q."""
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import forbidden
+from app.core.errors import conflict, forbidden, invalid, not_found
 from app.db.base import utcnow
 from app.models import District, GpsSource, Region, User, Vehicle, VehicleLink, VehiclePosition, WorkSchedule
 from app.models.enums import Role
@@ -17,7 +18,7 @@ from app.services.gps import cov_settings
 from app.services.gps.names import plate_key
 
 ROLES = (Role.gps, Role.admin, Role.manager)
-STATUSES = ("online", "nosignal", "unlinked", "inactive")
+STATUSES = ("online", "nosignal", "nogps", "unlinked", "inactive")
 PAGE = 10
 
 
@@ -51,7 +52,7 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
         if not v.is_active:
             return "inactive"
         if v.id not in links:
-            return "unlinked"
+            return "nogps" if v.no_gps else "unlinked"
         p = pos.get(v.id)
         return "online" if p and now - p.at <= fresh else "nosignal"
 
@@ -60,7 +61,7 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
         d = dists[v.district_id]
         lk, p = links.get(v.id), pos.get(v.id)
         rows.append({"id": v.id, "plate": v.plate, "model": v.model, "gps_name": v.gps_name or (lk.ext_name if lk else None),
-                     "origin": v.origin, "is_active": v.is_active, "district_id": d.id, "district": d.name,
+                     "origin": v.origin, "no_gps": v.no_gps, "is_active": v.is_active, "district_id": d.id, "district": d.name,
                      "region_id": d.region_id, "region": regions.get(d.region_id), "server": servers.get(lk.source_id) if lk else None,
                      "last_at": _iso(p.at if p else None), "speed": p.speed if p else None, "in_schedule": v.id in planned,
                      "status": state(v)})
@@ -76,3 +77,50 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
             "regions": sorted(({"id": i, "name": regions.get(i)} for i in {d.region_id for d in dists.values()}), key=lambda x: x["name"] or ""),
             "districts": sorted(({"id": d.id, "name": d.name, "region_id": d.region_id} for d in dists.values()), key=lambda x: x["name"]),
             "nogps_min": int(fresh.total_seconds() // 60)}
+
+
+async def add_no_gps(db: AsyncSession, user: User, plate: str, district_id: int, model: str | None) -> dict:
+    """GPS o'rnatilmagan mashina (agent `gps_siz`): GPS xodimi — o'z tumanida, admin — hammasi. Raqam ТЕХ СВОДКА bilan
+    agent qoidasida moslanadi; SmartGPS'da obyekti paydo bo'lsa sinxron bog'laydi va belgini olib tashlaydi."""
+    from app.models.enums import Role as R
+    from app.services.admin_service import normalize_plate
+    if user.role not in (R.gps, R.admin):
+        raise forbidden("GPS'siz mashinani GPS xodimi yoki admin qo'shadi")
+    access.check_scope(user, district_id)
+    d = await db.get(District, district_id)
+    if d is None or not d.is_active:
+        raise invalid("district_inactive", "Tuman topilmadi yoki faol emas")
+    p = normalize_plate(plate)
+    if not plate_key(p) or len(p) < 4:
+        raise invalid("bad_plate", "Davlat raqami noto'g'ri")
+    k = plate_key(p)
+    for v in (await db.execute(select(Vehicle))).scalars():
+        if plate_key(v.plate) == k:
+            raise conflict("plate_taken", "Bu davlat raqami allaqachon bor")
+    v = Vehicle(plate=p, model=(model or "").strip()[:80] or None, district_id=district_id, origin="manual", no_gps=True, is_active=True)
+    db.add(v)
+    await db.flush()
+    from app.services import situation
+    situation.activity(db, "act_vehicle_no_gps", f"GPS'siz mashina qo'shildi: {p}", params={"plate": p}, district_id=district_id,
+                       actor_id=user.id)
+    await db.commit()
+    return {"id": v.id, "plate": v.plate}
+
+
+async def set_no_gps(db: AsyncSession, user: User, vehicle_id: int, no_gps: bool | None, is_active: bool | None) -> dict:
+    """Qo'lda qo'shilgan mashina: «GPS o'rnatilmagan» belgisi va faolligi. SmartGPS'dan kelgani (origin=gps) — o'zgarmaydi."""
+    from app.models.enums import Role as R
+    if user.role not in (R.gps, R.admin):
+        raise forbidden("Faqat GPS xodimi yoki admin")
+    v = await db.get(Vehicle, vehicle_id)
+    if v is None:
+        raise not_found("vehicle")
+    access.check_scope(user, v.district_id)
+    if v.origin == "gps":
+        raise invalid("vehicle_from_gps", "SmartGPS'dan kelgan mashina — ro'yxati SmartGPS «Мониторинг»da boshqariladi")
+    if no_gps is not None:
+        v.no_gps = no_gps
+    if is_active is not None:
+        v.is_active = is_active
+    await db.commit()
+    return {"id": v.id, "no_gps": v.no_gps, "is_active": v.is_active}

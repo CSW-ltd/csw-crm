@@ -69,7 +69,7 @@ def is_mfy_name(s) -> bool:
     return bool(k) and not k.startswith(NOT_MFY)
 
 
-def _match_unit(units: dict[int, str], plate: str) -> int | None:
+def _match_unit(units: dict[int, str], plate: str, warn: list | None = None) -> int | None:
     k = plate_key(plate)
     if not k:
         return None
@@ -84,18 +84,21 @@ def _match_unit(units: dict[int, str], plate: str) -> int | None:
     if len(digits) >= 3 and not hits:
         dh = [uid for uid, nm in units.items() if "".join(re.findall(r"\d+", re.sub(r"\(.*?(\)|$)", " ", nm))) == digits]
         if len(dh) == 1:
+            if warn is not None:
+                warn.append(f"«{str(plate).strip()}» harflari mos emas — raqam bo'yicha «{units[dh[0]]}» deb olindi")
             return dh[0]
     return None
 
 
-def match_unit(units: dict[int, str], plate: str) -> int | None:
-    """CRM davlat raqami → GPS obyekti (unit id). Topilmasa yoki bir nechta bo'lsa — None."""
-    uid = _match_unit(units, plate)
+def match_unit(units: dict[int, str], plate: str, warn: list | None = None) -> int | None:
+    """CRM davlat raqami → GPS obyekti (unit id). Topilmasa yoki bir nechta bo'lsa — None (agent match_unit aynan).
+    warn — raqamlar bo'yicha (harflari mos emas) olinganida ogohlantirish matni qo'shiladi."""
+    uid = _match_unit(units, plate, warn)
     if uid is None:
         # «01 004 AAA» — boshida hudud kodi bo'lsa, usiz ham qidiriladi
         m = re.match(r"^\s*\d{2}\s*[/ ]\s*(\d{3}.*)$", str(plate or ""))
         if m:
-            uid = _match_unit(units, m.group(1))
+            uid = _match_unit(units, m.group(1), warn)
     return uid
 
 
@@ -136,15 +139,29 @@ def resolve_mfy(keys, name) -> str | None:
     return best if (best and best_r >= 0.8 and best_r - second >= 0.05) else None
 
 
-def match_plate(vehicles: dict[int, str], text) -> int | None:
+def match_plate(vehicles: dict[int, str], text, warn: list | None = None, gps_names: dict[int, str] | None = None) -> int | None:
     """ТЕХ СВОДКА «Техника» katagi → CRM mashinasi. Katakda model ham bo'lishi mumkin («ISUZU 60 101 AB»):
-    avval odatiy moslash, keyin CRM raqami katak ichida yagona uchrasa."""
-    vid = match_unit(vehicles, text)
+    avval odatiy moslash (agent match_unit), keyin CRM raqami katak ichida yagona uchrasa, keyin SmartGPS'dagi to'liq nom
+    («HOWO 75 123 TAA») bo'yicha; oxiri — GPS'siz ro'yxatdagidek kalit oxiri (hudud kodisiz / kodli yozuv)."""
+    w: list = []
+    vid = match_unit(vehicles, text, w)
     if vid is not None:
+        if warn is not None:
+            warn += w
         return vid
     k = plate_key(text)
     hits = [i for i, p in vehicles.items() if plate_key(p) and plate_key(p) in k]
-    return hits[0] if len(hits) == 1 else None
+    if len(hits) == 1:
+        return hits[0]
+    if gps_names:
+        vid = match_unit({i: n for i, n in gps_names.items() if n}, text, warn)
+        if vid is not None:
+            return vid
+    if len(k) >= 5:
+        ends = [i for i, p in vehicles.items() if plate_key(p) and (plate_key(p).endswith(k) or k.endswith(plate_key(p)))]
+        if len(ends) == 1:
+            return ends[0]
+    return None
 
 
 _LAT = str.maketrans({"а": "a", "б": "b", "в": "v", "г": "g", "ғ": "g", "д": "d", "е": "e", "ё": "e", "ж": "j", "з": "z", "и": "i",

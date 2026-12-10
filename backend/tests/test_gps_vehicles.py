@@ -29,7 +29,7 @@ async def test_vehicles_scope_status_filters(world, client_factory, sessionmaker
 
     r = (await admin.get("/api/v1/gps/vehicles")).json()
     assert r["total"] == 16 and len(r["items"]) == 10 and len(r["regions"]) == 2 and len(r["districts"]) == 2
-    assert r["counts"] == {"all": 16, "online": 1, "nosignal": 0, "unlinked": 14, "inactive": 1}
+    assert r["counts"] == {"all": 16, "online": 1, "nosignal": 0, "nogps": 0, "unlinked": 14, "inactive": 1}
 
     g = (await gps.get("/api/v1/gps/vehicles", params={"page": 2})).json()
     assert g["total"] == 15 and len(g["items"]) == 5 and {x["district_id"] for x in g["items"]} == {world["districts"]["a"]}

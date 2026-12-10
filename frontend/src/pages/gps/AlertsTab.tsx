@@ -12,7 +12,8 @@ import type { GpsAlertItem, GpsAlertKind, GpsAlertList } from "@/types";
 export const todayLocal = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 /** Rang ma'nosi wireframe v3 dagidek: kirmagan / o'zgarmagan — qizil, tashqarida — sariq, GPS yo'q — kulrang. */
-const COLOR: Record<GpsAlertKind, string> = { no_entry: "error.main", cov_same: "error.main", out_long: "warning.main", no_gps: "grey.500" };
+const COLOR: Record<GpsAlertKind, string> = { no_entry: "error.main", cov_same: "error.main", out_long: "warning.main", no_gps: "grey.500",
+  gps_missing: "warning.main", sv_missing: "warning.main", sv_letters: "info.main" };
 
 /**
  * «Ogohlantirishlar» (GPS PR-G1): gps-worker yozgan kun ogohlantirishlari. Ochiq va ko'rilmaganlar yuqorida; «Ko'rdim» (izoh
@@ -63,8 +64,8 @@ function AlertRow({ x, canAck, onAcked, onGo, fail }: { x: GpsAlertItem; canAck:
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const dim = !!x.ack || !x.active;
-  const who = x.mahalla ?? x.plate ?? "";
-  const text = t(`al_${x.kind}` as MessageKey, { who, t: x.started, min: x.minutes ?? 0, pct: x.pct ?? 0 });
+  const who = x.mahalla ?? x.note ?? x.plate ?? "";
+  const text = t(`al_${x.kind}` as MessageKey, { who, t: x.started, min: x.minutes ?? 0, pct: x.pct ?? 0, plate: x.plate ?? "" });
   const ack = async () => {
     setBusy(true);
     try { onAcked(await gpsApi.ackAlert(x.id, note.trim())); } catch (e) { fail(e); } finally { setBusy(false); }

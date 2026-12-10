@@ -415,10 +415,32 @@ async def map_layers(request: Request, district_id: int | None = Query(None), al
 
 @router.get("/vehicles")
 async def vehicles(region_id: int | None = None, district_id: int | None = None, q: str | None = Query(None, max_length=60),
-                   status: str | None = Query(None, pattern="^(online|nosignal|unlinked|inactive)$"), page: int = Query(1, ge=1),
+                   status: str | None = Query(None, pattern="^(online|nosignal|nogps|unlinked|inactive)$"), page: int = Query(1, ge=1),
                    user: User = Book, db: AsyncSession = DB) -> dict:
     """«Mening mashinalarim»: SmartGPS «Мониторинг» ro'yxatidan kelgan tuman mashinalari, doira bo'yicha (faqat o'qish)."""
     return await vehicles_view.listing(db, user, region_id=region_id, district_id=district_id, q=q, status=status, page=page)
+
+
+class NoGpsVehicleIn(BaseModel):
+    plate: str = Field(min_length=4, max_length=20)
+    district_id: int
+    model: str | None = Field(default=None, max_length=80)
+
+
+class VehicleFlagsIn(BaseModel):
+    no_gps: bool | None = None
+    is_active: bool | None = None
+
+
+@router.post("/vehicles")
+async def add_no_gps_vehicle(body: NoGpsVehicleIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """GPS o'rnatilmagan mashina (texnikada — grafik / ТЕХ СВОДКА bo'yicha yurgan, «GPS yo'q»)."""
+    return await vehicles_view.add_no_gps(db, user, body.plate, body.district_id, body.model)
+
+
+@router.patch("/vehicles/{vehicle_id}")
+async def vehicle_flags(vehicle_id: int, body: VehicleFlagsIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await vehicles_view.set_no_gps(db, user, vehicle_id, body.no_gps, body.is_active)
 
 
 @router.get("/vehicles/{vehicle_id}/track")

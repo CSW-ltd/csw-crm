@@ -3,6 +3,7 @@ import { Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, St
 import { adminApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
+import { useAppSelector } from "@/store";
 import { MyVehicles } from "@/components/gps/MyVehicles";
 import { useI18n } from "@/i18n/I18nContext";
 import { confirmDialog, toast } from "@/lib/alerts";
@@ -15,6 +16,7 @@ type Form = { id?: number; plate: string; model: string; district_id: number | "
 export function VehiclesTab({ districts }: RefData) {
   const { t, tErr } = useI18n();
   const can = useCan();
+  const role = useAppSelector((s) => s.auth.user?.role);
   const canCreate = can("vehicles.create"), canEdit = can("vehicles.edit"), canDeactivate = can("vehicles.deactivate");
   const [reload, setReload] = useState(0);
   const [form, setForm] = useState<Form | null>(null);
@@ -38,7 +40,7 @@ export function VehiclesTab({ districts }: RefData) {
 
   return (
     <>
-      <MyVehicles reload={reload}
+      <MyVehicles reload={reload} canNoGps={role === "admin"}
         toolbar={canCreate && <Button variant="outlined" id="v-new" onClick={() => setForm({ plate: "", model: "", district_id: "" })}>{t("mv_manual_add")}</Button>}
         actions={canEdit || canDeactivate ? (v) => <>
           {canEdit && <Button size="small" onClick={() => setForm({ id: v.id, plate: v.plate, model: v.model ?? "", district_id: v.district_id })}>{t("edit")}</Button>}

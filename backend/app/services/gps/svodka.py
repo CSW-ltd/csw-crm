@@ -102,27 +102,31 @@ def read(content: bytes) -> dict[date, list[RawRow]]:
 
 
 async def _context(db: AsyncSession, district_id: int) -> dict:
-    vehicles = {v.id: v.plate for v in (await db.execute(select(Vehicle).where(Vehicle.district_id == district_id,
-                                                                               Vehicle.is_active))).scalars()}
+    vs = list((await db.execute(select(Vehicle).where(Vehicle.district_id == district_id, Vehicle.is_active))).scalars())
+    vehicles = {v.id: v.plate for v in vs}
+    gps_names = {v.id: v.gps_name for v in vs if v.gps_name}
     drivers = {u.id: u.full_name for u in (await db.execute(select(User).where(
         User.role == Role.driver, User.district_id == district_id, User.is_active))).scalars()}
     names = await schedule.mahalla_map(db, district_id)
     keys: dict[str, int] = {}
     for i, n in names.items():
         keys.setdefault(mfy_key(n), i)
-    return {"vehicles": vehicles, "drivers": drivers, "names": names, "keys": keys}
+    return {"vehicles": vehicles, "gps_names": gps_names, "drivers": drivers, "names": names, "keys": keys}
 
 
 def _plan_day(ctx: dict, raw: list[RawRow]) -> dict:
     """Bir kun: CRM jadval qatorlari + topilmaganlar. Mashina/haydovchi kuniga bir marta (birinchisi olinadi)."""
-    rows, unknown_vehicles, unknown_drivers, unmatched = [], [], [], []
+    rows, unknown_vehicles, unknown_drivers, unmatched, letters = [], [], [], [], []
     seen_d: set[int] = set()
     merged: dict[int, RawRow] = {}  # bir mashina turli yozuvda bir necha qatorda — birlashtiriladi
     for r in raw:
-        vid = match_plate(ctx["vehicles"], r.texnika)
+        w: list[str] = []
+        vid = match_plate(ctx["vehicles"], r.texnika, w, ctx.get("gps_names"))
         if vid is None:
-            unknown_vehicles.append(r.texnika)
+            unknown_vehicles.append(r.texnika)  # xato emas — qolgan mashinalar yoziladi, ogohlantirish saqlanadi
             continue
+        if w:
+            letters.append({"texnika": r.texnika, "vehicle_id": vid, "text": w[0]})
         m = merged.setdefault(vid, RawRow(texnika=r.texnika))
         m.yonalish += [y for y in r.yonalish if y not in m.yonalish]
         m.haydovchi = m.haydovchi or r.haydovchi
@@ -148,7 +152,31 @@ def _plan_day(ctx: dict, raw: list[RawRow]) -> dict:
                      "mahalla_ids": ids, "mahalla_names": [ctx["names"][i] for i in ids],
                      "mahallas": ", ".join(rest)[:500] or None})
     return {"rows": rows, "unknown_vehicles": unknown_vehicles, "unknown_drivers": unknown_drivers,
-            "unmatched_mahallas": list(dict.fromkeys(unmatched))}
+            "unmatched_mahallas": list(dict.fromkeys(unmatched)), "letter_warnings": letters}
+
+
+async def _warn(db: AsyncSession, district_id: int, day: date, p: dict) -> int:
+    """ТЕХ СВОДКА ogohlantirishlari GPS xodimi oynasiga (gps_alerts): «… mashinasi GPS tizimida topilmadi» (sv_missing) va
+    «harflari mos emas — raqam bo'yicha olindi» (sv_letters). Kun + tuman + raqam bo'yicha takrorlanmaydi."""
+    from app.db.base import utcnow
+    from app.models import GpsAlert
+    want: dict[str, dict] = {}
+    for t in p["unknown_vehicles"]:
+        want.setdefault(f"sv_missing:{plate_key(t)}"[:60], {"kind": "sv_missing", "vehicle_id": None, "note": t.strip()[:150]})
+    for x in p["letter_warnings"]:
+        want.setdefault(f"sv_letters:{plate_key(x['texnika'])}"[:60], {"kind": "sv_letters", "vehicle_id": x["vehicle_id"],
+                                                                       "note": x["texnika"].strip()[:150]})
+    if not want:
+        return 0
+    have = set((await db.execute(select(GpsAlert.key).where(GpsAlert.district_id == district_id, GpsAlert.day == day,
+                                                            GpsAlert.key.in_(list(want))))).scalars())
+    now = utcnow()
+    n = 0
+    for key, spec in want.items():
+        if key not in have:
+            db.add(GpsAlert(district_id=district_id, day=day, key=key, started_at=now, **spec))
+            n += 1
+    return n
 
 
 async def analyze(db: AsyncSession, district_id: int, content: bytes) -> dict:
@@ -183,5 +211,7 @@ async def apply(db: AsyncSession, actor: User, district_id: int, content: bytes,
         await schedule.save_day(db, actor, district_id, day, [
             {k: r[k] for k in ("vehicle_id", "driver_id", "service", "mahalla_ids", "mahallas")} for r in p["rows"]],
             change_reason=reason)
-        written.append({"day": day.isoformat(), "rows": len(p["rows"])})
+        warned = await _warn(db, district_id, day, p)
+        written.append({"day": day.isoformat(), "rows": len(p["rows"]), "warnings": warned})
+    await db.commit()
     return {"written": written, "skipped_existing": skipped}

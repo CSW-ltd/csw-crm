@@ -50,9 +50,9 @@ export interface Region { id: number; name: string }
 export interface District { id: number; name: string; region_id: number; is_active: boolean; gps_radius_m?: number | null }
 export interface AdminVehicle { id: number; plate: string; model: string | null; district_id: number; is_active: boolean }
 /** «Mening mashinalarim» (GET /gps/vehicles): SmartGPS «Мониторинг» ro'yxatidan sinxron kelgan mashina */
-export type FleetStatus = "online" | "nosignal" | "unlinked" | "inactive";
+export type FleetStatus = "online" | "nosignal" | "nogps" | "unlinked" | "inactive";
 export interface FleetVehicle extends AdminVehicle {
-  gps_name: string | null; origin: "manual" | "gps"; district: string; region_id: number; region: string | null; server: string | null;
+  gps_name: string | null; origin: "manual" | "gps"; no_gps: boolean; district: string; region_id: number; region: string | null; server: string | null;
   last_at: string | null; speed: number | null; in_schedule: boolean; status: FleetStatus;
 }
 export interface FleetList {
@@ -665,9 +665,9 @@ export interface GpsCompareRow { district_id: number; name: string; pct: number 
 export interface GpsCompare { day: string; districts: GpsCompareRow[] }
 
 // --- GPS PR-G1: ogohlantirishlar ---
-export type GpsAlertKind = "no_entry" | "cov_same" | "out_long" | "no_gps";
+export type GpsAlertKind = "no_entry" | "cov_same" | "out_long" | "no_gps" | "gps_missing" | "sv_missing" | "sv_letters";
 export interface GpsAlertItem { id: number; kind: GpsAlertKind; district_id: number; day: string; vehicle_id: number | null;
-  plate: string | null; mahalla_id: number | null; mahalla: string | null; started: string; ended: string | null; active: boolean;
+  plate: string | null; note?: string | null; mahalla_id: number | null; mahalla: string | null; started: string; ended: string | null; active: boolean;
   minutes: number | null; pct: number | null; ack: { by: string; at: string; note: string | null } | null }
 export interface GpsAlertList { day: string; district_id: number; items: GpsAlertItem[]; open: number }
 

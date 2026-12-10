@@ -72,6 +72,7 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
         uid = matched.get(v.id)
         if uid is not None:
             v.gps_name = (units[uid] or "")[:150] or None
+            v.no_gps = False  # SmartGPS'da obyekti paydo bo'ldi — endi GPS'li
         elif units and v.origin == "gps" and v.is_active:  # bo'sh javobda (xato) hech narsa faolsizlanmaydi
             v.is_active = False
             st["vehicles_deactivated"] += 1

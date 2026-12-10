@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Alert, Box, Button, Chip, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { toast } from "@/lib/alerts";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { Pager } from "@/components/Pager";
@@ -9,13 +10,16 @@ import type { MessageKey } from "@/i18n/messages";
 import { formatDateTime } from "@/lib/format";
 import type { FleetList, FleetStatus, FleetVehicle } from "@/types";
 
-const STATUSES: FleetStatus[] = ["online", "nosignal", "unlinked", "inactive"];
-const COLOR: Record<FleetStatus, "success" | "warning" | "default" | "error"> = { online: "success", nosignal: "warning", unlinked: "error", inactive: "default" };
+const STATUSES: FleetStatus[] = ["online", "nosignal", "nogps", "unlinked", "inactive"];
+const COLOR: Record<FleetStatus, "success" | "warning" | "default" | "error" | "info"> = { online: "success", nosignal: "warning", nogps: "info",
+  unlinked: "error", inactive: "default" };
 
 /** «Mening mashinalarim»: SmartGPS «Мониторинг» ro'yxatidan sinxron kelgan mashinalar — doira bo'yicha (GPS xodimi / manager —
  * o'z tumanlari, rol rahbari / admin — hammasi), viloyat → tuman filtri. Faqat o'qish; admin'da `actions` — qo'lda tahrir (zaxira). */
-export function MyVehicles({ district, onMap, actions, toolbar, reload }: {
+export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps }: {
   district?: number; onMap?: (id: number) => void; actions?: (v: FleetVehicle) => ReactNode; toolbar?: ReactNode; reload?: number;
+  /** GPS o'rnatilmagan mashina qo'shish / belgilash (GPS xodimi, admin) */
+  canNoGps?: boolean;
 }) {
   const { t, tErr } = useI18n();
   const [data, setData] = useState<FleetList | null>(null);
@@ -25,6 +29,9 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload }: {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<FleetStatus | "">("");
   const [page, setPage] = useState(0);
+  const [bump, setBump] = useState(0);
+  const [add, setAdd] = useState<{ plate: string; model: string; district_id: number | "" } | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -33,7 +40,17 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload }: {
       setErr(null);
     } catch (e) { setErr(tErr(errorCode(e), errorMessage(e))); }
   }, [region, dist, q, status, page, tErr]);
-  useEffect(() => { const h = setTimeout(() => { load(); }, q ? 300 : 0); return () => clearTimeout(h); }, [load, q, reload]);
+  useEffect(() => { const h = setTimeout(() => { load(); }, q ? 300 : 0); return () => clearTimeout(h); }, [load, q, reload, bump]);
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try { await fn(); toast(t("saved")); setBump((x) => x + 1); return true; }
+    catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); return false; }
+    finally { setBusy(false); }
+  };
+  const save = async () => {
+    if (!add || add.district_id === "") return;
+    if (await run(() => gpsApi.addNoGps({ plate: add.plate.trim(), district_id: add.district_id as number, model: add.model.trim() || null }))) setAdd(null);
+  };
   useEffect(() => setPage(0), [region, dist, q, status]);
 
   const districts = (data?.districts ?? []).filter((d) => !region || d.region_id === region);
@@ -56,6 +73,8 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload }: {
         </TextField>}
         <TextField id="mv-q" size="small" label={t("mv_search")} value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 220 }} />
         <Box sx={{ flex: 1 }} />
+        {canNoGps && <Button variant="outlined" id="mv-add-nogps" onClick={() => setAdd({ plate: "", model: "",
+          district_id: dist || (data?.districts.length === 1 ? data.districts[0].id : "") })}>{t("mv_add_nogps")}</Button>}
         {toolbar}
       </Stack>
       {data && <Stack direction="row" spacing={1} sx={{ mb: 1.5, flexWrap: "wrap", rowGap: 1 }}>
@@ -88,6 +107,9 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload }: {
                   {v.server && <Typography variant="caption" color="text.secondary" display="block">{v.server}</Typography>}</TableCell>
                 <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                   {onMap && v.status !== "unlinked" && v.is_active && <Button size="small" onClick={() => onMap(v.id)}>{t("mv_on_map")}</Button>}
+                  {canNoGps && v.origin === "manual" && v.status !== "online" && v.status !== "nosignal" && v.is_active
+                    && <Button size="small" disabled={busy} data-mv-nogps={v.id} onClick={() => run(() => gpsApi.vehicleFlags(v.id, { no_gps: !v.no_gps }))}>
+                      {t(v.no_gps ? "mv_unmark_nogps" : "mv_mark_nogps")}</Button>}
                   {actions?.(v)}
                 </TableCell>
               </TableRow>
@@ -96,6 +118,24 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload }: {
         </Table>
       </TableContainer>}
       {data && <Pager id="mv-pager" total={data.total} page={page} onPage={setPage} />}
+      <Dialog open={!!add} onClose={() => setAdd(null)} fullWidth maxWidth="xs">
+        <DialogTitle>{t("mv_add_nogps")}</DialogTitle>
+        {add && <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("mv_nogps_hint")}</Typography>
+          <Stack spacing={2}>
+            <TextField id="mv-plate" label={t("plate")} value={add.plate} placeholder="75 123 AAA" onChange={(e) => setAdd({ ...add, plate: e.target.value })} />
+            <TextField id="mv-model" label={t("model")} value={add.model} onChange={(e) => setAdd({ ...add, model: e.target.value })} />
+            <TextField id="mv-add-district" select label={t("district")} value={add.district_id}
+              onChange={(e) => setAdd({ ...add, district_id: Number(e.target.value) })}>
+              {(data?.districts ?? []).map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+            </TextField>
+          </Stack>
+        </DialogContent>}
+        <DialogActions>
+          <Button onClick={() => setAdd(null)}>{t("cancel")}</Button>
+          <Button variant="contained" onClick={save} disabled={busy || !add || add.plate.trim().length < 4 || add.district_id === ""}>{t("save")}</Button>
+        </DialogActions>
+      </Dialog>
     </Paper>
   );
 }
