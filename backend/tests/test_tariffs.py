@@ -324,8 +324,8 @@ async def _billing_case(world, client_factory, sessionmaker, *, price, source, v
     await admin.post("/api/v1/tariffs", json={"order_no": "1", "order_date": "2026-01-01", "district_id": world["districts"]["a"], "price": 70000, "valid_from": str(T - timedelta(days=20))})
     row = next(r for r in (await acc.get("/api/v1/accounting/companies")).json()["items"] if r["customer_id"] == cid)
     forms = []
-    for d in (40, 10):
-        month = (T - timedelta(days=d)).replace(day=1)
+    # varaqa kuni — Toshkent sanasi (UTC+5), T — mashina sanasi: oy chegarasida qo'shni oy ham so'raladi
+    for month in sorted({(T - timedelta(days=d)).replace(day=1) for d in (41, 40, 39, 11, 10, 9)}):
         f = (await acc.get("/api/v1/accounting/order-forms", params={"month": str(month)})).json()
         forms += [x for x in f["items"] if x["customer_id"] == cid and x not in forms]
     return row, sorted(forms, key=lambda x: x["day"])
