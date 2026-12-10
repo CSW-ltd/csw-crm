@@ -49,6 +49,16 @@ export interface DistrictRadius {
 export interface Region { id: number; name: string }
 export interface District { id: number; name: string; region_id: number; is_active: boolean; gps_radius_m?: number | null }
 export interface AdminVehicle { id: number; plate: string; model: string | null; district_id: number; is_active: boolean }
+/** «Mening mashinalarim» (GET /gps/vehicles): SmartGPS «Мониторинг» ro'yxatidan sinxron kelgan mashina */
+export type FleetStatus = "online" | "nosignal" | "unlinked" | "inactive";
+export interface FleetVehicle extends AdminVehicle {
+  gps_name: string | null; origin: "manual" | "gps"; district: string; region_id: number; region: string | null; server: string | null;
+  last_at: string | null; speed: number | null; in_schedule: boolean; status: FleetStatus;
+}
+export interface FleetList {
+  items: FleetVehicle[]; total: number; page: number; page_size: number; counts: Record<"all" | FleetStatus, number>;
+  regions: { id: number; name: string | null }[]; districts: { id: number; name: string; region_id: number }[]; nogps_min: number;
+}
 
 export interface Vehicle {
   id: number;

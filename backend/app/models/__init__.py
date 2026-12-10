@@ -147,6 +147,9 @@ class Vehicle(Base):
     model: Mapped[str | None] = mapped_column(String(80))
     district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # manual — admin qo'shgan; gps — sinxron SmartGPS/Wialon «Мониторинг» ro'yxatidan yaratgan (ro'yxatdan chiqsa faolsizlanadi)
+    origin: Mapped[str] = mapped_column(String(10), default="manual", server_default="manual")
+    gps_name: Mapped[str | None] = mapped_column(String(150))  # SmartGPS'dagi obyekt nomi (oxirgi sinxron)
 
 
 class Shift(TimestampMixin, Base):
@@ -926,7 +929,7 @@ class MahallaGroupItem(Base):
 
 
 class VehicleLink(Base):
-    """CRM mashinasi ↔ tashqi GPS obyekti (unit). Davlat raqami bo'yicha bog'lanadi; mashina avtomatik yaratilmaydi."""
+    """CRM mashinasi ↔ tashqi GPS obyekti (unit). Davlat raqami bo'yicha bog'lanadi; sinxron CRM'da yo'q mashinani yaratadi (`gps/fleet`)."""
     __tablename__ = "vehicle_links"
     __table_args__ = (UniqueConstraint("source_id", "ext_unit_id", name="uq_vehicle_links_unit"),)
     id: Mapped[int] = mapped_column(primary_key=True)

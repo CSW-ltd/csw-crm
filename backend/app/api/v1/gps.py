@@ -15,7 +15,7 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
-from app.services.gps import alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, texnika_view, today_view, visits_view
+from app.services.gps import alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, texnika_view, today_view, vehicles_view, visits_view
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -411,6 +411,14 @@ async def map_layers(request: Request, district_id: int | None = Query(None), al
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
     return Response(body, media_type="application/json", headers=headers)
+
+
+@router.get("/vehicles")
+async def vehicles(region_id: int | None = None, district_id: int | None = None, q: str | None = Query(None, max_length=60),
+                   status: str | None = Query(None, pattern="^(online|nosignal|unlinked|inactive)$"), page: int = Query(1, ge=1),
+                   user: User = Book, db: AsyncSession = DB) -> dict:
+    """«Mening mashinalarim»: SmartGPS «Мониторинг» ro'yxatidan kelgan tuman mashinalari, doira bo'yicha (faqat o'qish)."""
+    return await vehicles_view.listing(db, user, region_id=region_id, district_id=district_id, q=q, status=status, page=page)
 
 
 @router.get("/vehicles/{vehicle_id}/track")

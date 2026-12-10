@@ -31,6 +31,7 @@ def fresh_mock():
 
 
 async def _linked_source(admin, sessionmaker, district_id) -> int:
+    mock_server.STATE["unit_groups"][7001]["u"] = [9002]  # faqat 60 101 AB (CRM v1) — sinxron boshqa mashina yaratmasin
     r = await admin.post("/api/v1/dispatch/sources", json={"system": "smartgps", "server": SERVER, "account": mock_server.MOCK_USER,
                                                            "district_id": district_id, "unit_group": "Test tumani mashinalari"})
     assert r.status_code == 200, r.text

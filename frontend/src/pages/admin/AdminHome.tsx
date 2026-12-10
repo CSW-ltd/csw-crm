@@ -86,7 +86,7 @@ export function AdminHome() {
       : x === "gpswatch" ? role === "admin" || role === "manager"  // GPS nazorat (PR-G3) — manager o'z tumanlari
       : x === "stats" ? statsOnly || can("stats.view")  // Statistika v3: legal — Shartnomalar, Murojaatlar; buxgalter — Tushum (o'z mavzulari)
       : x === "contracts" && (role === "admin" || (role === "manager" && can("stats.view"))) ? false  // S8b: Statistika › Shartnomalar ichida
-      : x === "vehicles" ? !can("stats.view") && can("vehicles.view")  // S2: mashinalar Statistika › Texnika'da; statistikasizlarga — zaxira
+      : x === "vehicles" ? role === "admin" || role === "manager"  // «Mening mashinalarim» (SmartGPS «Мониторинг»), o'z doirasi
       : TAB_PERM[x] === "admin" ? role === "admin" : (TAB_PERM[x] as string[]).some(can));
   const [newContract, setNewContract] = useState(false);
   const loc = useLocation();

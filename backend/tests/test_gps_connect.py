@@ -11,7 +11,7 @@ from app.gps import mock_server
 from app.gps.client import GpsForbidden, WialonClient, is_read_only, login_url
 from app.gps.sync import due
 from app.gps_worker import tick
-from app.models import Geozone, GeozoneGroup, GpsSource, VehicleLink
+from app.models import Geozone, GeozoneGroup, GpsSource, Vehicle, VehicleLink
 from app.services.gps.importer import _zone, zone_from_wialon
 
 SERVER = "http://mock.gps.test"
@@ -76,12 +76,15 @@ async def test_connect_and_sync(world, client_factory, sessionmaker):
     assert s["worker"]["alive"] is True
     row = next(x for x in s["sources"] if x["id"] == sid)
     assert (row["token_status"], row["token_user"], row["last_error"]) == ("ok", mock_server.MOCK_USER, None)
-    assert (row["zones"], row["groups"], row["vehicles_linked"]) == (15, 3, 1)  # guruhda 60 101 AB bor, 60 102 AB yo'q
+    # guruhda: 60 101 AB (CRM'da bor — bog'lanadi) va 01 001 AAA (CRM'da yo'q — tumanga yaratiladi)
+    assert (row["zones"], row["groups"], row["vehicles_linked"]) == (15, 3, 2)
     st = row["last_stats"]
-    assert (st["zones_new"], st["groups_new"], st["units"]) == (15, 3, 2)
+    assert (st["zones_new"], st["groups_new"], st["units"], st["vehicles_created"]) == (15, 3, 2, 1)
     async with sessionmaker() as db:
-        link = (await db.execute(select(VehicleLink).where(VehicleLink.source_id == sid))).scalar_one()
-        assert link.vehicle_id == world["vehicles"]["v1"] and link.ext_unit_id == 9002
+        links = {lk.ext_unit_id: lk.vehicle_id for lk in (await db.execute(select(VehicleLink).where(VehicleLink.source_id == sid))).scalars()}
+        assert links[9002] == world["vehicles"]["v1"]
+        new = await db.get(Vehicle, links[9001])
+        assert (new.plate, new.origin, new.district_id, new.gps_name) == ("01 001 AAA", "gps", did, "01 001 AAA (test)")
         g = (await db.execute(select(GeozoneGroup).where(GeozoneGroup.name == "Test МСП guruhi"))).scalar_one()
         assert json.loads(g.zone_ids) == [4, 6]
 
@@ -90,7 +93,8 @@ async def test_connect_and_sync(world, client_factory, sessionmaker):
     assert (await admin.post(f"/api/v1/dispatch/sources/{sid}/sync")).status_code == 200
     assert await tick(sessionmaker, transport=T) == 1
     st = (await _src(admin, sid))["last_stats"]
-    assert (st["zones_new"], st["zones_changed"], st["zones_deactivated"], st["groups_changed"], st["vehicles_linked"]) == (0, 0, 0, 0, 0)
+    assert (st["zones_new"], st["zones_changed"], st["zones_deactivated"], st["groups_changed"], st["vehicles_linked"],
+            st["vehicles_created"]) == (0, 0, 0, 0, 0, 0)
 
     # SmartGPS'da geozona o'chdi va biri o'zgardi → CRM'da o'chirilmaydi, is_active=False; o'zgargani yangilanadi
     del mock_server.STATE["zones"][2]
@@ -139,11 +143,52 @@ async def test_token_owner_and_rights(world, client_factory, sessionmaker):
     await _connect(admin, sid3, "c3" * 36)
     await tick(sessionmaker, transport=T)
     assert (await _src(admin, sid3))["token_status"] == "invalid"
-    # Topilmagan mashina guruhi — geozonalar sinxronlanadi, mashinalar bog'lanmaydi, ogohlantirish
+    # Topilmagan mashina guruhi — akkauntning barcha obyektlari olinadi (3 ta), ogohlantirish
     await admin.patch(f"/api/v1/dispatch/sources/{sid}", json={"account": mock_server.MOCK_USER, "unit_group": "Yo'q guruh"})
     await tick(sessionmaker, transport=T)
     row = await _src(admin, sid)
-    assert row["token_status"] == "ok" and row["zones"] == 15 and row["vehicles_linked"] == 0 and "Yo'q guruh" in row["last_error"]
+    assert row["token_status"] == "ok" and row["zones"] == 15 and row["vehicles_linked"] == 3 and "Yo'q guruh" in row["last_error"]
+
+
+async def test_fleet_from_monitoring(world, client_factory, sessionmaker):
+    """Mashinalar = akkauntning «Мониторинг» ro'yxati: yaratiladi, ro'yxatdan chiqsa faolsizlanadi, qaytsa faollashadi;
+    admin qo'shgani o'chirilmaydi; boshqa tumandagi raqam — yaratilmaydi (ogohlantirish)."""
+    did = world["districts"]["a"]
+    admin = await client_factory("admin")
+    mock_server.STATE["units"].update({9004: "75 201 BA", 9005: "HOWO 40 A 555 KK", 9006: "Zaxira"})
+    sid = await _source(admin, did, unit_group=None)
+    await _connect(admin, sid)
+    await tick(sessionmaker, transport=T)
+    row = await _src(admin, sid)
+    st = row["last_stats"]
+    assert (st["units"], st["vehicles_created"], st["units_skipped"], row["vehicles_linked"]) == (6, 3, 1, 4)
+    assert "75 201 BA" in row["last_error"]  # boshqa tumanda (b) band
+    async with sessionmaker() as db:
+        plates = {v.plate: v for v in (await db.execute(select(Vehicle).where(Vehicle.district_id == did))).scalars()}
+        assert {"01 001 AAA", "99 999 ZZZ", "40 A 555 KK"} <= set(plates) and plates["40 A 555 KK"].origin == "gps"
+    # obyekt ro'yxatdan chiqdi → gps-mashina faolsizlanadi, admin qo'shgani (60 101 AB) faqat bog'lanishini yo'qotadi
+    del mock_server.STATE["units"][9003], mock_server.STATE["units"][9002]
+    await admin.post(f"/api/v1/dispatch/sources/{sid}/sync")
+    await tick(sessionmaker, transport=T)
+    assert (await _src(admin, sid))["last_stats"]["vehicles_deactivated"] == 1
+    async with sessionmaker() as db:
+        assert (await db.execute(select(Vehicle).where(Vehicle.plate == "99 999 ZZZ"))).scalar_one().is_active is False
+        assert (await db.get(Vehicle, world["vehicles"]["v1"])).is_active is True
+        assert not (await db.execute(select(VehicleLink).where(VehicleLink.ext_unit_id == 9002))).scalars().all()
+    # qaytdi → qayta faollashadi
+    mock_server.STATE["units"][9003] = "99 999 ZZZ"
+    await admin.post(f"/api/v1/dispatch/sources/{sid}/sync")
+    await tick(sessionmaker, transport=T)
+    assert (await _src(admin, sid))["last_stats"]["vehicles_reactivated"] == 1
+
+
+def test_unit_plate():
+    from app.services.gps.fleet import unit_plate
+    assert unit_plate("01 123 ABC") == "01 123 ABC"
+    assert unit_plate("ISUZU 01A123BC (yangi)") == "01 A 123 BC"
+    assert unit_plate("МАЗ 30 777 ЖББ") == "30 777 ЖББ"
+    assert unit_plate("Kamaz-12") == "KAMAZ-12"
+    assert unit_plate("Zaxira") is None and unit_plate("") is None
 
 
 async def test_client_is_read_only():

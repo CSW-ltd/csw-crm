@@ -2,7 +2,7 @@ import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
 import type { AgMfy, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
-  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey } from "@/types";
+  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus } from "@/types";
 
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
 /** D3b: bozor nuqtalari — ko'rish (legal tanlaydi), yaratish / ko'chirish — GPS */
@@ -128,6 +128,9 @@ export const gpsApi = {
   /** Hajmi katta — server ETag beradi, brauzer keshi o'zgarmagan bo'lsa qayta yuklamaydi */
   map: (scope: GpsScope) => api.get<MapLayers>("/gps/map", { params: scope }).then((r) => r.data),
   track: (vehicle_id: number, day?: string) => api.get<VehicleTrackDay>(`/gps/vehicles/${vehicle_id}/track`, { params: { day } }).then((r) => r.data),
+  /** «Mening mashinalarim» — doira bo'yicha, sahifa 1 dan */
+  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; page?: number }) =>
+    api.get<FleetList>("/gps/vehicles", { params }).then((r) => r.data),
 };
 
 export const authApi = {

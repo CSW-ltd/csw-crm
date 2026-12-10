@@ -9,6 +9,8 @@ import FunctionsIcon from "@mui/icons-material/ToggleOff";
 import { useClosed } from "@/hooks/useClosed";
 import CoverageIcon from "@mui/icons-material/Insights";
 import TruckIcon from "@mui/icons-material/LocalShipping";
+import FleetIcon from "@mui/icons-material/DirectionsCar";
+import { MyVehicles } from "@/components/gps/MyVehicles";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
 import RedIcon from "@mui/icons-material/AssignmentLate";
@@ -52,7 +54,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "headstaff" | "headfunctions" | "headjournal" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); «Ogohlantirishlar» — sana bo'yicha tarix
@@ -64,6 +66,8 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "yellow", label: "gps_tab_yellow", icon: <YellowIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "schedule", label: "gps_tab_schedule", icon: <ScheduleIcon fontSize="small" />, group: "nav_g_plans" },
   { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" />, group: "nav_g_plans" },  // Qamrovdan alohida panel
+  // SmartGPS «Мониторинг» ro'yxatidan avtomatik kelgan mashinalar (doira bo'yicha)
+  { id: "vehicles", label: "mv_nav", icon: <FleetIcon fontSize="small" />, group: "nav_g_plans" },
   { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, group: "nav_g_map" },
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
   { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" />, group: "nav_g_map" },
@@ -75,7 +79,7 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
 const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal"]);
 // R2b: menyu bo'limi → rahbar yopa oladigan funksiya
 const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", alerts: "gps_alerts", red: "gps_requests",
-  yellow: "gps_requests", schedule: "gps_schedule", tex: "gps_tex", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
+  yellow: "gps_requests", schedule: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
 /**
@@ -294,6 +298,9 @@ export function GpsHome() {
             canAck={canAck && !closed("gps_alerts_ack", d.id)}
             onGo={(to) => setTab(to === "mahalla" ? "book" : "live")} />)}
       </Stack>}
+      {tab === "vehicles" && sel != null && <Box sx={{ maxWidth: 1400 }}>
+        <MyVehicles key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }} />
+      </Box>}
       {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
         initialSelected={liveVehicle} />}
       {tab === "locations" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} /></Box>}

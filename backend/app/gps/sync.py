@@ -19,7 +19,8 @@ from app.gps import objects, tokens
 from app.gps.client import GpsError, WialonClient
 from app.models import Geozone, GeozoneGroup, GpsSource, GpsSyncLog
 from app.services import situation
-from app.services.gps.importer import Zone, link_vehicles, upsert_zones, zone_from_wialon
+from app.services.gps import fleet
+from app.services.gps.importer import Zone, upsert_zones, zone_from_wialon
 from app.services.gps.names import mfy_key
 
 F_BASE, F_ZONES, F_ZGROUPS = 0x1, 0x1000, 0x100000
@@ -51,14 +52,15 @@ async def _upsert_groups(db: AsyncSession, source_id: int, groups: dict[tuple[in
 
 
 async def _units(c: WialonClient, unit_group: str | None) -> tuple[dict[int, str], bool]:
-    """GPS obyektlari {id: nom}. unit_group berilsa — faqat shu guruh a'zolari. Qaytaradi: (obyektlar, guruh topildimi)."""
+    """GPS obyektlari {id: nom} — akkauntning «Мониторинг» ro'yxati (token egasi ko'radigan barcha obyektlar).
+    unit_group berilsa va topilsa — faqat shu guruh a'zolari; topilmasa — barcha obyektlar. Qaytaradi: (obyektlar, guruh topildimi)."""
     units = {int(u["id"]): str(u.get("nm") or "") for u in await c.search("avl_unit", F_BASE) if u.get("id") is not None}
     if not unit_group:
         return units, True
     want = _key(unit_group)
     grp = next((g for g in await c.search("avl_unit_group", F_BASE) if _key(g.get("nm")) == want), None)
     if not grp:
-        return {}, False
+        return units, False
     members = {int(x) for x in grp.get("u") or []}
     return {i: n for i, n in units.items() if i in members}, True
 
@@ -133,7 +135,7 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
             raise GpsError("SmartGPS'dan birorta geozona kelmadi — CRM'dagi geozonalar o'zgartirilmadi")
         zn, _ = await upsert_zones(db, src.id, zones)
         gn = await _upsert_groups(db, src.id, groups)
-        linked = await link_vehicles(db, src.id, src.district_id, units) if src.district_id and group_found else 0
+        fl = await fleet.sync_vehicles(db, src.id, src.district_id, units) if src.district_id else {"units": len(units)}
         await db.flush()  # yangi geozonalar id oladi — obyektlar ularga bog'lanadi
         sett = objects.settings_of(src)
         sett["seen_templates"] = objects.seen_templates(resources)
@@ -148,11 +150,14 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                 for k, v in (await objects.upsert(db, src, kind, found)).items():
                     obj_stats[f"{kind}_{k}"] = v
         stats = {"resources": len(resources), "zones": len(zones), **{f"zones_{k}": v for k, v in zn.items()},
-                 "groups": len(groups), **{f"groups_{k}": v for k, v in gn.items()}, "units": len(units),
-                 "vehicles_linked": linked, "unit_group_found": group_found, **obj_stats,
+                 "groups": len(groups), **{f"groups_{k}": v for k, v in gn.items()},
+                 **{k: v for k, v in fl.items() if k != "plate_conflicts"}, "unit_group_found": group_found, **obj_stats,
                  **({"templates_missing": missing} if missing else {})}
         log.ok = True
-        warn = [] if group_found else [f"Mashinalar guruhi «{src.unit_group}» SmartGPS'da topilmadi"]
+        warn = [] if group_found else [f"Mashinalar guruhi «{src.unit_group}» SmartGPS'da topilmadi — akkauntning barcha obyektlari olindi"]
+        if fl.get("plate_conflicts"):
+            warn.append(f"Raqami boshqa tumanda band yoki admin o'chirgan: {len(fl['plate_conflicts'])} ta obyekt "
+                        f"({', '.join(fl['plate_conflicts'][:5])})")
         warn += [f"Hisobot shabloni «{m}» SmartGPS'da topilmadi" for m in missing]
         src.last_error = "; ".join(warn)[:500] or None
     except GpsError as e:  # bazaga yozish faqat barcha ma'lumot olingandan keyin — bu yerda yarim yozilgan narsa yo'q
@@ -163,7 +168,8 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
     log.stats = json.dumps(stats, ensure_ascii=False) if stats else None
     situation.activity(db, "act_gps_sync", (f"GPS sinxronlandi: {src.server} — geozona {stats.get('zones', 0)} (yangi {stats.get('zones_new', 0)}, "
                                             f"o'zgargan {stats.get('zones_changed', 0)}, o'chgan {stats.get('zones_deactivated', 0)}), "
-                                            f"mashina bog'lanishi {stats.get('vehicles_linked', 0)}") if log.ok
+                                            f"mashinalar {stats.get('units', 0)} (yangi {stats.get('vehicles_created', 0)}, faolsizlangan {stats.get('vehicles_deactivated', 0)}), "
+                                            f"bog'lanish {stats.get('vehicles_linked', 0)}") if log.ok
                        else f"GPS sinxronlash xatosi: {src.server} — {log.error}",
                        params={"server": src.server, "ok": log.ok, **stats}, district_id=src.district_id)
     await tokens.settle(db, src)

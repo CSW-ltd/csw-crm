@@ -79,6 +79,7 @@ def test_parsers_and_shift():
 
 
 async def _setup(admin, sessionmaker, world):
+    mock_server.STATE["unit_groups"][7001]["u"] = [9002]  # faqat 60 101 AB (CRM v1) — sinxron boshqa mashina yaratmasin
     a = world["districts"]["a"]
     r = await admin.post("/api/v1/dispatch/sources", json={"system": "smartgps", "server": SERVER, "account": mock_server.MOCK_USER,
                                                            "district_id": a, "unit_group": "Test tumani mashinalari"})
