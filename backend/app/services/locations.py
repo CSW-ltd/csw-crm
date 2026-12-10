@@ -2,16 +2,17 @@
 yoki umuman kiritilmagan joylashuv — GPS navbatida. Faqat «Tasdiqlash» va «O'zgartirish» (izoh majburiy); o'zgartirilsa —
 izoh GPS xodimi F.I.Sh. bilan Vaziyat paneliga va shartnomani kiritgan legal'ning bildirishnomalariga tushadi."""
 import json
+from datetime import datetime, time, timedelta
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import invalid, not_found
 from app.db.base import utcnow
-from app.models import Contract, Customer, User
+from app.models import Contract, Customer, SituationEvent, User
 from app.models.enums import LocationStatus, SituationLevel
-from app.services import access, notifications, situation
+from app.services import access, notifications, schedule, situation
 from app.services.geo import coords_error, distance_m, geofence_error
 
 QUEUE_STATUSES = ("signed", "returned", "approved", "draft", "review", "ready", "sent")  # shartnomasi bor korxonalar (loyiha va B2 jarayoni ham)
@@ -30,23 +31,54 @@ async def _last_contract(db: AsyncSession, customer_id: int) -> Contract | None:
     return (await db.execute(q)).scalar_one_or_none()
 
 
-async def queue(db: AsyncSession, actor: User, district_ids: list[int] | None = None) -> list[dict]:
-    """Tasdiqlanmagan joylashuvlar (o'z tumanlari): legal kiritgan (kutilmoqda) yoki umuman yo'q («to'ldirish kerak»)."""
+async def queue(db: AsyncSession, actor: User, district_ids: list[int] | None = None) -> dict:
+    """Tasdiqlanmagan joylashuvlar (o'z tumanlari): legal kiritgan (kutilmoqda) yoki umuman yo'q («to'ldirish kerak»).
+    L: eng uzoq kutayotgani yuqorida (`since` — oxirgi shartnoma yaratilgan vaqt); `confirmed_today` — bugun tasdiqlanganlar."""
     has_contract = select(Contract.id).where(Contract.customer_id == Customer.id, Contract.status.in_(QUEUE_STATUSES)).exists()
     q = select(Customer).where(Customer.location_status != LocationStatus.confirmed, has_contract).order_by(Customer.id.desc()).limit(500)
+    done = select(func.count()).select_from(Customer).where(Customer.location_status == LocationStatus.confirmed,
+                                                            Customer.location_confirmed_at >= _today_start())
     s = access.scope(actor)
     if s is not None:
         q = q.where(Customer.district_id.in_(s or {-1}))
+        done = done.where(Customer.district_id.in_(s or {-1}))
     if district_ids is not None:  # dispatch oynasidagi tuman tanlovi (doira allaqachon tekshirilgan)
         q = q.where(Customer.district_id.in_(district_ids or [-1]))
-    out = []
+        done = done.where(Customer.district_id.in_(district_ids or [-1]))
+    items = []
     for c in (await db.execute(q)).scalars():
         ct = await _last_contract(db, c.id)
         author = await db.get(User, ct.created_by_id) if ct and ct.created_by_id else None
-        out.append({"customer": brief(c), "contract": {"id": ct.id, "number": ct.display_number, "status": ct.status} if ct else None,
-                    "entered_by": author.full_name if author else None,
-                    "state": "missing" if c.lat is None or c.lng is None else "pending"})
-    return out
+        items.append({"customer": brief(c), "contract": {"id": ct.id, "number": ct.display_number, "status": ct.status} if ct else None,
+                      "entered_by": author.full_name if author else None,
+                      "since": ct.created_at.isoformat(timespec="seconds") if ct and ct.created_at else None,
+                      "state": "missing" if c.lat is None or c.lng is None else "pending"})
+    items.sort(key=lambda x: (x["since"] is None, x["since"] or "", x["customer"]["id"]))
+    return {"items": items, "confirmed_today": (await db.execute(done)).scalar_one()}
+
+
+def _today_start() -> datetime:
+    """Toshkent vaqti bilan bugun 00:00 — UTC'da (bazada vaqt UTC, tzsiz)."""
+    return datetime.combine(schedule.today(), time()) - timedelta(hours=5)
+
+
+async def info(db: AsyncSession, actor: User, customer_id: int) -> dict:
+    """Shartnoma ustasi / kartasi uchun: joylashuv holati, kim va qachon tasdiqlagan, GPS legal nuqtasini ko'chirgan bo'lsa — izohi."""
+    c = await db.get(Customer, customer_id)
+    if not c:
+        raise not_found("customer")
+    access.check_scope(actor, c.district_id)
+    by = await db.get(User, c.location_confirmed_by_id) if c.location_confirmed_by_id else None
+    change = None
+    if c.location_status == LocationStatus.confirmed and c.location_source == "gps":
+        ev = (await db.execute(select(SituationEvent).where(SituationEvent.kind == "location_changed", SituationEvent.ref_type == "customer",
+                                                            SituationEvent.ref_id == c.id).order_by(SituationEvent.id.desc()).limit(1))
+              ).scalar_one_or_none()
+        if ev and c.location_confirmed_at and ev.created_at >= c.location_confirmed_at - timedelta(minutes=1):
+            change = {"comment": json.loads(ev.params or "{}").get("comment")}
+    return {"status": c.location_status.value, "source": c.location_source, "lat": c.lat, "lng": c.lng, "has_geofence": bool(c.geofence),
+            "confirmed_by": by.full_name if by else None,
+            "confirmed_at": c.location_confirmed_at.isoformat(timespec="seconds") if c.location_confirmed_at else None, "change": change}
 
 
 def brief(c: Customer) -> dict:

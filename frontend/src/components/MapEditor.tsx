@@ -1,5 +1,6 @@
 /** Obyekt xaritasi (Leaflet + OSM / sun'iy yo'ldosh): nuqta, radius (doira) yoki poligon geofence.
- * onChange bo'lmasa — faqat ko'rish. Chizish Geoman orqali (pm:create → qiymat → qatlam olib tashlanadi, xarita props'dan chiziladi). */
+ * onChange bo'lmasa — faqat ko'rish. `pointOnly` (L, legal) — faqat nuqta: xaritani bosish yoki sudrash, chegara yo'q.
+ * `others` (L, GPS navbati) — boshqa kutilayotgan nuqtalar (sariq), bosilsa `onPickOther`. Chizish Geoman orqali (pm:create → qiymat → qatlam olib tashlanadi, xarita props'dan chiziladi). */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import UndoIcon from "@mui/icons-material/Undo";
@@ -10,14 +11,22 @@ import "@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css";
 import iconUrl from "leaflet/dist/images/marker-icon.png";
 import iconRetinaUrl from "leaflet/dist/images/marker-icon-2x.png";
 import shadowUrl from "leaflet/dist/images/marker-shadow.png";
-import { Circle, LayersControl, MapContainer, Marker, Polygon, TileLayer, useMap } from "react-leaflet";
+import { Circle, CircleMarker, LayersControl, MapContainer, Marker, Polygon, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import { useI18n } from "@/i18n/I18nContext";
 import type { Geofence } from "@/types";
 
 L.Icon.Default.mergeOptions({ iconUrl, iconRetinaUrl, shadowUrl });
 
 export interface MapValue { lat: number | null; lng: number | null; geofence: Geofence | null }
-interface Props { value: MapValue; onChange?: (v: MapValue) => void; height?: number; error?: string }
+export interface MapOther { id: number; lat: number; lng: number; label: string }
+interface Props { value: MapValue; onChange?: (v: MapValue) => void; height?: number; error?: string; pointOnly?: boolean;
+  others?: MapOther[]; onPickOther?: (id: number) => void; hint?: string }
+
+/** pointOnly: xaritani bosish — nuqta shu yerga. */
+function ClickPoint({ onPick }: { onPick: (lat: number, lng: number) => void }) {
+  useMapEvents({ click: (e) => onPick(+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)) });
+  return null;
+}
 
 const UZ: [number, number] = [41.3, 64.5];
 
@@ -79,7 +88,19 @@ function Fit({ value }: { value: MapValue }) {
   return null;
 }
 
-export default function MapEditor({ value, onChange, height = 360, error }: Props) {
+/** Nuqta yo'q bo'lsa — boshqa kutilayotgan nuqtalar ko'rinadigan qilib (bir marta). */
+function FitOthers({ others }: { others: MapOther[] }) {
+  const map = useMap();
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current || !others.length) return;
+    done.current = true;
+    map.fitBounds(L.latLngBounds(others.map((o) => [o.lat, o.lng] as [number, number])), { padding: [40, 40], maxZoom: 15 });
+  }, [map, others]);
+  return null;
+}
+
+export default function MapEditor({ value, onChange, height = 360, error, pointOnly, others, onPickOther, hint }: Props) {
   const { t } = useI18n();
   const mapRef = useRef<L.Map | null>(null);
   const editable = !!onChange;
@@ -128,13 +149,15 @@ export default function MapEditor({ value, onChange, height = 360, error }: Prop
       {editable && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
         <Button size="small" variant="outlined" startIcon={<UndoIcon />} onClick={undo} disabled={!canUndo && !drawing} id="map-undo"
           title="Ctrl/Cmd+Z">{t("map_undo")}</Button>
-        <Button size="small" variant="outlined" onClick={() => draw("Marker")} id="map-point">{t("map_point")}</Button>
-        <Button size="small" variant="outlined" onClick={() => draw("Circle")} id="map-circle">{t("map_circle")}</Button>
-        <Button size="small" variant="outlined" onClick={() => draw("Polygon")} id="map-polygon">{t("map_polygon")}</Button>
+        {!pointOnly && <>
+          <Button size="small" variant="outlined" onClick={() => draw("Marker")} id="map-point">{t("map_point")}</Button>
+          <Button size="small" variant="outlined" onClick={() => draw("Circle")} id="map-circle">{t("map_circle")}</Button>
+          <Button size="small" variant="outlined" onClick={() => draw("Polygon")} id="map-polygon">{t("map_polygon")}</Button>
+        </>}
         {gf?.type === "circle" && <TextField size="small" type="number" label={t("map_radius_m")} value={gf.radius} sx={{ width: 140 }}
           inputProps={{ min: 10, max: 3000 }} onChange={(e) => change({ ...value, geofence: { type: "circle", radius: Math.max(0, Number(e.target.value) || 0) } })} />}
         {(pos || gf) && <Button size="small" color="error" onClick={() => change({ lat: null, lng: null, geofence: null })} id="map-clear">{t("map_clear")}</Button>}
-        <Typography variant="caption" color="text.secondary">{t("map_hint")}</Typography>
+        <Typography variant="caption" color="text.secondary">{hint ?? t(pointOnly ? "map_hint_point" : "map_hint")}</Typography>
       </Stack>}
       <Box sx={{ height, borderRadius: 1, overflow: "hidden", border: 1, borderColor: error ? "error.main" : "divider" }}>
         <MapContainer center={center} zoom={pos ? 16 : 6} style={{ height: "100%", width: "100%" }} ref={mapRef} scrollWheelZoom>
@@ -151,8 +174,13 @@ export default function MapEditor({ value, onChange, height = 360, error }: Prop
             eventHandlers={editable ? { dragend: (e) => { const p = (e.target as L.Marker).getLatLng(); change({ ...value, lat: p.lat, lng: p.lng }); } } : undefined} />}
           {pos && gf?.type === "circle" && <Circle center={pos} radius={gf.radius} pathOptions={{ color: "#1E6FD9" }} />}
           {gf?.type === "polygon" && <Polygon positions={gf.points} pathOptions={{ color: "#1E6FD9" }} />}
-          {editable && <Draw value={value} onChange={change} onDrawing={setDrawing} />}
+          {others?.map((o) => <CircleMarker key={o.id} center={[o.lat, o.lng]} radius={8}
+            pathOptions={{ color: "#fff", weight: 2, fillColor: "#e0a800", fillOpacity: 1 }}
+            eventHandlers={onPickOther ? { click: () => onPickOther(o.id) } : undefined}><Tooltip>{o.label}</Tooltip></CircleMarker>)}
+          {editable && !pointOnly && <Draw value={value} onChange={change} onDrawing={setDrawing} />}
+          {editable && pointOnly && <ClickPoint onPick={(lat, lng) => change({ lat, lng, geofence: null })} />}
           <Fit value={value} />
+          {!pos && others && <FitOthers others={others} />}
         </MapContainer>
       </Box>
       {error && <Typography variant="caption" color="error">{error}</Typography>}

@@ -20,6 +20,7 @@ from app.schemas import (
 from app.services import access
 from app.services import customer_photos as photos
 from app.services import customer_service as svc
+from app.services import locations
 from app.services.storage import Storage
 
 router = APIRouter(prefix="/customers", tags=["customers"])
@@ -109,6 +110,12 @@ async def add_contract(customer_id: int, body: ContractIn, user: User = Contract
 @router.post("/{customer_id}/location/confirm", response_model=CustomerDetailOut)
 async def confirm_location(customer_id: int, body: LocationConfirmIn, user: User = Confirmer, db: AsyncSession = DB):
     return _detail(await svc.confirm_location(db, customer_id, body, user))
+
+
+@router.get("/{customer_id}/location")
+async def location_info(customer_id: int, user: User = Reader, db: AsyncSession = DB) -> dict:
+    """L: joylashuv holati — kim/qachon tasdiqlagan, GPS ko'chirgan bo'lsa izohi (legal shartnoma ustasida ko'radi)."""
+    return await locations.info(db, user, customer_id)
 
 
 # --- D2c: bino rasmlari (3 tagacha): yuklash — legal (customers.contract), ko'rish — customers.view (GPS ham) ---

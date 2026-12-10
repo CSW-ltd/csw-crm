@@ -1,66 +1,133 @@
-/** GPS: joylashuvni tasdiqlash — legal shartnomada kiritgan (yoki kiritmagan) nuqta/geofence/kadastr.
- * Faqat «Tasdiqlash» va «O'zgartirish» (legal kiritganini o'zgartirsa — izoh majburiy; legal'ga bildirishnoma ketadi). */
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from "@mui/material";
+/** GPS: joylashuvni tasdiqlash (L, wireframe 7) — chapda navbat (eng uzoq kutayotgani yuqorida, qidiruv, holat filtri, 10 tadan),
+ * o'ngda tuman xaritasi: tanlangan korxona tahrirda (nuqta + poligon / radius), qolgan kutilayotgan nuqtalar sariq.
+ * Legal faqat nuqta qo'yadi; chegarani GPS chizadi. Legal nuqtasi ko'chsa yoki kadastri o'zgarsa — izoh majburiy (legal'ga bildirishnoma).
+ * «Tasdiqlash va keyingisi» — navbatdagi korxona avtomatik ochiladi. */
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Alert, Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
+  Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import { locationsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
-import type { Geofence, LocationQueueItem } from "@/types";
+import type { Geofence, LocationQueue, LocationQueueItem } from "@/types";
 import type { MapValue } from "@/components/MapEditor";
 import { CustomerPhotos } from "@/components/CustomerPhotos";
 
 const MapEditor = lazy(() => import("@/components/MapEditor"));
+type Filter = "all" | "missing" | "pending";
+const DAY = 86_400_000;
+const daysSince = (iso: string | null) => (iso ? Math.max(0, Math.floor((Date.now() - new Date(iso + "Z").getTime()) / DAY)) : null);
+/** Taxminiy masofa (m) — izoh kerakmi, sahifada ko'rsatish uchun; aniq tekshiruv backend'da. */
+const distM = (a: [number, number], b: [number, number]) => {
+  const k = 111_320, dx = (a[1] - b[1]) * k * Math.cos((a[0] * Math.PI) / 180), dy = (a[0] - b[0]) * k;
+  return Math.hypot(dx, dy);
+};
 
 /** districtId — dispatch oynasida tanlangan tuman; berilmasa — xodimning barcha tumanlari. */
 export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) => void; districtId?: number }) {
   const { t } = useI18n();
-  const [items, setItems] = useState<LocationQueueItem[] | null>(null);
-  const [open, setOpen] = useState<LocationQueueItem | null>(null);
-  const pg = usePaged(items);
+  const [data, setData] = useState<LocationQueue | null>(null);
+  const [sel, setSel] = useState<number | null>(null);
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
   const load = useCallback(async () => {
     const r = await locationsApi.queue(districtId);
-    setItems(r); onCount?.(r.length);
+    setData(r); onCount?.(r.items.length);
+    return r;
   }, [onCount, districtId]);
-  useEffect(() => { load().catch(() => setItems([])); }, [load]);
-  if (!items) return <Typography color="text.secondary">…</Typography>;
+  useEffect(() => { load().then((r) => setSel(r.items[0]?.customer.id ?? null)).catch(() => setData({ items: [], confirmed_today: 0 })); }, [load]);
+
+  const items = useMemo(() => data?.items ?? [], [data]);
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return items.filter((x) => (filter === "all" || x.state === filter) && (!s || [x.contract?.number, x.customer.name, x.customer.legal_address]
+      .some((v) => (v ?? "").toLowerCase().includes(s))));
+  }, [items, q, filter]);
+  const pg = usePaged(shown, `${q}|${filter}`);
+  const cur = items.find((x) => x.customer.id === sel) ?? null;
+  if (!data) return <Typography color="text.secondary">…</Typography>;
+
+  const n = { missing: items.filter((x) => x.state === "missing").length, pending: items.filter((x) => x.state === "pending").length };
+  const oldest = items[0] ?? null;
+  const done = async () => {
+    const idx = shown.findIndex((x) => x.customer.id === sel);
+    const r = await load();
+    const rest = shown.filter((x) => x.customer.id !== sel && r.items.some((y) => y.customer.id === x.customer.id));
+    setSel((rest[Math.min(idx, rest.length - 1)] ?? r.items[0])?.customer.id ?? null);
+  };
+  const kpi = (label: string, value: string, tone: "error" | "warning" | "success" | undefined, sub?: string, id?: string) => (
+    <Paper variant="outlined" data-loc-kpi={id} sx={{ flex: "1 1 180px", px: 1.75, py: 1,
+      ...(tone && tone !== "success" ? { bgcolor: (th) => alpha(th.palette[tone].main, 0.1), borderColor: "transparent" } : {}) }}>
+      <Typography variant="caption" color={tone && tone !== "success" ? `${tone}.dark` : "text.secondary"}>{label}</Typography>
+      <Typography sx={{ fontSize: 24, fontWeight: 800, color: tone ? `${tone}.${tone === "success" ? "main" : "dark"}` : undefined }}>{value}</Typography>
+      {sub && <Typography variant="caption" color="text.secondary">{sub}</Typography>}
+    </Paper>);
+
   return (
     <Stack spacing={1.5} id="gps-locations">
-      {!items.length && <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>{t("loc_empty")}</Typography>}
-      {pg.rows.map((x) => (
-        <Box key={x.customer.id} data-location={x.customer.id} onClick={() => setOpen(x)} sx={{ cursor: "pointer", border: 1, borderColor: "divider",
-          borderLeft: 6, borderLeftColor: x.state === "missing" ? "error.main" : "warning.main", borderRadius: 1, p: 1.5, "&:hover": { bgcolor: "action.hover" } }}>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography fontWeight={700}>{x.contract?.number ?? "—"}</Typography>
-            <Typography>· {x.customer.name}</Typography>
-            <Chip size="small" color={x.state === "missing" ? "error" : "warning"} label={t(`loc_state_${x.state}`)} />
+      <Stack direction="row" spacing={1.25} useFlexGap flexWrap="wrap">
+        {kpi(t("loc_k_missing"), String(n.missing), "error", t("loc_k_missing_d"), "missing")}
+        {kpi(t("loc_k_pending"), String(n.pending), "warning", t("loc_k_pending_d"), "pending")}
+        {kpi(t("loc_k_today"), String(data.confirmed_today), "success", undefined, "today")}
+        {kpi(t("loc_k_oldest"), oldest ? t("loc_days", { n: daysSince(oldest.since) ?? 0 }) : "—", undefined,
+          oldest?.contract ? t("loc_k_oldest_d", { n: oldest.contract.number }) : undefined, "oldest")}
+      </Stack>
+      {!items.length ? <Alert severity="success">{t("loc_empty")}</Alert> :
+      <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "430px minmax(0, 1fr)" }, alignItems: "start" }}>
+        <Paper variant="outlined" sx={{ p: 1.5 }}>
+          <Stack spacing={1.25}>
+            <TextField size="small" label={t("loc_search")} value={q} onChange={(e) => setQ(e.target.value)} id="loc-search" />
+            <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
+              {(["all", "missing", "pending"] as Filter[]).map((f) => <Chip key={f} data-loc-filter={f} clickable onClick={() => setFilter(f)}
+                color={filter === f ? "primary" : "default"} variant={filter === f ? "filled" : "outlined"}
+                label={`${t(`loc_f_${f}`)} · ${f === "all" ? items.length : n[f]}`} />)}
+            </Stack>
+            <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+              <Table size="small">
+                <TableHead><TableRow sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
+                  <TableCell>{t("loc_col_contract")}</TableCell><TableCell sx={{ width: 130 }}>{t("loc_col_state")}</TableCell>
+                </TableRow></TableHead>
+                <TableBody>{pg.rows.map((x) => { const d = daysSince(x.since); const on = x.customer.id === sel;
+                  return <TableRow key={x.customer.id} hover selected={on} onClick={() => setSel(x.customer.id)} sx={{ cursor: "pointer" }}
+                    data-location={x.customer.id}>
+                    <TableCell><b>{x.contract?.number ?? "—"}</b> · {x.customer.name}
+                      <Typography variant="caption" display="block" color="text.secondary">{x.customer.legal_address ?? "—"}</Typography></TableCell>
+                    <TableCell><Chip size="small" color={x.state === "missing" ? "error" : "warning"} label={t(`loc_f_${x.state}`)} />
+                      <Typography variant="caption" display="block" color="text.secondary">
+                        {d == null ? "" : d === 0 ? t("loc_today") : t("loc_days", { n: d })}</Typography></TableCell>
+                  </TableRow>; })}</TableBody>
+              </Table>
+            </TableContainer>
+            {!shown.length && <Typography variant="body2" color="text.secondary">{t("loc_none_found")}</Typography>}
+            {pg.pager}
           </Stack>
-          <Typography variant="body2" color="text.secondary">
-            {[x.customer.legal_address, x.customer.cadastre && `${t("loc_kadastr")}: ${x.customer.cadastre}`,
-              x.entered_by && t("loc_entered_by", { name: x.entered_by })].filter(Boolean).join(" · ")}
-          </Typography>
-        </Box>
-      ))}
-      {pg.pager}
-      {open && <ConfirmDialog item={open} onClose={() => setOpen(null)} onDone={() => { setOpen(null); load().catch(() => undefined); }} />}
+        </Paper>
+        {cur ? <Editor key={cur.customer.id} item={cur} others={items.filter((x) => x.customer.id !== cur.customer.id)}
+          onPick={setSel} onDone={done} /> : <Alert severity="info">{t("loc_pick")}</Alert>}
+      </Box>}
     </Stack>
   );
 }
 
-function ConfirmDialog({ item, onClose, onDone }: { item: LocationQueueItem; onClose: () => void; onDone: () => void }) {
+/** Tanlangan korxona: xarita (tahrir), ma'lumot, rasmlar, kadastr, izoh, «Tasdiqlash va keyingisi». */
+function Editor({ item, others, onPick, onDone }: { item: LocationQueueItem; others: LocationQueueItem[]; onPick: (id: number) => void;
+  onDone: () => void }) {
   const { t, tErr } = useI18n();
   const c = item.customer;
-  const orig: MapValue = { lat: c.lat, lng: c.lng, geofence: c.geofence };
-  const [val, setVal] = useState<MapValue>(orig);
+  const [val, setVal] = useState<MapValue>({ lat: c.lat, lng: c.lng, geofence: c.geofence });
   const [cad, setCad] = useState(c.cadastre ?? "");
-  const [editing, setEditing] = useState(item.state === "missing");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const fromLegal = item.state === "pending" && c.location_source === "legal";
-  const ready = val.lat != null && val.lng != null && !!val.geofence;
+  const moved = fromLegal && val.lat != null && val.lng != null && c.lat != null && c.lng != null && distM([c.lat, c.lng], [val.lat, val.lng]) > 1;
+  const cadChanged = fromLegal && !!c.cadastre && !!cad.trim() && cad.trim() !== c.cadastre;
+  const needComment = moved || cadChanged;
+  const ready = val.lat != null && val.lng != null && !!val.geofence && (!needComment || comment.trim().length >= 3);
+  const pins = useMemo(() => others.filter((x) => x.customer.lat != null && x.customer.lng != null)
+    .map((x) => ({ id: x.customer.id, lat: x.customer.lat!, lng: x.customer.lng!, label: `${x.contract?.number ?? "—"} · ${x.customer.name}` })), [others]);
   const save = async () => {
-    if (!ready) { toast(t("loc_need_geofence"), "error"); return; }
     setBusy(true);
     try {
       await locationsApi.confirm(c.id, { lat: val.lat!, lng: val.lng!, geofence: val.geofence as Geofence, cadastre: cad.trim() || null,
@@ -69,31 +136,31 @@ function ConfirmDialog({ item, onClose, onDone }: { item: LocationQueueItem; onC
     } catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={() => !busy && onClose()} fullWidth maxWidth="md" id="loc-dialog">
-      <DialogTitle sx={{ fontWeight: 700 }}>{item.contract?.number ?? "—"} · {c.name}</DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={1.5}>
-          <Typography variant="body2" color="text.secondary">
-            {[c.legal_address, item.entered_by && t("loc_entered_by", { name: item.entered_by })].filter(Boolean).join(" · ")}
-          </Typography>
-          {item.state === "missing" && <Alert severity="warning">{t("loc_state_missing")}</Alert>}
+    <Stack spacing={1.5} id="loc-editor" data-loc-editor={c.id} sx={{ minWidth: 0 }}>
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <Typography fontWeight={700} sx={{ mb: 1 }}>{item.contract?.number ?? "—"} · {c.name}</Typography>
+        <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
+          <MapEditor value={val} onChange={setVal} height={460} others={pins} onPickOther={onPick} />
+        </Suspense>
+      </Paper>
+      <Paper variant="outlined" sx={{ p: 1.75, display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" } }}>
+        <Stack spacing={0.75}>
+          <Typography variant="body2"><Box component="span" color="text.secondary">{t("loc_legal_address")}: </Box>{c.legal_address ?? "—"}</Typography>
+          <Typography variant="body2"><Box component="span" color="text.secondary">{t("loc_entered")}: </Box>
+            {item.state === "missing" ? t("loc_entered_none") : `${item.entered_by ?? "—"} · ${t(c.geofence ? "loc_entered_gf" : "loc_entered_point")}`}</Typography>
           <CustomerPhotos customerId={c.id} />
-          <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
-            <MapEditor value={val} onChange={editing ? setVal : undefined} height={420} />
-          </Suspense>
-          {!val.geofence && <Alert severity="info">{t("loc_need_geofence")}</Alert>}
-          <TextField size="small" label={t("loc_kadastr")} value={cad} onChange={(e) => setCad(e.target.value)} disabled={!editing}
-            inputProps={{ maxLength: 40 }} />
-          {editing && fromLegal && <TextField id="loc-comment" size="small" multiline minRows={2} label={t("loc_comment")} value={comment}
-            onChange={(e) => setComment(e.target.value)} inputProps={{ maxLength: 500 }} />}
         </Stack>
-      </DialogContent>
-      <DialogActions sx={{ px: 3, py: 1.5, gap: 1 }}>
-        <Button onClick={onClose} disabled={busy}>{t("cancel")}</Button>
-        {!editing && <Button id="loc-change" variant="outlined" onClick={() => setEditing(true)} disabled={busy}>{t("loc_change")}</Button>}
-        <Button id="loc-confirm" variant="contained" disableElevation onClick={save} disabled={busy || !ready}>
-          {t(editing && fromLegal ? "loc_save_change" : "loc_confirm")}</Button>
-      </DialogActions>
-    </Dialog>
+        <Stack spacing={1.25}>
+          <TextField size="small" label={t("loc_kadastr")} value={cad} onChange={(e) => setCad(e.target.value)} inputProps={{ maxLength: 40 }} />
+          {needComment && <TextField id="loc-comment" size="small" multiline minRows={2} required error={comment.trim().length < 3}
+            label={t("loc_comment_req")} value={comment} onChange={(e) => setComment(e.target.value)} inputProps={{ maxLength: 500 }} />}
+          {!val.geofence && <Alert severity="info" sx={{ py: 0 }}>{t("loc_need_geofence")}</Alert>}
+          <Stack direction="row" spacing={1}>
+            <Button id="loc-confirm" variant="contained" disableElevation onClick={save} disabled={busy || !ready}>{t("loc_confirm_next")}</Button>
+          </Stack>
+          <Typography variant="caption" color="text.secondary">{t("loc_confirm_hint")}</Typography>
+        </Stack>
+      </Paper>
+    </Stack>
   );
 }

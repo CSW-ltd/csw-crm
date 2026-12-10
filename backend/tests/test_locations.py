@@ -38,28 +38,41 @@ async def _legal_contract(world, legal, stir="309777111", lat=40.6415, lng=72.23
     return cust["id"], r.json()
 
 
-async def test_contract_geofence_validated(world, client_factory):
-    legal = await client_factory("legal")
+async def test_legal_point_only(world, client_factory, sessionmaker):
+    """L: legal faqat nuqta beradi — chegara (hatto noto'g'ri) e'tiborsiz; nuqta ko'chsa GPS chizgan chegara o'chadi, qayta navbatga."""
+    legal, gps = await client_factory("legal"), await client_factory("gps")
     a = world["districts"]["a"]
     cust = (await legal.post("/api/v1/contracts/counterparty", json={"stir": "309777112", "name": "Gf MChJ", "district_id": a})).json()
     bad = {**REQ, "stir": "309777112", "name": "Gf MChJ", "geofence": {"type": "circle", "radius": 1}}
     errs = (await legal.post("/api/v1/contracts/check", json=body(cust["id"], requisites=bad))).json()["errors"]
-    assert {"field": "geofence", "code": "bad_radius"} in errs
+    assert not [e for e in errs if e["field"] == "geofence"]
+    cid, _ = await _legal_contract(world, legal, stir="309777115", gf=CIRCLE)
+    assert (await gps.post(f"/api/v1/gps/locations/{cid}/confirm", json={"lat": 40.6415, "lng": 72.2390, "geofence": CIRCLE})).status_code == 200
+    from app.services.contracts import _apply_location
+    async with sessionmaker() as s:
+        c = await s.get(Customer, cid)
+        _apply_location(c, 40.6415, 72.2390)  # o'sha nuqta — o'zgarmaydi
+        assert c.location_status == LocationStatus.confirmed and c.geofence
+        _apply_location(c, 40.6420, 72.2390)
+        assert (c.location_status, c.location_source, c.geofence) == (LocationStatus.pending, "legal", None)
 
 
 async def test_gps_queue_and_confirm_unchanged(world, client_factory, sessionmaker):
     legal, gps = await client_factory("legal"), await client_factory("gps")
     cid, ct = await _legal_contract(world, legal, gf=CIRCLE)
     q = (await gps.get("/api/v1/gps/locations")).json()
-    row = next(x for x in q if x["customer"]["id"] == cid)
+    row = next(x for x in q["items"] if x["customer"]["id"] == cid)
     assert row["state"] == "pending" and row["contract"]["number"] == ct["display_number"] and row["entered_by"] == "Yurist"
-    assert row["customer"]["geofence"] == CIRCLE
+    assert row["customer"]["geofence"] is None and row["since"]  # L: legal chegarasi e'tiborsiz — faqat nuqta
     # Tasdiqlash — o'zgarishsiz, izoh shart emas
     r = await gps.post(f"/api/v1/gps/locations/{cid}/confirm", json={"lat": 40.6415, "lng": 72.2390, "geofence": CIRCLE})
     assert r.status_code == 200, r.text
     assert r.json()["location_status"] == "confirmed" and r.json()["location_source"] == "gps"
-    assert all(x["customer"]["id"] != cid for x in (await gps.get("/api/v1/gps/locations")).json())
+    q = (await gps.get("/api/v1/gps/locations")).json()
+    assert all(x["customer"]["id"] != cid for x in q["items"]) and q["confirmed_today"] == 1
     assert (await legal.get("/api/v1/notifications")).json()["unread"] == 0
+    i = (await legal.get(f"/api/v1/customers/{cid}/location")).json()
+    assert (i["status"], i["confirmed_by"], i["change"], i["has_geofence"]) == ("confirmed", "GPS", None, True)
 
 
 async def test_gps_change_requires_comment_and_notifies_legal(world, client_factory, sessionmaker):
@@ -81,6 +94,8 @@ async def test_gps_change_requires_comment_and_notifies_legal(world, client_fact
     assert n["items"][0]["params"]["comment"] == "Kirish darvozasi boshqa ko'chada"
     assert (await legal.post("/api/v1/notifications/read", json={})).status_code == 204
     assert (await legal.get("/api/v1/notifications")).json()["unread"] == 0
+    i = (await legal.get(f"/api/v1/customers/{cid}/location")).json()
+    assert i["change"] == {"comment": "Kirish darvozasi boshqa ko'chada"}
     # Boshqa xodim bu bildirishnomani ko'rmaydi
     assert (await gps.get("/api/v1/notifications")).json()["items"] == []
 
@@ -91,7 +106,7 @@ async def test_missing_location_filled_by_gps(world, client_factory, sessionmake
     cust = (await legal.post("/api/v1/contracts/counterparty", json={"stir": "309777114", "name": "Nuqtasiz MChJ", "district_id": a})).json()
     req = {k: v for k, v in REQ.items() if k not in ("lat", "lng")} | {"stir": "309777114", "name": "Nuqtasiz MChJ"}
     assert (await legal.post("/api/v1/contracts", json=body(cust["id"], requisites=req))).status_code == 201
-    row = next(x for x in (await gps.get("/api/v1/gps/locations")).json() if x["customer"]["id"] == cust["id"])
+    row = next(x for x in (await gps.get("/api/v1/gps/locations")).json()["items"] if x["customer"]["id"] == cust["id"])
     assert row["state"] == "missing"
     r = await gps.post(f"/api/v1/gps/locations/{cust['id']}/confirm", json={"lat": 40.64, "lng": 72.24, "geofence": CIRCLE})
     assert r.status_code == 200, r.text  # legal kiritmagan — izohsiz

@@ -246,7 +246,7 @@ async def test_locations_filtered_by_district(world, client_factory, sessionmake
             db.add(Contract(customer_id=c.id, number=f"T-{d}", type=ContractType.monthly, status="approved",
                             valid_from=date.today(), valid_to=date.today() + timedelta(days=30)))
         await db.commit()
-    names = lambda r: {x["customer"]["name"] for x in r.json()}
+    names = lambda r: {x["customer"]["name"] for x in r.json()["items"]}
     assert {"A korxona", "B korxona"} <= names(await admin.get("/api/v1/gps/locations"))
     only_b = names(await admin.get("/api/v1/gps/locations", params={"district_id": b}))
     assert "B korxona" in only_b and "A korxona" not in only_b

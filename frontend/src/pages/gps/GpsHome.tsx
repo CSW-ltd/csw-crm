@@ -132,7 +132,7 @@ export function GpsHome() {
     setRed(r); setYellow(y.items); setLoaded(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel]);
-  useEffect(() => { if (one !== undefined || sel === "all") locationsApi.queue(one).then((r) => setLocCount(r.length)).catch(() => undefined); }, [sel, one]);
+  useEffect(() => { if (one !== undefined || sel === "all") locationsApi.queue(one).then((r) => setLocCount(r.items.length)).catch(() => undefined); }, [sel, one]);
 
   useEffect(() => {
     load().catch(() => undefined);
@@ -273,7 +273,7 @@ export function GpsHome() {
       </Stack>}
       {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
         initialSelected={liveVehicle} />}
-      {tab === "locations" && sel != null && <Box sx={{ maxWidth: 1100 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} /></Box>}
+      {tab === "locations" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} /></Box>}
       {tab === "sites" && sel != null && districts && <Box sx={{ maxWidth: 1100 }}><SitesTab key={String(sel)} districtId={one} districts={districts}
         canEdit={canAck} /></Box>}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}

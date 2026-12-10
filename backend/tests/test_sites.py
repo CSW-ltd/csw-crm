@@ -42,7 +42,7 @@ async def test_site_lifecycle(world, client_factory, sessionmaker):
         c = await s.get(Customer, cid)
         assert (c.lat, c.lng, c.location_status.value, c.location_source) == (40.64, 72.24, "confirmed", "site")
     # Joylashuv navbatiga tushmaydi
-    assert cid not in [x["customer"]["id"] for x in (await gps.get("/api/v1/gps/locations")).json()]
+    assert cid not in [x["customer"]["id"] for x in (await gps.get("/api/v1/gps/locations")).json()["items"]]
     d = (await legal.get(f"/api/v1/sites/{sid}")).json()
     assert d["customers"] == 1 and [x["id"] for x in d["customers_list"]] == [cid] and d["customers_list"][0]["contract"]["number"]
 

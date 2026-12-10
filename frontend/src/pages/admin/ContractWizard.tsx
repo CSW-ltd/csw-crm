@@ -7,7 +7,7 @@ import FactCheckIcon from "@mui/icons-material/FactCheck";
 import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
 import DescriptionIcon from "@mui/icons-material/Description";
 import DrawIcon from "@mui/icons-material/Draw";
-import { contractsApi, customersApi, sitesApi, tariffsApi } from "@/api/endpoints";
+import { contractsApi, customersApi, locationsApi, sitesApi, tariffsApi } from "@/api/endpoints";
 import { onlyDigits } from "@/components/DigitsField";
 import { errorCode, errorMessage } from "@/api/client";
 import { CoordFields } from "@/components/CoordFields";
@@ -19,7 +19,7 @@ import { CustomerPhotos } from "@/components/CustomerPhotos";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { Appeal, ContractCheck, ContractDraft, ContractItem, ContractType, District, Requisites, Site, StirLookup, PaperReason } from "@/types";
+import type { Appeal, ContractCheck, ContractDraft, ContractItem, ContractType, District, LocationInfo, Requisites, Site, StirLookup, PaperReason } from "@/types";
 import { fmtMoney } from "./CompaniesTab";
 import { ExistingImport } from "./ExistingContracts";
 
@@ -76,6 +76,9 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
   const [step, setStep] = useState(contractId ? -1 : 1);  // forma darhol (Excel — 0)
   const [ct, setCt] = useState<ContractItem | null>(null);
   const [customer, setCustomer] = useState<{ id: number; name: string; district_id: number } | null>(null);
+  // L: GPS tasdig'i (kim, qachon) va GPS legal nuqtasini ko'chirgan bo'lsa — izohi
+  const [locInfo, setLocInfo] = useState<LocationInfo | null>(null);
+  useEffect(() => { setLocInfo(null); if (customer) locationsApi.info(customer.id).then(setLocInfo).catch(() => undefined); }, [customer?.id]);  // eslint-disable-line react-hooks/exhaustive-deps
   const emptyForm = (): Omit<ContractDraft, "customer_id"> => ({ requisites: EMPTY_REQ, type: "by_volume", price: null, annual_volume: null,
     annual_trips: null, valid_from: todayIso(), valid_to: yearEnd(), place: "", sign_method: "electronic", price_reason: "" });
   const [form, setForm] = useState<Omit<ContractDraft, "customer_id">>(emptyForm);
@@ -400,11 +403,13 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
             {onSite ? <Alert severity="success" variant="outlined" sx={{ gridColumn: "1 / -1" }} id="ctr-site-loc">{t("site_loc_from")}</Alert>
               : <CoordFields lat={form.requisites.lat} lng={form.requisites.lng} error={errOf("coords") ? helper("coords") : undefined}
               status={coordStatus()}
-              onChange={(lat, lng) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat, lng } })); setChecked(null); }} />}
+              onChange={(lat, lng) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat, lng, geofence: null } })); setChecked(null); }} />}
+            {!onSite && <LocInfoNote info={locInfo} lat={form.requisites.lat} lng={form.requisites.lng} />}
             <Suspense fallback={<Typography variant="caption" color="text.secondary" sx={{ gridColumn: "1 / -1" }}>…</Typography>}>
+              {/* L: legal faqat nuqta qo'yadi (bosish / sudrash); chegarani GPS chizadi — tasdiqlangan chegara faqat ko'rinadi */}
               <MapEditor value={{ lat: form.requisites.lat ?? null, lng: form.requisites.lng ?? null, geofence: form.requisites.geofence ?? null }}
-                error={errOf("geofence") ? helper("geofence") : undefined}
-                onChange={onSite ? undefined : (v) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat: v.lat, lng: v.lng, geofence: v.geofence } })); setChecked(null); }} />
+                pointOnly
+                onChange={onSite ? undefined : (v) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat: v.lat, lng: v.lng, geofence: null } })); setChecked(null); }} />
             </Suspense>
             <Box sx={{ gridColumn: "1 / -1" }}>
               {customer ? <CustomerPhotos customerId={customer.id} editable={can("customers.contract")} />
@@ -698,4 +703,21 @@ export function StatusChip({ status }: { status: ContractItem["status"] }) {
     approved: { bgcolor: STAGE.green.bg, color: "#fff" },
   })[status], [status]);
   return <Chip size="small" label={t(`cs_${status}` as MessageKey)} sx={{ ...sx, fontWeight: 600 }} data-status={status} />;
+}
+
+
+/** L: joylashuv holati shartnoma ustasida — GPS tasdiqlagan (kim, qachon) yoki legal nuqtasini ko'chirgan (izohi bilan). */
+function LocInfoNote({ info, lat, lng }: { info: LocationInfo | null; lat: number | null | undefined; lng: number | null | undefined }) {
+  const { t } = useI18n();
+  if (!info || info.status !== "confirmed" || info.lat == null || info.lng == null) return null;
+  const same = lat != null && lng != null && Math.abs(info.lat - lat) < 1e-6 && Math.abs(info.lng - lng) < 1e-6;
+  if (!same) return null;
+  const at = info.confirmed_at ? new Date(info.confirmed_at + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit",
+    month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  return (
+    <Alert severity={info.change ? "warning" : "success"} variant="outlined" sx={{ gridColumn: "1 / -1" }} id="ctr-loc-info">
+      {t(info.change ? "loc_info_changed" : "loc_info_confirmed", { by: info.confirmed_by ?? "GPS", at })}
+      {info.change?.comment ? ` — «${info.change.comment}»` : ""}
+    </Alert>
+  );
 }

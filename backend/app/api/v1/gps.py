@@ -372,7 +372,7 @@ Locator = Depends(require_perm("customers.location_confirm"))
 
 
 @router.get("/locations")
-async def location_queue(district_id: int | None = Query(None), user: User = Locator, db: AsyncSession = DB) -> list[dict]:
+async def location_queue(district_id: int | None = Query(None), user: User = Locator, db: AsyncSession = DB) -> dict:
     """Tasdiqlanmagan joylashuvlar: shartnoma raqami, korxona, legal kiritgan nuqta/geofence/kadastr («missing» — kiritilmagan).
     district_id berilsa — faqat shu tuman (doirada bo'lishi shart); aks holda xodimning barcha tumanlari."""
     if district_id:

@@ -442,8 +442,13 @@ export interface LocationQueueItem {
     location_source: string | null };
   contract: { id: number; number: string; status: string } | null;
   entered_by: string | null;
+  since: string | null;
   state: "pending" | "missing";
 }
+export interface LocationQueue { items: LocationQueueItem[]; confirmed_today: number }
+/** L: joylashuv holati — kim/qachon tasdiqlagan, GPS legal nuqtasini ko'chirgan bo'lsa izohi */
+export interface LocationInfo { status: string; source: string | null; lat: number | null; lng: number | null; has_geofence: boolean;
+  confirmed_by: string | null; confirmed_at: string | null; change: { comment: string | null } | null }
 
 /** Xodimning shaxsiy bildirishnomasi. */
 export interface NotificationItem { id: number; kind: string; message: string; params: Record<string, unknown> | null; actor: string | null;
