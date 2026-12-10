@@ -272,3 +272,28 @@ async def test_mock_sample_zip(world, client_factory, sessionmaker):
         assert data["h"] is True and data["ok"] and data.get("tez")
         xb = await coverage_view.export_month(db, a, "Test", day)
     assert len(load_workbook(io.BytesIO(xb)).sheetnames) >= 2  # «Соатлик» + hafta
+
+
+async def test_backfill_past_days(world, client_factory, sessionmaker):
+    """O'tgan kunlar (ТЕХ СВОДКА importidan keyin): worker'ning run_day funksiyalari bilan, eskidan yangiga, yakunlangan — skip."""
+    from app.gps import backfill, texnika, visits
+    from app.models import CoverageDay
+    admin = await client_factory("admin")
+    a, mid, *_ = await _setup(admin, sessionmaker, world)
+    _track()
+    runners = {"coverage": coverage.Runner(LivePoller(transport=T)), "texnika": texnika.Runner(LivePoller(transport=T)),
+               "visits": visits.Runner(LivePoller(transport=T))}
+    try:
+        rep = await backfill.run(sessionmaker, a, runners=runners)
+        assert [(r["day"], r["coverage"]) for r in rep] == [(MON.isoformat(), "ok"), (TUE.isoformat(), "ok")]
+        assert all(not str(r[p]).startswith("xato") for r in rep for p in backfill.PARTS), rep
+        async with sessionmaker() as db:
+            rows = {c.day: c for c in (await db.execute(select(CoverageDay).where(CoverageDay.mahalla_id == mid))).scalars()}
+            assert set(rows) == {MON, TUE} and all(c.final for c in rows.values())
+        rep = await backfill.run(sessionmaker, a, runners=runners, only=("coverage",))  # yakunlangan — qayta hisoblanmaydi
+        assert [r["coverage"] for r in rep] == ["skip", "skip"]
+        rep = await backfill.run(sessionmaker, a, d_from=TUE, force=True, only=("coverage",), runners=runners)
+        assert [(r["day"], r["coverage"]) for r in rep] == [(TUE.isoformat(), "ok")]
+    finally:
+        for r in runners.values():
+            await r.poller.close()
