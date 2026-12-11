@@ -597,7 +597,7 @@ export interface BookObjects { district_id: number; kind: "msp" | "kon"; from: s
 export type BookTexCell = { s: "go"; km: number } | { s: "idle"; days: number | null } | { s: "nogps" } | null;
 export interface BookTex { district_id: number; from: string; to: string; fleet: number; days: { date: string; wd: string }[];
   rows: { vehicle_id: number; plate: string; model: string | null; values: Record<string, number | null>; cells: BookTexCell[] }[];
-  kpi: Record<string, number | null>; day_total: { km: number; went: number; computed: boolean }[] }
+  kpi: Record<string, number | null>; day_total: { km: number; went: number; computed: boolean; final: boolean }[] }
 export interface BookTexDay { day: string; row: TexRow; segs: [number, number, "mv" | "st"][]; final: boolean }
 export interface BookGroups { district_id: number; kind: "msp" | "kon"; gps_ok: boolean; from: string; to: string; days: { date: string; wd: string }[];
   rows: { group: string; source: string; total: number; members: string[]; cells: (number | null)[]; visited: number; missed: string[] }[] }
@@ -681,7 +681,7 @@ export interface TexValues { boshi?: number | null; oxiri?: number | null; umumi
   harakat?: number | null; xolostoy?: number | null; gaz?: number | null; poligon?: number | null; probeg?: number | null; yoqilgi?: number | null;
   toxtash_soni?: number | null; toxtash_vaqt?: number | null; tezlik_soni?: number | null; maxv?: number | null; tezlik_oraliq?: number[] | null }
 export interface TexRow { vehicle_id: number; plate: string; model: string | null; computed: boolean; went: boolean; has_gps: boolean | null;
-  error: string | null; driver: string | null; mahallas: string[]; service: Service | null;
+  error: string | null; driver: string | null; mahallas: string[]; service: Service | null; task?: string | null;
   shift: { start: string | null; end: string | null; open: boolean } | null; v: TexValues; trip: { time: number; km: number; fuel: number } | null;
   idle: { since: string | null; days: number | null; unknown: boolean; manual: boolean } | null }
 export interface TexReport { day: string; district_id: number; rows: TexRow[]; final: boolean; computed_at: string | null;

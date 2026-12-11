@@ -216,12 +216,33 @@ async def tex(db: AsyncSession, user: User, district_id: int, period: str, d_fro
                 since = (idle.get(d, {}).get(vid) or (None,))[0]
                 cells.append({"s": "idle", "days": (d - since).days + 1 if since else None})
         out.append({"vehicle_id": vid, "plate": v["name"], "model": v["model"], "values": v["values"], "cells": cells})
-    computed = defaultdict(bool)
+    computed, final = defaultdict(bool), defaultdict(lambda: True)
     for r in rows:
         computed[r.day] = True
+        final[r.day] = final[r.day] and bool(r.final)
     return {"district_id": district_id, "from": w.d0.isoformat(), "to": (w.d1 - timedelta(days=1)).isoformat(), "fleet": len(fleet),
             "days": [{"date": d.isoformat(), "wd": HAFTA[d.weekday()]} for d in days], "rows": out, "kpi": kpi,
-            "day_total": [{"km": round(day_km[i], 1), "went": day_went[i], "computed": computed[d]} for i, d in enumerate(days)]}
+            "day_total": [{"km": round(day_km[i], 1), "went": day_went[i], "computed": computed[d], "final": computed[d] and final[d]}
+                          for i, d in enumerate(days)]}
+
+
+async def tex_last_day(db: AsyncSession, user: User, district_id: int | None = None) -> dict:
+    """Texnika hisoblangan oxirgi kun (dispatch «Texnika» — boshlang'ich oy): tuman yoki xodim doirasidagi barcha tumanlar."""
+    from sqlalchemy import func, select
+
+    from app.models import VehicleDay
+    from app.services import access
+    q = select(func.max(VehicleDay.day))
+    if district_id is not None:
+        check_district(user, district_id)
+        q = q.where(VehicleDay.district_id == district_id)
+    else:
+        check(user)
+        ids = access.scope(user)
+        if ids is not None:
+            q = q.where(VehicleDay.district_id.in_(ids or [-1]))
+    last = (await db.execute(q)).scalar()
+    return {"day": last.isoformat() if last else None}
 
 
 async def tex_day(db: AsyncSession, user: User, district_id: int, vehicle_id: int, day: date) -> dict:

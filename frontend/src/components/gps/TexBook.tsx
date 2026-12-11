@@ -1,18 +1,19 @@
 /** Texnika paneli (Qamrovdan alohida) — dispatch «Texnika» bo'limi va admin Statistika › Texnika (tuman tanlanganda) uchun bitta komponent.
- * TexBook — tuman: mashina × kun, o'ng panel (mashina kuni, turib qolgan sana — faqat GPS xodimi), Excel.
+ * TexBook — tuman: agent Excel varaqlari kabi — «Жами» (standart, pastel qizil) va kunlar bitta qatorda; kun varag'i — A–AD,
+ * qator bosilsa o'ng panel (smena chizig'i, turib qolgan sana — faqat GPS xodimi); davr — faqat Oy (oxirgi hisoblangan oy), Excel.
  * TexDistricts — 2+ tumanli xodim: tumanlar ro'yxati (chiqdi / jami, km, poligon, turib qolgan) → tuman. Manba — W1 matritsasi bilan bitta. */
-import { useCallback, useEffect, useState } from "react";
-import { Box, Breadcrumbs, Button, CircularProgress, IconButton, Link, Paper, Stack, Tooltip, Typography } from "@mui/material";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Box, Breadcrumbs, Button, Chip, CircularProgress, IconButton, Link, Paper, Stack, Tooltip, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import DownloadIcon from "@mui/icons-material/Download";
 import { gpsApi } from "@/api/endpoints";
+import { MonthPicker, todayIso } from "@/components/PeriodFilter";
 import { errorCode, errorMessage } from "@/api/client";
 import { XTable, XTd, XTh } from "@/components/XTable";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
-import type { BookMatrix, BookTex, BookTexDay, TexRow } from "@/types";
-import { IdleDialog, TexDayPanel, TexGrid } from "./BookTex";
-import { BookPeriodBar, useBookPeriod } from "./bookPeriod";
+import type { BookMatrix, BookTex, BookTexDay, TexReport, TexRow } from "@/types";
+import { IdleDialog, SheetStrip, TexDayPanel, TexDaySheet, TexJami } from "./BookTex";
 import { useStatFmt } from "./statFmt";
 
 type Crumb = { label: string; onClick: () => void };
@@ -28,41 +29,69 @@ function Head({ crumbs, name, children }: { crumbs: Crumb[]; name?: string; chil
   </Stack>;
 }
 
-/** params — tashqi davr (admin Statistika filtri); berilmasa — o'z Hafta / Oy tanlagichi. */
+/** Texnika bo'limi davri — faqat Oy; boshlang'ich oy — texnika hisoblangan oxirgi kun oyi (bo'sh oyga tushib qolmaydi). */
+export function useTexMonth(district?: number, enabled = true) {
+  const [ym, setYm] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let on = true;
+    const set = (d: string | null) => on && setYm((d ?? todayIso()).slice(0, 7));
+    gpsApi.bookTexLastDay(district).then((r) => set(r.day)).catch(() => set(null));
+    return () => { on = false; };
+  }, [district, enabled]);
+  const q = useMemo(() => (ym ? { period: "month", from: `${ym}-01` } : null), [ym]);
+  return { ym, setYm, q };
+}
+
+/** params — tashqi davr (admin Statistika filtri); berilmasa — o'z Oy tanlagichi. Varaqlar: «Жами» (standart) va davr kunlari. */
 export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVehicle, params }: { district: number; name: string; crumbs?: Crumb[];
   canEdit?: boolean; onOpenVehicle?: (id: number) => void; params?: Record<string, string | number | undefined> }) {
   const { t, tErr } = useI18n();
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
-  const own = useBookPeriod();
+  const own = useTexMonth(district, !params);
   const q = params ?? own.q;
   const qk = JSON.stringify(q);
   const [tex, setTex] = useState<BookTex | null>(null);
-  const [sel, setSel] = useState<{ row: number; day: number } | null>(null);
+  const [sheet, setSheet] = useState("jami");
   const [rel, setRel] = useState(0);
-  useEffect(() => { setTex(null); setSel(null); gpsApi.bookTex(district, q).then(setTex).catch(fail); }, [qk, district, rel]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setTex(null); setSheet("jami"); if (q) gpsApi.bookTex(district, q).then(setTex).catch(fail); }, [qk, district]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (rel) gpsApi.bookTex(district, q ?? {}).then(setTex).catch(fail); }, [rel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [rep, setRep] = useState<TexReport | null>(null);
+  const [veh, setVeh] = useState<number | null>(null);
+  useEffect(() => { setRep(null); if (sheet !== "jami") gpsApi.texnika(sheet, district).then(setRep).catch(fail); }, [sheet, district, rel, fail]);
+  useEffect(() => { setVeh(null); }, [sheet, district]);
   const [day, setDay] = useState<BookTexDay | null>(null);
-  const v = sel && tex ? tex.rows[sel.row]?.vehicle_id : undefined, d = sel && tex ? tex.days[sel.day]?.date : undefined;
-  useEffect(() => { setDay(null); if (v && d) gpsApi.bookTexDay(district, v, d).then(setDay).catch(fail); }, [v, d, district, rel, fail]);
+  useEffect(() => { setDay(null); if (veh && sheet !== "jami") gpsApi.bookTexDay(district, veh, sheet).then(setDay).catch(fail); }, [veh, sheet, district, rel, fail]);
   const [idleEdit, setIdleEdit] = useState<TexRow | null>(null);
   const [exporting, setExporting] = useState(false);
   const doExport = async () => {
     setExporting(true);
-    try { await gpsApi.texnikaExport(tex?.to ?? own.lastDay, district); } catch (e) { fail(e); } finally { setExporting(false); }
+    try { await gpsApi.texnikaExport(tex?.to ?? todayIso(), district); } catch (e) { fail(e); } finally { setExporting(false); }
   };
+  const panel = sheet !== "jami" && veh != null;
   return <Stack spacing={1.5} id="tex-book">
     <Head crumbs={crumbs} name={name}>
-      {!params && <BookPeriodBar p={own} />}
+      {!params && own.ym && <MonthPicker value={own.ym} onChange={own.setYm} />}
       <Tooltip title={t("bk_xlsx_hint")}><span><Button size="small" variant="outlined" startIcon={<DownloadIcon />} disabled={exporting || !tex}
         onClick={doExport} id="tex-xlsx">{t("bk_xlsx")}</Button></span></Tooltip>
     </Head>
-    <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: sel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
+    {tex && <SheetStrip d={tex} sel={sheet} onSel={setSheet} />}
+    <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: panel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
-        {!tex ? <CircularProgress size={24} /> : <TexGrid d={tex} sel={sel} onSel={(row, day) => setSel({ row, day })} />}
+        {!tex ? <CircularProgress size={24} /> : sheet === "jami" ? <TexJami d={tex} /> : !rep ? <CircularProgress size={24} /> : <Stack spacing={1}>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Typography sx={{ fontWeight: 800 }}>{sheet.split("-").reverse().join(".")}</Typography>
+            {rep.rows.some((x) => x.computed) && <Chip size="small" id="tex-day-final" color={rep.final ? "success" : "warning"} variant="outlined"
+              label={t(rep.final ? "obj_final" : "obj_not_final")} />}
+            <Typography variant="caption" color="text.secondary">{t("tx_day_hint")}</Typography>
+          </Stack>
+          <TexDaySheet rep={rep} sel={veh} onSel={setVeh} />
+        </Stack>}
       </Paper>
-      {sel && tex && <Paper variant="outlined" id="book-panel" sx={{ p: 1.5, position: { lg: "sticky" }, top: { lg: 80 } }}>
+      {panel && <Paper variant="outlined" id="book-panel" sx={{ p: 1.5, position: { lg: "sticky" }, top: { lg: 80 } }}>
         <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
-          <Typography sx={{ fontWeight: 800, flex: 1, fontFamily: "ui-monospace, monospace" }}>{tex.rows[sel.row]?.plate}</Typography>
-          <IconButton size="small" onClick={() => setSel(null)} aria-label="close" id="book-panel-close"><CloseIcon fontSize="small" /></IconButton>
+          <Typography sx={{ fontWeight: 800, flex: 1, fontFamily: "ui-monospace, monospace" }}>{rep?.rows.find((x) => x.vehicle_id === veh)?.plate}</Typography>
+          <IconButton size="small" onClick={() => setVeh(null)} aria-label="close" id="book-panel-close"><CloseIcon fontSize="small" /></IconButton>
         </Stack>
         <TexDayPanel x={day} canEdit={canEdit} onEditIdle={setIdleEdit} onOpenVehicle={onOpenVehicle} />
       </Paper>}
@@ -77,16 +106,16 @@ export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVe
 export function TexDistricts({ onDistrict }: { onDistrict: (id: number) => void }) {
   const { t, tErr } = useI18n();
   const fmt = useStatFmt();
-  const p = useBookPeriod();
+  const p = useTexMonth();
   const [m, setM] = useState<BookMatrix | null>(null);
-  useEffect(() => { gpsApi.bookMatrix(p.q).then(setM).catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error")); }, [p.qk, tErr]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setM(null); if (p.q) gpsApi.bookMatrix(p.q).then(setM).catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error")); }, [p.q, tErr]);
   const sum = (k: string) => (m?.districts ?? []).reduce((a, r) => a + (r.values[k] ?? 0), 0);
   const row = (v: Record<string, number | null>) => <>
     <XTd num>{fmt(v.went_avg, "n1")} / {fmt(v.fleet, "n1")}</XTd><XTd num>{fmt(v.km, "km")}</XTd><XTd num>{fmt(v.poligon, "cnt")}</XTd>
     <XTd num sx={(v.stuck ?? 0) > 0 ? { color: "error.main", fontWeight: 700 } : undefined}>{fmt(v.stuck, "cnt")}</XTd>
     <XTd num sx={(v.nogps ?? 0) > 0 ? { color: "error.main", fontWeight: 700 } : undefined}>{fmt(v.nogps, "cnt")}</XTd></>;
   return <Stack spacing={1.5} id="tex-districts">
-    <Head crumbs={[]}><BookPeriodBar p={p} /></Head>
+    <Head crumbs={[]}>{p.ym && <MonthPicker value={p.ym} onChange={p.setYm} />}</Head>
     <Paper variant="outlined" sx={{ p: 1.5 }}>
       {!m ? <CircularProgress size={24} /> : <XTable big id="tex-matrix">
         <thead><tr><XTh w={200}>{t("district")}</XTh><XTh num w={140}>{t("bk_tex")}</XTh><XTh num w={100}>{t("bk_t_km")}</XTh>

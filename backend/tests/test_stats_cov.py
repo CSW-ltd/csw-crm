@@ -229,7 +229,13 @@ async def test_book_tex_and_groups(world, client_factory, sessionmaker):
     assert r[v1]["cells"][0] == {"s": "go", "km": 100} and r[v1]["cells"][1] is None
     assert r[v2]["cells"][0]["s"] == "idle" and r[v2]["cells"][1] == {"s": "nogps"}
     assert r[v1]["values"]["km"] == 100 and r[v1]["values"]["poligon"] == 4
-    assert x["day_total"][0] == {"km": 100, "went": 1, "computed": True}
+    assert x["day_total"][0] == {"km": 100, "went": 1, "computed": True, "final": True}
+    # Texnika bo'limi — boshlang'ich oy: hisoblangan oxirgi kun (tuman va xodim doirasi), begona tuman — 403
+    assert (await gps.get("/api/v1/gps/book/tex/last-day", params={"district_id": a})).json() == {"day": d2.isoformat()}
+    assert (await gps.get("/api/v1/gps/book/tex/last-day")).json() == {"day": d2.isoformat()}
+    assert (await admin.get("/api/v1/gps/book/tex/last-day", params={"district_id": world["districts"]["b"]})).json() == {"day": None}
+    assert (await gps.get("/api/v1/gps/book/tex/last-day", params={"district_id": world["districts"]["b"]})).status_code == 403
+    assert (await legal.get("/api/v1/gps/book/tex/last-day")).status_code == 403
     m = (await gps.get("/api/v1/gps/book/matrix", params={**p, "district_id": a})).json()["districts"][0]["values"]
     assert x["kpi"]["went_avg"] == m["went_avg"] and x["kpi"]["stuck"] == m["stuck"] and x["kpi"]["km"] == 100 == m["km"]
     assert m["poligon"] == 4 and m["nogps"] == x["kpi"]["nogps"]

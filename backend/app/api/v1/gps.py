@@ -77,6 +77,12 @@ async def book_objects(district_id: int, kind: str = Query(..., pattern="^(msp|k
     return await book.objects(db, user, district_id, kind, period, d_from, d_to)
 
 
+@router.get("/book/tex/last-day")
+async def book_tex_last_day(district_id: int | None = None, user: User = Book, db: AsyncSession = DB) -> dict:
+    """Texnika hisoblangan oxirgi kun — «Texnika» bo'limi shu kun turgan oy bilan ochiladi (bo'sh oyga tushmaydi)."""
+    return await book.tex_last_day(db, user, district_id)
+
+
 @router.get("/book/{district_id}/tex")
 async def book_tex(district_id: int, period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
                    user: User = Book, db: AsyncSession = DB) -> dict:
