@@ -2915,6 +2915,10 @@ export const MESSAGES = {
     "{a} trips on the map, {b} in the SmartGPS report"],
   tk_no_times: ["Ayrim kunlar uchun vaqtlar saqlanmagan (eski hisob) — qayta hisoblash kerak", "Для некоторых дней время не сохранено — нужен пересчёт",
     "Times not stored for some days — recompute needed"],
+  k_server_error: ["Kutilmagan server xatosi", "Непредвиденная ошибка сервера", "Unexpected server error"],
+  sit_server_error: ["Kutilmagan xato: {method} {path} — {error} ({where}), kod {rid}", "Непредвиденная ошибка: {method} {path} — {error} ({where}), код {rid}", "Unexpected error: {method} {path} — {error} ({where}), code {rid}"],
+  err_internal: ["Kutilmagan xato · kod: {rid}. Shu kodni administratorga yuboring.", "Непредвиденная ошибка · код: {rid}. Отправьте этот код администратору.", "Unexpected error · code: {rid}. Send this code to the administrator."],
+  ce_too_big: ["Miqdor juda katta — tekshiring", "Слишком большое количество — проверьте", "Quantity is too large — please check"],
   // backend xato kodlari
   err_single_template: ["Shablon respublika bo'yicha yagona — viloyat shabloni yaratilmaydi", "Шаблон единый по республике — шаблон области не создаётся", "Template is nationwide — regional templates are not created"],
   err_template_archived: ["Arxivdagi shablon tahrirlanmaydi", "Шаблон в архиве не редактируется", "Archived template cannot be edited"],

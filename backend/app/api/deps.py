@@ -36,6 +36,7 @@ async def current_user(request: Request, db: AsyncSession = DB) -> User:
     user = await users_repo.by_id(db, int(data["sub"]))
     if not user or not user.is_active or not get_settings().role_active(user.role.value):
         raise AppError(401, "not_authenticated", "Tizimga kiring")
+    request.state.user_id = user.id  # kutilmagan xato logi / Vaziyat uchun
     # Har rol faqat o'z subdomenida (ROLE_HOSTS) — /auth/me va butun API shu yerdan o'tadi
     check_portal(request.headers.get("host"), user.role.value)
     # Vaqtinchalik parol bilan faqat /auth/* (me, parol almashtirish, chiqish) ishlaydi

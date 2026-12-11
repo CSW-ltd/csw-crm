@@ -40,6 +40,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [lang]);
 
   const tErr = useCallback((code: string, fallback?: string) => {
+    if (code === "internal") return t("err_internal", { rid: fallback ?? "—" });  // fallback — errorMessage: so'rov kodi
     const key = `err_${code}` as MessageKey;
     return key in MESSAGES ? t(key) : fallback ?? t("err_unknown");
   }, [t]);

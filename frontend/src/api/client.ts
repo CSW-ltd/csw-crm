@@ -53,5 +53,8 @@ export function errorDetails(e: unknown): Record<string, unknown> | undefined {
 }
 
 export function errorMessage(e: unknown): string | undefined {
-  return (e as AxiosError<ApiErrorBody>).response?.data?.error?.message;
+  const err = (e as AxiosError<ApiErrorBody>).response?.data?.error;
+  // Kutilmagan server xatosi: tErr("internal", ...) uchun fallback — so'rov kodi (rid), logdan topish uchun
+  if (err?.code === "internal") return String(err.details?.rid ?? "—");
+  return err?.message;
 }

@@ -29,10 +29,15 @@ def _hundreds(n: int) -> str:
 
 
 def words_uz(n: int) -> str:
-    """1 250 000 → "bir million ikki yuz ellik ming"."""
+    """1 250 000 → "bir million ikki yuz ellik ming". Har qanday kattalik: milliarddan katta qism ham so'z bilan (trillion)."""
     if n == 0:
         return "nol"
+    if n < 0:
+        return "minus " + words_uz(-n)
     parts = []
+    if n >= 10**12:
+        parts += [words_uz(n // 10**12), "trillion"]
+        n %= 10**12
     for size, name in SCALES:
         if n >= size:
             parts += [_hundreds(n // size), name]

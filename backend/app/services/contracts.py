@@ -39,7 +39,9 @@ OPEN = LIVE + FLOW  # ustma-ust shartnoma tekshiruvi
 PAPER_REASONS = ("no_eri", "no_didox", "gov", "other")
 PLATFORMS = ("didox", "hujjat", "soliq", "other")
 SCAN_TYPES = {"application/pdf": "pdf"}  # imzolangan nusxa / asl hujjat — faqat PDF
-NEW_BADGE_DAYS = 30  # GPS kartasida «Yangi shartnoma» belgisi
+NEW_BADGE_DAYS = 30
+MAX_ANNUAL_VOLUME = 100_000  # m³/yil — bitta obyekt uchun yuqori chegara (xato kiritishni ushlaydi)
+MAX_ANNUAL_TRIPS = 10_000  # GPS kartasida «Yangi shartnoma» belgisi
 
 
 SELF_EMPLOYED = "self_employed"
@@ -241,8 +243,12 @@ async def validate(db: AsyncSession, actor: User, body: ContractDraftIn, own_id:
         errs.append(_err("type", "type_closed"))  # oylik — faqat mavjud oylik shartnoma o'z turida tahrirlanadi
     if body.type == ContractType.by_volume and not (body.annual_volume and body.annual_volume > 0):
         errs.append(_err("annual_volume", "required"))
+    elif body.annual_volume and body.annual_volume > MAX_ANNUAL_VOLUME:
+        errs.append(_err("annual_volume", "too_big"))
     if body.type == ContractType.per_trip and not body.annual_trips:
         errs.append(_err("annual_trips", "required"))
+    elif body.annual_trips and body.annual_trips > MAX_ANNUAL_TRIPS:
+        errs.append(_err("annual_trips", "too_big"))
     if not body.valid_from:
         errs.append(_err("valid_from", "required"))
     if not body.valid_to:
