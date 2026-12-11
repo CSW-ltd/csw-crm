@@ -7,13 +7,14 @@ import { Box, Breadcrumbs, Button, Chip, CircularProgress, IconButton, Link, Pap
 import CloseIcon from "@mui/icons-material/Close";
 import DownloadIcon from "@mui/icons-material/Download";
 import { gpsApi } from "@/api/endpoints";
-import { MonthPicker, todayIso } from "@/components/PeriodFilter";
+import { MonthYearPicker, todayIso } from "@/components/PeriodFilter";
 import { errorCode, errorMessage } from "@/api/client";
 import { XTable, XTd, XTh } from "@/components/XTable";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { BookMatrix, BookTex, BookTexDay, TexReport, TexRow } from "@/types";
 import { IdleDialog, SheetStrip, TexDayPanel, TexDaySheet, TexJami } from "./BookTex";
+import { TexKpis } from "./TexKpi";
 import { useStatFmt } from "./statFmt";
 
 type Crumb = { label: string; onClick: () => void };
@@ -71,11 +72,12 @@ export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVe
   const panel = sheet !== "jami" && veh != null;
   return <Stack spacing={1.5} id="tex-book">
     <Head crumbs={crumbs} name={name}>
-      {!params && own.ym && <MonthPicker value={own.ym} onChange={own.setYm} />}
+      {!params && own.ym && <MonthYearPicker value={own.ym} onChange={own.setYm} />}
       <Tooltip title={t("bk_xlsx_hint")}><span><Button size="small" variant="outlined" startIcon={<DownloadIcon />} disabled={exporting || !tex}
         onClick={doExport} id="tex-xlsx">{t("bk_xlsx")}</Button></span></Tooltip>
     </Head>
     {tex && <SheetStrip d={tex} sel={sheet} onSel={setSheet} />}
+    {tex && <TexKpis key={`${sheet}-${rel}`} district={district} q={sheet === "jami" ? q : { day: sheet }} />}
     <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: panel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
         {!tex ? <CircularProgress size={24} /> : sheet === "jami" ? <TexJami d={tex} /> : !rep ? <CircularProgress size={24} /> : <Stack spacing={1}>
@@ -115,7 +117,7 @@ export function TexDistricts({ onDistrict }: { onDistrict: (id: number) => void 
     <XTd num sx={(v.stuck ?? 0) > 0 ? { color: "error.main", fontWeight: 700 } : undefined}>{fmt(v.stuck, "cnt")}</XTd>
     <XTd num sx={(v.nogps ?? 0) > 0 ? { color: "error.main", fontWeight: 700 } : undefined}>{fmt(v.nogps, "cnt")}</XTd></>;
   return <Stack spacing={1.5} id="tex-districts">
-    <Head crumbs={[]}>{p.ym && <MonthPicker value={p.ym} onChange={p.setYm} />}</Head>
+    <Head crumbs={[]}>{p.ym && <MonthYearPicker value={p.ym} onChange={p.setYm} />}</Head>
     <Paper variant="outlined" sx={{ p: 1.5 }}>
       {!m ? <CircularProgress size={24} /> : <XTable big id="tex-matrix">
         <thead><tr><XTh w={200}>{t("district")}</XTh><XTh num w={140}>{t("bk_tex")}</XTh><XTh num w={100}>{t("bk_t_km")}</XTh>

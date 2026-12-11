@@ -15,7 +15,8 @@ from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
-from app.services.gps import alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, texnika_view, today_view, vehicles_view, visits_view
+from app.services.gps import (alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, tex_kpi, texnika_view, today_view,
+                              vehicles_view, visits_view)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -88,6 +89,27 @@ async def book_tex(district_id: int, period: str = PERIOD, d_from: date | None =
                    user: User = Book, db: AsyncSession = DB) -> dict:
     """W2b: Texnika — mashina × kun (agent «Жами» ustunlari, kunlik km / turib / GPS yo'q)."""
     return await book.tex(db, user, district_id, period, d_from, d_to)
+
+
+@router.get("/book/{district_id}/tex/kpi")
+async def book_tex_kpi(district_id: int, day: date | None = None, period: str = PERIOD, d_from: date | None = Query(None, alias="from"),
+                       d_to: date | None = Query(None, alias="to"), user: User = Book, db: AsyncSession = DB) -> dict:
+    """Texnika KPI'lari: day — kun varag'i; aks holda davr («Жами», oy boshidan). Ro'yxatlar: chiqqan / chiqmagan, km, poligon,
+    tezlik buzilishlari (vaqti bilan), uzoq turib qolganlar, tuman dispetcherlari."""
+    from app.db.base import utcnow
+    from app.services import stats_topics as st
+    book.check_district(user, district_id)
+    if day:
+        return await tex_kpi.day_kpi(db, district_id, day)
+    w = st.window(period, d_from, d_to, utcnow())
+    return await tex_kpi.period_kpi(db, district_id, w.d0, w.d1)
+
+
+@router.get("/book/{district_id}/tex/{vehicle_id}/poligon")
+async def book_tex_poligon(district_id: int, vehicle_id: int, day: date, user: User = Book, db: AsyncSession = DB) -> dict:
+    """Mashinaning kunlik poligon qatnovlari — mahalladan chiqqandan poligondan chiqquncha jonli iz (raqamlangan)."""
+    book.check_district(user, district_id)
+    return await tex_kpi.poligon_trips(db, district_id, vehicle_id, day)
 
 
 @router.get("/book/{district_id}/tex/{vehicle_id}")

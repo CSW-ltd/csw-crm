@@ -598,6 +598,17 @@ export type BookTexCell = { s: "go"; km: number } | { s: "idle"; days: number | 
 export interface BookTex { district_id: number; from: string; to: string; fleet: number; days: { date: string; wd: string }[];
   rows: { vehicle_id: number; plate: string; model: string | null; values: Record<string, number | null>; cells: BookTexCell[] }[];
   kpi: Record<string, number | null>; day_total: { km: number; went: number; computed: boolean; final: boolean }[] }
+export interface TexPerson { name: string | null; phone: string | null }
+export interface TexKpiVeh { vehicle_id: number; plate: string; model: string | null }
+export interface TexKpi { mode: "day" | "period"; from: string; to: string; fleet: number; final: boolean | null; went_avg: number | null;
+  went: (TexKpiVeh & { driver: TexPerson | null; has_gps?: boolean; km: number | null; days?: number; mahallas: { name: string; pct: number | null }[];
+    task?: string | null; service?: string | null })[];
+  not_went: (TexKpiVeh & { has_gps: boolean; computed: boolean; since: string | null; days: number | null; unknown: boolean })[];
+  km: (TexKpiVeh & { km: number })[]; km_total: number; poligon: (TexKpiVeh & { n: number })[]; poligon_total: number;
+  speed: { bands: number[]; no_times: boolean; events: { vehicle_id: number; plate: string; day: string; t: string; v: number; band: number; driver: TexPerson | null }[] };
+  long_idle: (TexKpiVeh & { since: string | null; days: number | null })[]; long_idle_on?: string; long_idle_days: number; nogps: number;
+  dispatchers: TexPerson[] }
+export interface TexPoligon { vehicle_id: number; plate: string; day: string; report_n: number; trips: { n: number; from: string; to: string; points: [number, number][] }[] }
 export interface BookTexDay { day: string; row: TexRow; segs: [number, number, "mv" | "st"][]; final: boolean }
 export interface BookGroups { district_id: number; kind: "msp" | "kon"; gps_ok: boolean; from: string; to: string; days: { date: string; wd: string }[];
   rows: { group: string; source: string; total: number; members: string[]; cells: (number | null)[]; visited: number; missed: string[] }[] }

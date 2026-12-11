@@ -236,6 +236,27 @@ def bands_from_track(msgs, t0, t1, limit=65, gap=120):
     return out
 
 
+def speed_events(msgs, t0, t1, limit=65, gap=120) -> list[list[int]]:
+    """Har bir tezlik buzilishi: [boshlanish epoch, eng katta tezlik] — bands_from_track bilan aynan bir xil bo'laklash
+    (Texnika KPI «qaysi texnika, qaysi vaqtda»)."""
+    out, peak, start, last_t = [], None, None, None
+    for t, _x, _y, v in msgs:
+        if t < t0 or t > t1:
+            continue
+        if v > limit and (peak is None or last_t is None or t - last_t <= gap):
+            if peak is None:
+                start = t
+            peak = max(peak or 0, v)
+        else:
+            if peak is not None:
+                out.append([int(start), int(round(peak))])
+            peak, start = (v, t) if v > limit else (None, None)
+        last_t = t
+    if peak is not None:
+        out.append([int(start), int(round(peak))])
+    return out
+
+
 def speed_values(tz: list[dict], limit: float = 65) -> dict:
     """tezlik_soni, maxv va (hisobotdan chiqsa) tezlik_oraliq; chiqmasa — run_day GPS izidan to'ldiradi."""
     t = next((x for x in tz if col(x["header"], "макс. скорость") is not None and col(x["header"], "кол-во") is not None), None) \
@@ -434,6 +455,8 @@ class Runner:
                         if vals and "tezlik_oraliq" not in vals:
                             vals["tezlik_oraliq"] = bands_from_track(msgs, sh[0], sh[1], float(st["tex_speed_limit"]))
                             vals["tezlik_manba"] = "iz"
+                        if vals:
+                            vals["tezlik_list"] = speed_events(msgs, sh[0], sh[1], float(st["tex_speed_limit"]))
                         segs = timeline(msgs, sh[0], sh[1], int(st["gap_s"]))
                     km = vals.get("probeg")
                     row.went = bool(sh) and (km is None or km >= min_km)

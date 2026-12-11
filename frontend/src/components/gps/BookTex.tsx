@@ -1,13 +1,12 @@
 /** Texnika — agent Excel varaqlari: «Жами» va kunlar (varaqlar qatori), o'ng panel; «Гуруҳлар текшируви». Faqat agent Excel ko'rsatkichlari. */
 import { useEffect, useRef, useState } from "react";
-import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, Paper,
+import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link,
   Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { XTable, XTd, XTh } from "@/components/XTable";
 import { todayIso } from "@/components/PeriodFilter";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import type { BookGroups, BookTex, BookTexDay, TexReport, TexRow, TexValues } from "@/types";
-import { useStatFmt } from "./statFmt";
 
 const MV = "#2e7d32", ST = "#f9a825", IDLE = "#d32f2f";
 // «Жами» tugmasi — pastel qizil (doim ko'zga tashlanadi)
@@ -51,15 +50,9 @@ const JAMI: [string, "cnt" | "km" | "l" | "dur"][] = [["days", "cnt"], ["km", "k
   ["t_motor", "dur"], ["t_move", "dur"], ["t_idle", "dur"], ["fuel", "l"], ["trip_time", "dur"], ["trip_km", "km"], ["trip_fuel", "l"],
   ["stop_n", "cnt"], ["stop_t", "dur"], ["speed_n", "cnt"], ["sp1", "cnt"], ["sp2", "cnt"], ["sp3", "cnt"], ["stuck", "cnt"]];
 
-/** «Жами» varag'i: davr bo'yicha har bir texnika (agent «Жами» varag'i ustunlari) + tepada KPI kartalari. */
+/** «Жами» varag'i: davr bo'yicha har bir texnika (agent «Жами» varag'i ustunlari); KPI kartalari — TexKpi. */
 export function TexJami({ d }: { d: BookTex }) {
   const { t } = useI18n();
-  const fmt = useStatFmt();
-  const k = d.kpi;
-  const cards: [string, string, boolean?][] = [
-    [t("bk_t_out"), `${n1(k.went_avg)} / ${d.fleet}`], [t("bk_t_km"), n1(k.km)], [t("tex_c_pol"), fmt(k.poligon, "cnt")],
-    [t("bk_t_speed"), `${k.sp1 ?? 0} / ${k.sp2 ?? 0} / ${k.sp3 ?? 0}`, !!k.sp3],
-    [t("tex_idle"), k.stuck ? t("bk_t_stuck", { n: k.stuck, d: k.stuck_max ?? "?" }) : "0", !!k.stuck], [t("tex_no_gps"), fmt(k.nogps, "cnt"), !!k.nogps]];
   const sum = (key: string) => d.rows.reduce((a, r) => a + (r.values[key] ?? 0), 0);
   const pol = sum("poligon");
   const total: Record<string, number | null> = Object.fromEntries(JAMI.map(([key]) => [key, sum(key)]));
@@ -67,12 +60,6 @@ export function TexJami({ d }: { d: BookTex }) {
     stuck: d.rows.filter((r) => (r.values.stuck ?? 0) > 0).length });
   const cell = (v: number | null | undefined, u: string) => (u === "dur" ? hms(v) : u === "cnt" ? int(v) : n1e(v));
   return <Stack spacing={1.5} id="tex-jami">
-    <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2,1fr)", md: "repeat(6,1fr)" } }} id="book-tex-cards">
-      {cards.map(([l, v, bad]) => <Paper key={l} variant="outlined" sx={{ p: 1.25 }}>
-        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{l}</Typography>
-        <Typography sx={{ fontFamily: "ui-monospace, monospace", fontSize: 20, fontWeight: 700, color: bad ? IDLE : undefined }}>{v}</Typography>
-      </Paper>)}
-    </Box>
     <Typography variant="caption" color="text.secondary">{t("tx_jami_hint", { a: dmy(d.from), b: dmy(d.to) })}</Typography>
     <XTable big id="book-tex" maxHeight="70vh">
       <thead><tr>
