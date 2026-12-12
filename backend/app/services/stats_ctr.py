@@ -111,7 +111,8 @@ async def entered_drill(db: AsyncSession, user: User, kind: str, value: str | No
     if staff_id is not None:
         if district_id is None:
             raise invalid("district_required", "Tuman tanlanmagan")
-        mine = sorted((c for c, _ in rows if c.created_by_id == staff_id), key=lambda c: (c.created_at, c.id), reverse=True)
+        want = staff_id or None  # 0 — muallifsiz (import / tizim)
+        mine = sorted((c for c, _ in rows if c.created_by_id == want), key=lambda c: (c.created_at, c.id), reverse=True)
         custs = {x.id: x for x in (await db.execute(select(Customer).where(Customer.id.in_({c.customer_id for c in mine[offset:offset + PAGE]} or {-1})))).scalars()}
         return {"level": "records", "total": len(mine), "offset": offset, "page": PAGE,
                 "rows": [{"id": c.id, "number": c.display_number, "customer_id": c.customer_id,

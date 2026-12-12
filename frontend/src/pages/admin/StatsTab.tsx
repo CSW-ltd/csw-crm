@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
+import { Alert, Box, Breadcrumbs, Button, Chip, CircularProgress, IconButton, Link, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -11,7 +11,7 @@ import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import { getSocket } from "@/lib/socket";
-import { Paged, usePaged } from "@/components/Pager";
+import { Paged } from "@/components/Pager";
 import { VehiclesTab } from "./VehiclesTab";
 import { ContractsPanel } from "./ContractsTab";
 import { DragRow } from "@/components/DragRow";
@@ -23,7 +23,11 @@ import { TexBook } from "@/components/gps/TexBook";
 import { PeriodFilter, usePeriod } from "@/components/PeriodFilter";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatOked, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUncovered, StatUnit, StatOkedTable, StatOkedTRow } from "@/types";
+import { EnteredCounters } from "./stats/ctr/EnteredCounters";
+import { TypeCoverage } from "./stats/ctr/TypeCoverage";
+import { SumBlock } from "./stats/ctr/SumBlock";
+import { FunnelBlock } from "./stats/ctr/FunnelBlock";
+import type { StatCovSub, StatDistrictRow, StatDrill, StatRegionRow, StatKpi, StatRecord, StatStaffRow, StatTopic, StatTopicData, StatUnit } from "@/types";
 import type { RefData } from "./AdminHome";
 
 /**
@@ -48,9 +52,6 @@ const LIVE_TOPICS = new Set<string>(["ctr", "ident", "wrk", "r_all", "r_legal", 
 const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["pending", "cnt"], ["overdue", "cnt"], ["repeat", "pct"]],
   pay: [["paid", "som"], ["count", "cnt"], ["collection", "pct"], ["debt", "som"]],
-  ctr: [["signed", "cnt"], ["created", "cnt"], ["review", "cnt"], ["review_ok", "cnt"], ["sent", "cnt"], ["approved", "cnt"], ["returned", "cnt"],
-    ["in_process", "cnt"], ["awaiting", "cnt"], ["d_total", "day"], ["expiring", "cnt"], ["debit", "som"], ["credit", "som"], ["plan_pct", "pct"],
-    ["coverage", "pct"], ["uncovered", "cnt"]],
   wrk: [["staff", "cnt"], ["logged", "pct"], ["shifts", "cnt"], ["late", "cnt"], ["actions", "cnt"]],
   ident: [["abon", "cnt"], ["loc_pct", "pct"], ["loc_pending", "cnt"], ["loc_none", "cnt"], ["loc_confirmed", "cnt"], ["loc_changed", "cnt"],
     ["contracts", "cnt"], ["pid_pct", "pct"], ["pid_missing", "cnt"]],
@@ -58,8 +59,6 @@ const DCOLS: Partial<Record<StatTopic, [string, StatUnit][]>> = {
 const SCOLS: Partial<Record<StatTopic, [string, StatUnit | "h"][]>> = {
   req: [["received", "cnt"], ["done", "cnt"], ["avg_hours", "h"]],
   pay: [["count", "cnt"], ["sum", "som"], ["imported", "cnt"], ["cancelled", "cnt"]],
-  ctr: [["created", "cnt"], ["review", "cnt"], ["review_ok", "cnt"], ["sent", "cnt"], ["signed", "cnt"], ["approved", "cnt"], ["returned", "cnt"],
-    ["in_process", "cnt"], ["approve_days", "day"]],
   wrk: [["days", "cnt"], ["actions", "cnt"], ["shifts", "cnt"], ["late", "cnt"]],
   ident: [["confirmed", "cnt"], ["changed", "cnt"], ["pid", "cnt"]],
 };
@@ -95,7 +94,6 @@ function kLabel(t: T, key: string, cps: string[] = []): string {
 const BAD_UP = new Set(["l_returned", "l_days", "l_deleted", "o_repeat", "o_overdue", "a_returned", "late", "loc_pending", "loc_none", "loc_changed", "pid_missing", "c_left", "c_fast", "c_out", "msp_other", "msp_missed", "kon_other", "kon_missed", "overdue", "pending", "debt", "cancelled", "awaiting", "returned", "expiring", "d_total", "d_review", "d_counterparty", "d_approve", "approve_days", "l_paper", "a_review_ret", "a_review_hours", "debit", "uncovered", "idle_avg", "t_stop",
   "t_idle", "stop_n", "stop_t", "speed_n", "sp1", "sp2", "sp3", "stuck", "stuck_max", "nogps"]);
 const SEG = ["#2e9b58", "#f9a825", "#d93a30", "#9aa5a0"];
-const CT_SEG = ["#2e9b58", "#f9a825", "#8e24aa", "#3949ab", "#0288d1", "#d93a30", "#9aa5a0"];  // tasdiqlangan … loyiha
 const AGING = ["#2e9b58", "#f9a825", "#ef6c00", "#d93a30"];
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const dt = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
@@ -295,7 +293,15 @@ export function StatsTab(ref: RefData) {
           <Typography variant="body2" color="text.secondary">{dmy(data.from)} — {dmy(data.to)}</Typography>
         </Stack>
         {/* S8b: Shartnomalar — ish paneli (toifalar va jadval) tepada, ostida grafiklar va OKED qamrovi; davr va tuman — tepadagi filtr */}
-        {topic === "ctr" && <Box sx={{ mb: 2 }}><ContractsPanel districts={allDistricts} ext={{ params: per.params, district }} /></Box>}
+        {topic === "ctr" && <Stack spacing={2} sx={{ mb: 2 }}>
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <EnteredCounters district={district} live={live} />
+            <ContractsPanel districts={allDistricts} ext={{ params: per.params, district }} />
+          </Paper>
+          <TypeCoverage district={district} live={live} />
+          <SumBlock q={q} live={live} onDistrict={(id) => setDistrict(id)} />
+          <FunnelBlock q={q} live={live} />
+        </Stack>}
         {/* Texnika: tuman tanlansa — dispatch «Texnika» bo'limi bilan bir xil panel (components/gps/TexBook), davr — tepadagi filtr */}
         {topic === "tex" && drill.d && <Box sx={{ mb: 2 }}><TexBook key={drill.d.district_id} district={drill.d.district_id} name={drill.d.name}
           params={per.params} crumbs={[{ label: t("st3_all_districts"), onClick: () => { setDistrict(""); setDrill({ r: null, d: null, s: null }); } },
@@ -319,7 +325,7 @@ export function StatsTab(ref: RefData) {
           crumbs={[{ label: t("st3_republic"), onClick: () => { setDistrict(""); setDrill({ r: null, d: null, s: null }); } },
             ...data.regions.filter((r) => r.region_id === (drill.d!.region_id ?? drill.r?.region_id)).map((r) => ({ label: r.name,
               onClick: () => { setDistrict(""); setPendingRegion(r.region_id); } }))]} /></Box>}
-        {!(topic === "cov" && !drill.d) && <Charts topic={topic} data={data} fmt={fmt} district={district === "" ? undefined : district} />}
+        {!(topic === "cov" && !drill.d) && topic !== "ctr" && <Charts topic={topic} data={data} fmt={fmt} />}
         {topic === "tex" && <FleetBlock {...ref} />}
       </Box>}
     </Stack>
@@ -355,7 +361,7 @@ function Bars({ items, color, fmt, unit }: { items: { label: string; value: numb
   return <StackBars rows={items.map((x) => ({ name: x.label, parts: [x.value] }))} parts={[""]} colors={[color]} fmt={fmt} unit={unit} />;
 }
 
-function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTopicData; fmt: Fmt; district?: number }) {
+function Charts({ topic, data, fmt }: { topic: StatTopic; data: StatTopicData; fmt: Fmt }) {
   const { t } = useI18n();
   const c = data.charts, color = TOPIC_COLOR[topic];
   const grid2 = { display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, mb: 1.5 };
@@ -394,33 +400,6 @@ function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTo
     </Box>
     <Card title={t("st3_c_tex_top")}><Bars items={(c.top ?? []).map((x) => ({ label: `${x.key} · ${fmt(x.km, "km")} ${t("st3_u_km")}`, value: x.value }))} color={color} fmt={fmt} unit="cnt" /></Card>
   </>;
-  if (topic === "ctr") return <>
-    <Box sx={grid2}>
-      <Card title={t("st3_c_ctr_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
-      <Card title={t("st3_c_ctr_status")}><StackBars rows={c.status ?? []} parts={["approved", "signed", "sent", "ready", "review", "returned", "draft"].map((x) => k("cs_", x))}
-        colors={CT_SEG} fmt={fmt} unit="cnt" /></Card>
-    </Box>
-    <Box sx={{ ...grid3, gridTemplateColumns: { xs: "1fr", lg: "2fr 1fr 1fr" } }}>
-      <Card title={t("st3_c_funnel")} id="chart-funnel"><StackBars rows={c.funnel ?? []} parts={["review", "review_ok", "sent", "signed", "approved"].map((x) => k("st3_k_", x))}
-        colors={["#0288d1", "#3949ab", "#8e24aa", "#f9a825", "#2e9b58"]} fmt={fmt} unit="cnt" /></Card>
-      <Card title={t("st3_c_durations")} id="chart-durations">{(c.durations ?? []).length
-        ? <Bars items={(c.durations ?? []).map((x) => ({ label: k("st3_k_", x.key), value: x.value }))} color={color} fmt={(v) => fmt(v, "day")} unit="cnt" />
-        : <Typography color="text.secondary" variant="body2">{t("st3_empty")}</Typography>}</Card>
-      <Card title={t("st3_c_sign")} id="chart-sign"><Bars items={(c.sign ?? []).map((x) => ({ label: x.key === "electronic" ? t("sm_electronic") : k("pr_", x.key), value: x.value }))}
-        color={color} fmt={fmt} unit="cnt" /></Card>
-    </Box>
-    <Box sx={{ ...grid2, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" } }}>
-      <Card title={t("st3_c_balance")}><StackBars rows={c.balance ?? []} parts={[t("st3_k_debit"), t("st3_k_credit")]} colors={["#d93a30", "#2e9b58"]} fmt={fmt} unit="som" /></Card>
-      <Card title={t("st3_c_plan")}><StackBars rows={c.plan ?? []} parts={["normal", "over", "behind"].map((x) => k("st3_pl_", x))} colors={SEG} fmt={fmt} unit="cnt" />
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>{t("st3_plan_hint")}</Typography></Card>
-    </Box>
-    <Box sx={{ ...grid3, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" } }}>
-      <Card title={t("st3_c_type")}><Bars items={(c.type ?? []).map((x) => ({ label: k("ct_", x.key), value: x.value }))} color={color} fmt={fmt} unit="cnt" /></Card>
-      <Card title={t("st3_c_oked")} id="chart-oked">{c.oked ? <OkedCard o={c.oked} district={district} />
-        : <Alert severity="info" variant="outlined">{t("st3_oked_none")}</Alert>}</Card>
-    </Box>
-    {data.oked_table && <Card title={t("st3_c_oked_table")} id="oked-table"><OkedTable tb={data.oked_table} /></Card>}
-  </>;
   if (topic === "req") return <>
     <Box sx={grid2}>
       <Card title={t("st3_c_req_series")} id="chart-series"><LineChart s={data.series} color={color} fmt={fmt} unit="cnt" /></Card>
@@ -445,110 +424,6 @@ function Charts({ topic, data, fmt, district }: { topic: StatTopic; data: StatTo
       </TableBody></Table> : <Typography variant="body2" color="text.secondary">{t("st3_empty")}</Typography>}</Card>
     </Box>
   </>;
-}
-
-/** Reestr qamrovi (S1c-3): soha yoki OKED bo'limi bo'yicha faol subyektlar vs shartnoma tuzilganlar; qator → shartnomasizlar ro'yxati. */
-function OkedCard({ o, district }: { o: StatOked; district?: number }) {
-  const { t } = useI18n();
-  const [by, setBy] = useState<"sector" | "section">("sector");
-  const [open, setOpen] = useState<{ sector?: number; section?: string; label: string } | null>(null);
-  const rows = [...(by === "sector" ? o.sectors : o.sections)].sort((a, b) => b.total - a.total);
-  const label = (k: number | string) => t((by === "sector" ? `sector_${k}` : `oked_s_${k === "?" ? "none" : k}`) as MessageKey);
-  return <Box>
-    <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
-      <Typography sx={{ fontSize: 13 }}>{t("st3_oked_sum", { total: o.total.toLocaleString("ru-RU"), done: o.contracted.toLocaleString("ru-RU"),
-        pct: o.pct ?? 0, idle: o.idle.toLocaleString("ru-RU") })}</Typography>
-      <Box sx={{ flex: 1 }} />
-      <ToggleButtonGroup size="small" exclusive value={by} onChange={(_, v) => v && setBy(v)}>
-        <ToggleButton value="sector" sx={{ py: 0.25 }}>{t("st3_oked_by_sector")}</ToggleButton>
-        <ToggleButton value="section" sx={{ py: 0.25 }}>{t("st3_oked_by_section")}</ToggleButton>
-      </ToggleButtonGroup>
-    </Stack>
-    <Stack spacing={0.5} sx={{ maxHeight: 320, overflowY: "auto" }}>
-      {rows.map((r) => { const pct = r.total ? Math.round((100 * r.contracted) / r.total) : 0;
-        return <Tooltip key={String(r.key)} title={t("st3_oked_open")}><Box data-oked={r.key} onClick={() => setOpen({ ...(by === "sector" ? { sector: Number(r.key) } : { section: String(r.key) }), label: label(r.key) })}
-          sx={{ display: "grid", gridTemplateColumns: "minmax(0, 190px) 1fr 130px", gap: 1, alignItems: "center", fontSize: 13, cursor: "pointer", borderRadius: 1, px: 0.5, "&:hover": { bgcolor: "action.hover" } }}>
-          <Typography noWrap sx={{ fontSize: 13 }}>{by === "section" && r.key !== "?" ? `${r.key} · ` : ""}{label(r.key)}</Typography>
-          <Box sx={{ height: 12, bgcolor: "#e6e9ec", borderRadius: 1, overflow: "hidden" }}><Box sx={{ width: `${pct}%`, height: "100%", bgcolor: "#2e9b58" }} /></Box>
-          <Typography sx={{ fontSize: 12.5, fontFamily: "monospace", textAlign: "right" }}>{r.contracted.toLocaleString("ru-RU")}/{r.total.toLocaleString("ru-RU")} · {pct}%
-            {r.in_process ? <Box component="span" sx={{ color: "secondary.main" }} title={t("st3_in_process")}> +{r.in_process}</Box> : null}</Typography>
-        </Box></Tooltip>; })}
-    </Stack>
-    <Button size="small" sx={{ mt: 1 }} onClick={() => setOpen({ label: t("st3_oked_all") })} id="uncovered-all">{t("st3_oked_list")}</Button>
-    {open && <UncoveredDialog q={{ district_id: district, sector: open.sector, section: open.section }} title={open.label} onClose={() => setOpen(null)} />}
-  </Box>;
-}
-
-/** B4: Tuman × OKED bo'limi (A–U). Katak: imzolangan / reestrda · % (+ jarayonda); bosilsa — shartnomasizlar ro'yxati. */
-function OkedTable({ tb }: { tb: StatOkedTable }) {
-  const { t } = useI18n();
-  const [sort, setSort] = useState<string | null>(null);
-  const [open, setOpen] = useState<{ q: { district_id?: number; region_id?: number; section?: string }; label: string } | null>(null);
-  const cols = [...tb.cols, "total"];
-  const pctOf = (r: StatOkedTRow, k: string) => { const v = r.cells[k]; return v && v[0] ? (100 * v[1]) / v[0] : null; };
-  const color = (p: number | null) => p == null ? undefined : p >= 70 ? "rgba(46,155,88,.22)" : p >= 40 ? "rgba(249,168,37,.25)" : "rgba(217,58,48,.18)";
-  const colName = (k: string) => k === "total" ? t("st3_ot_total") : k === "?" ? t("st3_ot_none") : k;
-  const colTitle = (k: string) => k === "total" ? t("st3_ot_total") : t(`oked_s_${k === "?" ? "none" : k}` as MessageKey);
-  const byRegion = (rid: number) => {
-    const ds = tb.districts.filter((d) => d.region_id === rid);
-    return sort ? [...ds].sort((a, b) => (pctOf(a, sort) ?? 101) - (pctOf(b, sort) ?? 101)) : ds;
-  };
-  const cell = (r: StatOkedTRow, k: string) => {
-    const v = r.cells[k];
-    if (!v) return <TableCell key={k} />;
-    const p = pctOf(r, k);
-    const q = { ...(r.kind === "district" ? { district_id: r.id } : r.kind === "region" ? { region_id: r.id } : {}), ...(k === "total" ? {} : { section: k }) };
-    return <TableCell key={k} align="center" data-cell={`${r.kind}-${r.id ?? 0}-${k}`} onClick={() => setOpen({ q, label: `${r.name || t("st3_ot_total")} · ${colTitle(k)}` })}
-      sx={{ bgcolor: color(p), cursor: "pointer", whiteSpace: "nowrap", px: 0.75, "&:hover": { outline: "2px solid", outlineColor: "primary.main" } }}>
-      <Box sx={{ fontSize: 12, fontFamily: "monospace" }}>{v[1].toLocaleString("ru-RU")}/{v[0].toLocaleString("ru-RU")}</Box>
-      <Box sx={{ fontSize: 11.5, fontWeight: 700 }}>{p == null ? "—" : `${Math.round(p)}%`}
-        {v[2] ? <Box component="span" sx={{ color: "secondary.main", fontWeight: 600 }} title={t("st3_in_process")}> +{v[2]}</Box> : null}</Box>
-    </TableCell>;
-  };
-  const line = (r: StatOkedTRow, bold = false) => <TableRow key={`${r.kind}-${r.id ?? 0}`} data-row={r.kind} sx={bold ? { "& td": { fontWeight: 700, borderTop: 2, borderColor: "divider" } } : undefined}>
-    <TableCell sx={{ position: "sticky", left: 0, bgcolor: "background.paper", zIndex: 1, whiteSpace: "nowrap", fontWeight: bold ? 700 : 400 }}>
-      {r.name || t("st3_ot_total")}</TableCell>
-    {r.has_reg ? cols.map((k) => cell(r, k)) : <TableCell colSpan={cols.length}><Typography variant="caption" color="text.secondary">{t("st3_ot_noreg")}</Typography></TableCell>}
-  </TableRow>;
-  return <Box>
-    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>{t("st3_ot_hint")}</Typography>
-    <TableContainer sx={{ maxHeight: 560 }}><Table size="small" stickyHeader id="oked-table-grid">
-      <TableHead><TableRow>
-        <TableCell sx={{ position: "sticky", left: 0, zIndex: 3, bgcolor: "background.paper" }}>{t("district")}</TableCell>
-        {cols.map((k) => <TableCell key={k} align="center" sx={{ fontWeight: 700, cursor: "pointer", px: 0.75 }} onClick={() => setSort(sort === k ? null : k)}>
-          <Tooltip title={colTitle(k)}><span>{colName(k)}{sort === k ? " ↑" : ""}</span></Tooltip></TableCell>)}
-      </TableRow></TableHead>
-      <TableBody>
-        {tb.regions.map((rg) => [...byRegion(rg.id!).map((d) => line(d)), ...(tb.regions.length > 1 || byRegion(rg.id!).length > 1 ? [line(rg, true)] : [])])}
-        {tb.regions.length > 1 && line(tb.total, true)}
-      </TableBody>
-    </Table></TableContainer>
-    {open && <UncoveredDialog q={open.q} title={open.label} onClose={() => setOpen(null)} />}
-  </Box>;
-}
-
-function UncoveredDialog({ q, title, onClose }: { q: { district_id?: number; region_id?: number; sector?: number; section?: string }; title: string; onClose: () => void }) {
-  const { t, tErr } = useI18n();
-  const [data, setData] = useState<StatUncovered | null>(null);
-  const pgU = usePaged(data?.rows);
-  useEffect(() => { topicsApi.uncovered(q).then(setData).catch((e) => { toast(tErr(errorCode(e), errorMessage(e)), "error"); onClose(); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
-    <DialogTitle>{t("st3_uncovered_title")}: {title}{data ? ` — ${data.total.toLocaleString("ru-RU")}` : ""}</DialogTitle>
-    <DialogContent dividers>
-      {!data ? <CircularProgress size={22} /> : !data.rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
-        <TableContainer><Table size="small" id="uncovered-table" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" } }}>
-          <TableHead><TableRow>{["district", "stir", "name", "oked", "address", "phone", "director"].map((k) => <TableCell key={k}>{t(`st3_u_${k}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
-          <TableBody>{pgU.rows.map((r) => <TableRow key={r.id}>
-            <TableCell>{r.district}</TableCell><TableCell sx={{ fontFamily: "monospace" }}>{r.stir}</TableCell>
-            <TableCell>{r.name}{r.in_process && <Chip size="small" color="secondary" variant="outlined" label={t("st3_in_process")} sx={{ ml: 1 }} />}</TableCell>
-            <TableCell sx={{ fontFamily: "monospace" }}>{r.oked ?? "—"}</TableCell><TableCell>{r.address ?? "—"}</TableCell>
-            <TableCell>{r.phone ?? "—"}</TableCell><TableCell>{r.director ?? "—"}</TableCell>
-          </TableRow>)}</TableBody></Table></TableContainer>}
-      {pgU.pager}
-      {data && data.total > data.rows.length && <Typography variant="caption" color="text.secondary">{t("st3_limit", { n: data.limit })}</Typography>}
-    </DialogContent>
-    <DialogActions><Button onClick={onClose}>{t("close")}</Button></DialogActions>
-  </Dialog>;
 }
 
 /** «Hozirgi texnika»: «Mashinalar» bo'limi Texnika mavzusiga ko'chdi (qo'shish, tahrirlash, o'chirish — avvalgi huquqlar bilan). */

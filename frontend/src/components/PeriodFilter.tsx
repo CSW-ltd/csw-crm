@@ -25,7 +25,7 @@ export type PeriodState = ReturnType<typeof usePeriod>;
 
 /** Oy tanlagich ‹ Dekabr 2026 › — kelajak oyga o'tilmaydi. */
 /** Oy + Yil (Texnika): oy tugmasi — 12 oy ro'yxati; yil ‹ › va bosilsa — yillar ro'yxati; kelajak oylar yopiq. */
-export function MonthYearPicker({ value, onChange, minYear = 2024 }: { value: string; onChange: (v: string) => void; minYear?: number }) {
+export function MonthYearPicker({ value, onChange, minYear = 2024, id = "tex" }: { value: string; onChange: (v: string) => void; minYear?: number; id?: string }) {
   const { t } = useI18n();
   const names = t("st3_months").split(",");
   const [y, m] = value.split("-").map(Number);
@@ -34,14 +34,14 @@ export function MonthYearPicker({ value, onChange, minYear = 2024 }: { value: st
   const [ya, setYa] = useState<HTMLElement | null>(null);
   const set = (yy: number, mm: number) => onChange(`${yy}-${String(yy === cy ? Math.min(mm, cm) : mm).padStart(2, "0")}`);
   const years = Array.from({ length: cy - minYear + 1 }, (_, i) => cy - i);
-  return <Stack direction="row" spacing={1} alignItems="center" id="tex-month-year">
-    <Button size="small" variant="outlined" color="inherit" endIcon={<ArrowDropDownIcon />} onClick={(e) => setMa(e.currentTarget)} id="tex-month"
+  return <Stack direction="row" spacing={1} alignItems="center" id={`${id}-month-year`}>
+    <Button size="small" variant="outlined" color="inherit" endIcon={<ArrowDropDownIcon />} onClick={(e) => setMa(e.currentTarget)} id={`${id}-month`}
       data-month={value} sx={{ fontWeight: 700, minWidth: 120, borderColor: "divider" }}>{names[m - 1]}</Button>
     <Menu anchorEl={ma} open={!!ma} onClose={() => setMa(null)}>
       {names.map((n, i) => <MenuItem key={n} dense selected={i + 1 === m} disabled={y === cy && i + 1 > cm} data-m={i + 1}
         onClick={() => { setMa(null); set(y, i + 1); }}>{n}</MenuItem>)}
     </Menu>
-    <Stack direction="row" alignItems="center" id="tex-year" sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+    <Stack direction="row" alignItems="center" id={`${id}-year`} sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
       <IconButton size="small" onClick={() => set(y - 1, m)} disabled={y <= minYear} aria-label={t("st3_prev")}><ChevronLeftIcon fontSize="small" /></IconButton>
       <Button size="small" color="inherit" onClick={(e) => setYa(e.currentTarget)} sx={{ fontWeight: 700, minWidth: 64 }} data-year={y}>{y}</Button>
       <IconButton size="small" onClick={() => set(y + 1, m)} disabled={y >= cy} aria-label={t("st3_next")}><ChevronRightIcon fontSize="small" /></IconButton>

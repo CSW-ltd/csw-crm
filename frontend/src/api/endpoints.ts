@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus } from "@/types";
 
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
@@ -355,6 +355,16 @@ export const registryApi = {
 
 export const topicsApi = {
   list: () => api.get<StatOverview>("/stats/topics").then((r) => r.data),
+  /** Shartnomalar v4 (services/stats_ctr) */
+  ctrEntered: (q: { day?: string; week?: string; month?: string; district_id?: number }) =>
+    api.get<{ day: CtrCard; week: CtrCard; month: CtrCard }>("/stats/topics/ctr/entered", { params: q }).then((r) => r.data),
+  ctrEnteredDrill: (q: { kind: CtrKind; value?: string; district_id?: number; region_id?: number; staff_id?: number; offset?: number }) =>
+    api.get<CtrEnteredDrill>("/stats/topics/ctr/entered/drill", { params: q }).then((r) => r.data),
+  ctrTypes: (q: { district_id?: number; region_id?: number }) => api.get<CtrTypes>("/stats/topics/ctr/types", { params: q }).then((r) => r.data),
+  ctrTypeList: (q: { district_id: number; type_id: number; status: "none" | "process" | "signed"; offset?: number }) =>
+    api.get<CtrTypeList>("/stats/topics/ctr/types/list", { params: q }).then((r) => r.data),
+  ctrSum: (q: StatQuery & { mode: "signed" | "process"; month?: string }) => api.get<CtrSum>("/stats/topics/ctr/sum", { params: q }).then((r) => r.data),
+  ctrFunnel: (q: StatQuery) => api.get<CtrFunnel>("/stats/topics/ctr/funnel", { params: q }).then((r) => r.data),
   /** Qamrov: tepadagi KPI kartalari (har foydalanuvchiga, har tabga) */
   covKpis: (sub: StatCovSub, keys: string[]) => api.put<StatOverview>("/stats/topics/kpis", { sub, keys }).then((r) => r.data),
   order: (kind: "topics" | "roles", keys: StatTopic[]) =>
