@@ -1,6 +1,6 @@
 /** ② Korxona turlari bo'yicha qamrov: Respublika → Viloyat → Tuman → turlar progress-barlari; tur bosilsa — korxonalar ro'yxati. */
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { topicsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { Pager } from "@/components/Pager";
@@ -32,15 +32,19 @@ export function TypeCoverage({ district, live }: { district: number | ""; live: 
   return <Section num={2} title={t("ctr_cov_title")} sub={t("ctr_cov_sub")} right={<CovLegend />} id="ctr-types">
     {district === "" && <Crumbs items={crumbs} />}
     {!data ? null : data.level !== "types" ? <>
-      {data.total === 0 && <Alert severity="info" variant="outlined" sx={{ mb: 1 }}>{t("ctr_cov_no_reg")}</Alert>}
+      <Alert severity={data.loaded < data.districts ? "warning" : "success"} variant="outlined" sx={{ mb: 1 }} id="ctr-reg-loaded">
+        {t("ctr_reg_loaded", { n: data.loaded, all: data.districts })}{data.loaded < data.districts ? ` ${t("ctr_reg_loaded_hint")}` : ""}</Alert>
       <XTable id="ctr-types-units"><thead><tr><XTh>{t(data.level === "regions" ? "region" : "district")}</XTh><XTh num>{t("ctr_c_total")}</XTh>
         <XTh num>{t("ctr_l_signed")}</XTh><XTh num>{t("ctr_l_process")}</XTh><XTh num>{t("ctr_l_none")}</XTh><XTh w={320}>{t("ctr_c_cov")}</XTh></tr></thead>
         <tbody>
           {data.rows.map((r) => <tr key={r.region_id ?? r.district_id} style={{ cursor: "pointer" }} data-row={r.name}
             onClick={() => (data.level === "regions" ? setLvl({ r: { id: r.region_id!, name: r.name } }) : setLvl({ ...lvl, d: { id: r.district_id!, name: r.name } }))}>
-            <XTd sx={{ fontWeight: 600 }}>{r.name}</XTd><XTd num>{n(r.total)}</XTd><XTd num>{n(r.signed)}</XTd><XTd num>{n(r.process)}</XTd>
+            <XTd sx={{ fontWeight: 600 }}>{r.name}
+              {!r.loaded ? <Chip size="small" variant="outlined" color="warning" label={t("ctr_reg_none")} sx={{ ml: 1, height: 20 }} />
+                : r.loaded < r.districts ? <Typography component="span" variant="caption" color="text.secondary"> · {t("ctr_reg_part", { n: r.loaded, all: r.districts })}</Typography> : null}</XTd>
+            <XTd num>{r.loaded ? n(r.total) : "—"}</XTd><XTd num>{n(r.signed)}</XTd><XTd num>{n(r.process)}</XTd>
             <XTd num>{n(r.total - r.signed - r.process)}</XTd>
-            <XTd><Stack direction="row" alignItems="center" spacing={1}><CovBar {...r} /><CovPct {...r} /></Stack></XTd>
+            <XTd><Stack direction="row" alignItems="center" spacing={1}><CovBar {...r} /><CovPct {...r} na={!r.loaded} /></Stack></XTd>
           </tr>)}
           <tr className="xt-total"><XTd>{t("st3_total")}</XTd><XTd num>{n(data.total)}</XTd><XTd num>{n(data.signed)}</XTd><XTd num>{n(data.process)}</XTd>
             <XTd num>{n(data.total - data.signed - data.process)}</XTd>
@@ -48,9 +52,10 @@ export function TypeCoverage({ district, live }: { district: number | ""; live: 
         </tbody></XTable>
       <Typography variant="caption" color="text.secondary">{t("ctr_cov_units_hint")}</Typography>
     </> : <>
+      {!data.loaded && <Alert severity="warning" variant="outlined" sx={{ mb: 1 }} id="ctr-reg-not-loaded">{t("ctr_reg_not_loaded", { name: data.name })}</Alert>}
       <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5, display: "flex", alignItems: "center", gap: 3, bgcolor: "action.hover" }}>
         <Box><Typography variant="caption" color="text.secondary">{t("ctr_cov_district", { name: data.name })}</Typography>
-          <Typography sx={{ fontFamily: "monospace", fontWeight: 800, fontSize: 26 }}>{data.total ? `${((100 * data.signed) / data.total).toFixed(1)}%` : "—"}</Typography></Box>
+          <Typography sx={{ fontFamily: "monospace", fontWeight: 800, fontSize: 26 }}>{data.total && data.loaded ? `${((100 * data.signed) / data.total).toFixed(1)}%` : "—"}</Typography></Box>
         <CovBar {...data} h={22} />
         <Box sx={{ fontFamily: "monospace", fontSize: 13, textAlign: "right" }}>{n(data.signed)} / {n(data.total)}<br />
           <Box component="span" sx={{ color: "warning.dark" }}>+{n(data.process)} {t("ctr_l_process").toLowerCase()}</Box></Box>
@@ -61,7 +66,7 @@ export function TypeCoverage({ district, live }: { district: number | ""; live: 
             sx={{ display: "grid", gridTemplateColumns: "200px 1fr 56px 110px", gap: 1.25, alignItems: "center", px: 1, py: 0.75, borderRadius: 1, cursor: "pointer",
               "&:hover": { bgcolor: "action.hover" } }}>
             <Typography sx={{ fontWeight: 600, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={tname(r)}>{tname(r)}</Typography>
-            <CovBar {...r} h={18} /><CovPct {...r} />
+            <CovBar {...r} h={18} /><CovPct {...r} na={!data.loaded} />
             <Typography sx={{ fontFamily: "monospace", fontSize: 12, color: "text.secondary", textAlign: "right" }}>{n(r.signed)} / {n(r.total)}</Typography>
           </Box>)}
         </Box>}

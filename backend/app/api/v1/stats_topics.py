@@ -61,14 +61,14 @@ MONTH = Query(None, pattern=r"^\d{4}-\d{2}$")
 
 
 @router.get("/stats/topics/ctr/entered")
-async def ctr_entered(day: str | None = DAY, week: str | None = DAY, month: str | None = MONTH, district_id: int | None = None,
-                      region_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> dict:
-    """① Kiritilgan shartnomalar: kun (soatlar), hafta (week — haftaning istalgan kuni), oy; oldingi kun / hafta / oyga solishtirish."""
-    return await stats_ctr.entered(db, user, day, week, month, district_id, region_id)
+async def ctr_entered(day: str | None = DAY, week: str | None = DAY, month: str | None = MONTH, year: str | None = Query(None, pattern=r"^\d{4}$"),
+                      district_id: int | None = None, region_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """① Kiritilgan shartnomalar: kun (soatlar), hafta (week — haftaning istalgan kuni), oy, yil (oylar); oldingisiga solishtirish."""
+    return await stats_ctr.entered(db, user, day, week, month, district_id, region_id, year=year)
 
 
 @router.get("/stats/topics/ctr/entered/drill")
-async def ctr_entered_drill(kind: str = Query(pattern="^(day|week|month)$"), value: str | None = Query(None, pattern=r"^\d{4}-\d{2}(-\d{2})?$"),
+async def ctr_entered_drill(kind: str = Query(pattern="^(day|week|month|year)$"), value: str | None = Query(None, pattern=r"^\d{4}(-\d{2}(-\d{2})?)?$"),
                             district_id: int | None = None, region_id: int | None = None, staff_id: int | None = None,
                             offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
     """Viloyatlar → tumanlar (region_id) → xodimlar (district_id) → shartnomalar (district_id + staff_id, 10 tadan)."""

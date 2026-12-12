@@ -42,8 +42,8 @@ export function CovBar({ total, signed, process, h = 14 }: { total: number; sign
   </Tooltip>;
 }
 
-export function CovPct({ total, signed }: { total: number; signed: number }) {
-  if (!total) return <Box component="span" sx={{ color: "text.disabled", width: 56, textAlign: "right" }}>—</Box>;
+export function CovPct({ total, signed, na }: { total: number; signed: number; na?: boolean }) {
+  if (!total || na) return <Box component="span" sx={{ color: "text.disabled", width: 56, textAlign: "right" }}>—</Box>;
   const p = (100 * signed) / total;
   return <Box component="span" sx={{ fontWeight: 700, fontFamily: "monospace", color: covColor(p), width: 56, textAlign: "right", flexShrink: 0 }}>
     {p.toFixed(1)}%</Box>;
@@ -75,6 +75,7 @@ export function Crumbs({ items }: { items: { label: string; onClick?: () => void
 export function Delta({ cur, prev, label }: { cur: number; prev: number; label: string }) {
   if (!prev) return <Typography variant="caption" color="text.secondary">{label}: —</Typography>;
   const d = Math.round((100 * (cur - prev)) / prev);
+  const txt = d > 999 ? `${Math.round(cur / prev)}×` : `${Math.abs(d)}%`;  // 10867% o'rniga 110×
   return <Typography variant="caption" sx={{ color: d >= 0 ? "success.main" : "error.main", fontWeight: 600 }}>
-    {d >= 0 ? "▲" : "▼"} {Math.abs(d)}% {label}</Typography>;
+    {d >= 0 ? "▲" : "▼"} {txt} {label}</Typography>;
 }

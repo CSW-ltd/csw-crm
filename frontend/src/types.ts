@@ -723,7 +723,7 @@ export interface BusinessTypesData { items: BusinessType[]; no_oked: number }
 export interface BusinessTypeIn { name_uz: string; name_ru?: string | null; name_en?: string | null; prefixes?: string; visible: boolean }
 
 /** Statistika › Shartnomalar v4 (2026-12-12, services/stats_ctr). */
-export type CtrKind = "day" | "week" | "month";
+export type CtrKind = "day" | "week" | "month" | "year";
 export interface CtrCard { kind: CtrKind; from: string; to: string; prev_from: string; prev_to: string; current: boolean; total: number; prev: number;
   bins: number[]; labels: string[]; now_idx: number | null }
 export interface CtrAgg { n: number; sum: number; draft: number; review: number; sent: number; signed: number; approved: number; returned: number }
@@ -734,9 +734,9 @@ export type CtrEnteredDrill = { level: "regions" | "districts" | "staff"; from: 
   | { level: "records"; total: number; offset: number; page: number; rows: CtrEnteredRec[] };
 export interface CtrCov { total: number; signed: number; process: number }
 export interface CtrTypeRow extends CtrCov { type_id: number; name_uz: string; name_ru: string | null; name_en: string | null; is_other: boolean }
-export interface CtrUnitRow extends CtrCov { region_id?: number; district_id?: number; name: string }
-export type CtrTypes = (CtrCov & { level: "regions" | "districts"; rows: CtrUnitRow[] })
-  | (CtrCov & { level: "types"; district_id: number; name: string; region_id: number | null; rows: CtrTypeRow[] });
+export interface CtrUnitRow extends CtrCov { region_id?: number; district_id?: number; name: string; districts: number; loaded: number }
+export type CtrTypes = (CtrCov & { level: "regions" | "districts"; rows: CtrUnitRow[]; districts: number; loaded: number })
+  | (CtrCov & { level: "types"; district_id: number; name: string; region_id: number | null; loaded: boolean; rows: CtrTypeRow[] });
 export interface CtrTypeList { status: "none" | "process" | "signed"; total: number; offset: number; page: number;
   counts: { none: number; process: number; signed: number };
   rows: { id: number; stir: string; name: string; oked: string | null; address: string | null; phone: string | null; director: string | null }[] }

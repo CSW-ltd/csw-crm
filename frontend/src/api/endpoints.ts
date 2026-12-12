@@ -356,8 +356,8 @@ export const registryApi = {
 export const topicsApi = {
   list: () => api.get<StatOverview>("/stats/topics").then((r) => r.data),
   /** Shartnomalar v4 (services/stats_ctr) */
-  ctrEntered: (q: { day?: string; week?: string; month?: string; district_id?: number }) =>
-    api.get<{ day: CtrCard; week: CtrCard; month: CtrCard }>("/stats/topics/ctr/entered", { params: q }).then((r) => r.data),
+  ctrEntered: (q: { day?: string; week?: string; month?: string; year?: string; district_id?: number }) =>
+    api.get<{ day: CtrCard; week: CtrCard; month: CtrCard; year: CtrCard }>("/stats/topics/ctr/entered", { params: q }).then((r) => r.data),
   ctrEnteredDrill: (q: { kind: CtrKind; value?: string; district_id?: number; region_id?: number; staff_id?: number; offset?: number }) =>
     api.get<CtrEnteredDrill>("/stats/topics/ctr/entered/drill", { params: q }).then((r) => r.data),
   ctrTypes: (q: { district_id?: number; region_id?: number }) => api.get<CtrTypes>("/stats/topics/ctr/types", { params: q }).then((r) => r.data),

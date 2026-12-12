@@ -15,7 +15,7 @@ import { toast } from "@/lib/alerts";
 import type { CtrCard, CtrEnteredDrill, CtrEnteredRow, CtrKind } from "@/types";
 import { CTR_COLOR, Crumbs, Delta, STATUS_COLS, StatusChip, dm, dmy, n } from "./common";
 
-const KINDS: CtrKind[] = ["day", "week", "month"];
+const KINDS: CtrKind[] = ["day", "week", "month", "year"];
 const addDays = (iso: string, d: number) => { const x = new Date(`${iso}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10); };
 const monday = (iso: string) => { const x = new Date(`${iso}T00:00:00Z`); return addDays(iso, -((x.getUTCDay() + 6) % 7)); };
 type Lvl = { r?: { id: number; name: string }; d?: { id: number; name: string }; s?: { id: number | null; name: string } };
@@ -35,6 +35,7 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
   const [day, setDay] = useState(today);
   const [week, setWeek] = useState(monday(today));
   const [month, setMonth] = useState(today.slice(0, 7));
+  const [year, setYear] = useState(today.slice(0, 4));
   const [cards, setCards] = useState<Record<CtrKind, CtrCard> | null>(null);
   const [sel, setSel] = useState<CtrKind | null>(null);
   const [lvl, setLvl] = useState<Lvl>({});
@@ -43,9 +44,9 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
   const dq = district === "" ? {} : { district_id: district };
 
   useEffect(() => {
-    topicsApi.ctrEntered({ day, week, month, ...dq }).then(setCards).catch(fail);
-  }, [day, week, month, district, live, fail]); // eslint-disable-line react-hooks/exhaustive-deps
-  const value = sel === "day" ? day : sel === "week" ? week : month;
+    topicsApi.ctrEntered({ day, week, month, year, ...dq }).then(setCards).catch(fail);
+  }, [day, week, month, year, district, live, fail]); // eslint-disable-line react-hooks/exhaustive-deps
+  const value = sel === "day" ? day : sel === "week" ? week : sel === "year" ? year : month;
   useEffect(() => {
     if (!sel) { setDrill(null); return; }
     const did = lvl.d?.id ?? (district === "" ? undefined : district);
@@ -57,6 +58,11 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
 
   const step = (k: CtrKind) => {
     if (k === "month") return <MonthPicker value={month} onChange={setMonth} />;
+    if (k === "year") return <Stack direction="row" alignItems="center" sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+      <IconButton size="small" disabled={Number(year) <= 2024} onClick={() => setYear(String(Number(year) - 1))} aria-label={t("st3_prev")}><ChevronLeftIcon fontSize="small" /></IconButton>
+      <Typography sx={{ fontSize: 13, fontWeight: 600, minWidth: 44, textAlign: "center" }}>{year}</Typography>
+      <IconButton size="small" disabled={year >= today.slice(0, 4)} onClick={() => setYear(String(Number(year) + 1))} aria-label={t("st3_next")}><ChevronRightIcon fontSize="small" /></IconButton>
+    </Stack>;
     const v = k === "day" ? day : week, set = k === "day" ? setDay : setWeek, d = k === "day" ? 1 : 7;
     const label = k === "day" ? dmy(v) : `${dm(v)} — ${dm(addDays(v, 6))}`;
     return <Stack direction="row" alignItems="center" onClick={(e) => e.stopPropagation()} sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
@@ -66,7 +72,7 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
     </Stack>;
   };
   const title = (c: CtrCard) => c.current ? t(`ctr_cur_${c.kind}` as MessageKey)
-    : c.kind === "day" ? dmy(c.from) : c.kind === "week" ? `${dm(c.from)} — ${dm(c.to)}` : t("st3_months").split(",")[Number(c.from.slice(5, 7)) - 1] + ` ${c.from.slice(0, 4)}`;
+    : c.kind === "day" ? dmy(c.from) : c.kind === "year" ? c.from.slice(0, 4) : c.kind === "week" ? `${dm(c.from)} — ${dm(c.to)}` : t("st3_months").split(",")[Number(c.from.slice(5, 7)) - 1] + ` ${c.from.slice(0, 4)}`;
 
   const crumbs = sel ? [{ label: t("ctr_e_all", { what: cards ? title(cards[sel]) : "" }), onClick: () => { setLvl({}); setPage(0); } },
     ...(lvl.r ? [{ label: lvl.r.name, onClick: () => { setLvl({ r: lvl.r }); setPage(0); } }] : []),
@@ -81,7 +87,7 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
 
   return <Box id="ctr-entered">
     <Typography sx={{ fontWeight: 700, mb: 0.75 }}>{t("ctr_e_title")} <Typography component="span" variant="caption" color="text.secondary">{t("ctr_e_hint")}</Typography></Typography>
-    <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" }, mb: 1.5 }}>
+    <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(2, 1fr)", xl: "repeat(4, 1fr)" }, mb: 1.5 }}>
       {KINDS.map((k) => { const c = cards?.[k];
         return <Paper key={k} variant="outlined" data-card={k} onClick={() => setSel(sel === k ? null : k)}
           sx={{ p: 1.25, cursor: "pointer", borderColor: sel === k ? CTR_COLOR : undefined, boxShadow: sel === k ? `inset 0 3px 0 ${CTR_COLOR}` : undefined,

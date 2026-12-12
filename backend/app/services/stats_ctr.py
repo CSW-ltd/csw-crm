@@ -1,4 +1,4 @@
-"""Statistika › Shartnomalar v4 (qaror 2026-12-12, wireframe admin_stats_ctr_v4): ① kiritilganlar (kun / hafta / oy) va
+"""Statistika › Shartnomalar v4 (qaror 2026-12-12, wireframe admin_stats_ctr_v4): ① kiritilganlar (kun / hafta / oy / yil) va
 Viloyat → Tuman → Xodim → shartnomalar, ② korxona turlari qamrovi (reestr ↔ shartnomalar), ③ summa (davr + top-10 oy), ④ voronka va muddatlar.
 
 Doira — stats_topics bilan bir xil: admin hammasi, manager / legal o'z tumanlari. «Kiritilgan» — shartnoma yaratilgan vaqt (import ham, arxivdagilar emas).
@@ -14,6 +14,7 @@ from app.core.errors import invalid
 from app.db.base import utcnow
 from app.models import AppSetting, Contract, Customer, District, RegistryEntity, User
 from app.services import business_types as bt
+from app.services.registry_sync import REGISTRY
 from app.services import stats_topics as st
 from app.services.contracts import totals
 
@@ -52,9 +53,12 @@ def _period(kind: str, value: str | None, today: date) -> tuple[date, date]:
         if kind == "month":
             d0 = date.fromisoformat(f"{value}-01") if value else today.replace(day=1)
             return d0, (d0 + timedelta(days=32)).replace(day=1)
+        if kind == "year":
+            y = int(value) if value else today.year
+            return date(y, 1, 1), date(y + 1, 1, 1)
     except ValueError as e:
         raise invalid("bad_date", "Sana noto'g'ri") from e
-    raise invalid("bad_kind", "kind: day, week, month")
+    raise invalid("bad_kind", "kind: day, week, month, year")
 
 
 def _prev(kind: str, d0: date) -> tuple[date, date]:
@@ -62,6 +66,8 @@ def _prev(kind: str, d0: date) -> tuple[date, date]:
         return d0 - timedelta(days=1), d0
     if kind == "week":
         return d0 - timedelta(days=7), d0
+    if kind == "year":
+        return date(d0.year - 1, 1, 1), d0
     p0 = (d0 - timedelta(days=1)).replace(day=1)
     return p0, d0
 
@@ -75,7 +81,7 @@ def _card(kind: str, value: str | None, created: list[datetime], now: datetime) 
     p0, p1 = _prev(kind, d0)
     current = d0 <= today < d1
     elapsed = loc_now.replace(tzinfo=None) - datetime.combine(d0, datetime.min.time())  # joriy davrda — oldingisi ham shu vaqtgacha
-    n = 24 if kind == "day" else (d1 - d0).days
+    n = 24 if kind == "day" else 12 if kind == "year" else (d1 - d0).days
     bins = [0] * n
     total = prev = 0
     for at in created:
@@ -83,22 +89,24 @@ def _card(kind: str, value: str | None, created: list[datetime], now: datetime) 
         ld = loc.date()
         if d0 <= ld < d1:
             total += 1
-            bins[loc.hour if kind == "day" else (ld - d0).days] += 1
+            bins[loc.hour if kind == "day" else ld.month - 1 if kind == "year" else (ld - d0).days] += 1
         elif p0 <= ld < p1 and (not current or loc.replace(tzinfo=None) - datetime.combine(p0, datetime.min.time()) <= elapsed):
             prev += 1
-    now_idx = (loc_now.hour if kind == "day" else (today - d0).days) if current else None
-    labels = [f"{h:02d}:00" for h in range(24)] if kind == "day" else [(d0 + timedelta(days=i)).strftime("%d.%m") for i in range(n)]
+    now_idx = (loc_now.hour if kind == "day" else today.month - 1 if kind == "year" else (today - d0).days) if current else None
+    labels = ([f"{h:02d}:00" for h in range(24)] if kind == "day" else [f"{m:02d}.{d0.year}" for m in range(1, 13)] if kind == "year"
+              else [(d0 + timedelta(days=i)).strftime("%d.%m") for i in range(n)])
     return {"kind": kind, "from": d0.isoformat(), "to": (d1 - timedelta(days=1)).isoformat(), "prev_from": p0.isoformat(),
             "prev_to": (p1 - timedelta(days=1)).isoformat(), "current": current, "total": total, "prev": prev, "bins": bins,
             "labels": labels, "now_idx": now_idx}
 
 
 async def entered(db: AsyncSession, user: User, day: str | None = None, week: str | None = None, month: str | None = None,
-                  district_id: int | None = None, region_id: int | None = None, now: datetime | None = None) -> dict:
+                  district_id: int | None = None, region_id: int | None = None, now: datetime | None = None, year: str | None = None) -> dict:
     now = now or utcnow()
     scope = await _scope(db, user, district_id, region_id)
     created = [c.created_at for c, _ in await st._contracts(db, scope)]
-    return {"day": _card("day", day, created, now), "week": _card("week", week, created, now), "month": _card("month", month, created, now)}
+    return {"day": _card("day", day, created, now), "week": _card("week", week, created, now), "month": _card("month", month, created, now),
+            "year": _card("year", year, created, now)}
 
 
 async def entered_drill(db: AsyncSession, user: User, kind: str, value: str | None = None, district_id: int | None = None,
@@ -165,6 +173,13 @@ async def types(db: AsyncSession, user: User, district_id: int | None = None, re
     if scope is not None:
         q = q.where(RegistryEntity.district_id.in_(scope))
     reg = (await db.execute(q)).all()
+    # K4: reestri yuklanmagan tuman (faqat shartnomadan qo'shilganlar) — foizi chalg'itadi: jamiga kirmaydi, «reestr yuklanmagan»
+    lq = select(RegistryEntity.district_id).where(RegistryEntity.origin == REGISTRY).distinct()
+    if scope is not None:
+        lq = lq.where(RegistryEntity.district_id.in_(scope))
+    loaded = set((await db.execute(lq)).scalars())
+    if district_id is None:
+        reg = [r for r in reg if r[0] in loaded]
     signed = await st._covered_stirs(db) if reg else set()
     inproc = await st._covered_stirs(db, st.IN_PROCESS) if reg else set()
 
@@ -188,6 +203,7 @@ async def types(db: AsyncSession, user: User, district_id: int | None = None, re
     if district_id is not None:
         d = await db.get(District, district_id)
         return {"level": "types", "district_id": district_id, "name": d.name if d else "", "region_id": d.region_id if d else None, **tot,
+                "loaded": district_id in loaded,
                 "rows": [{"type_id": r.id, "name_uz": r.name_uz, "name_ru": r.name_ru, "name_en": r.name_en, "is_other": r.is_other,
                           **by_t.get(r.id, cnt())} for r in rows if r.visible]}
     dist, regs = await st._units(db, scope)
@@ -198,9 +214,11 @@ async def types(db: AsyncSession, user: User, district_id: int | None = None, re
         for i in u.ids:
             for k in v:
                 v[k] += by_d.get(i, {}).get(k, 0)
-        out.append({("district_id" if region_id is not None else "region_id"): u.id, "name": u.name, **v})
+        out.append({("district_id" if region_id is not None else "region_id"): u.id, "name": u.name, **v,
+                    "districts": len(u.ids), "loaded": sum(i in loaded for i in u.ids)})
     out.sort(key=lambda r: (r["signed"] / r["total"] if r["total"] else 2, r["name"]))  # eng past qamrov yuqorida, reestrsizlar oxirida
-    return {"level": "districts" if region_id is not None else "regions", **tot, "rows": out}
+    return {"level": "districts" if region_id is not None else "regions", **tot, "rows": out,
+            "districts": sum(r["districts"] for r in out), "loaded": sum(r["loaded"] for r in out)}
 
 
 async def type_list(db: AsyncSession, user: User, district_id: int, type_id: int, status: str = "none", offset: int = 0) -> dict:

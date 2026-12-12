@@ -59,11 +59,15 @@ async def test_entered_cards(data, sessionmaker):
         d, w, m = r["day"], r["week"], r["month"]
         assert (d["total"], d["prev"], d["current"], d["now_idx"], d["bins"][10], len(d["bins"])) == (1, 1, True, 12, 1, 24)  # kecha 13:00 — sanalmaydi
         assert (w["from"], w["to"], w["total"], w["prev"], w["now_idx"]) == ("2026-12-07", "2026-12-13", 3, 1, 3)
-        assert (m["total"], m["prev"], len(m["bins"])) == (4, 0, 31)  # o'tgan oyning 20-si — «shu vaqtgacha»dan keyin
+        assert (m["total"], m["prev"], len(m["bins"])) == (4, 0, 31)
+        y = r["year"]
+        assert (y["from"], y["total"], y["prev"], y["now_idx"], y["bins"][11], y["bins"][10], len(y["bins"])) == ("2026-01-01", 5, 0, 11, 4, 1, 12)  # o'tgan oyning 20-si — «shu vaqtgacha»dan keyin
         past = await sc.entered(db, admin, day="2026-12-09", week="2026-11-18", month="2026-11", now=NOW)
         assert (past["day"]["total"], past["day"]["current"], past["day"]["now_idx"]) == (2, False, None)
         assert (past["week"]["from"], past["week"]["total"]) == ("2026-11-16", 1)
         assert (past["month"]["total"], past["month"]["prev"]) == (1, 0)
+        py = (await sc.entered(db, admin, year="2025", now=NOW))["year"]
+        assert (py["total"], py["current"], py["now_idx"]) == (0, False, None)
         with pytest.raises(Exception):
             await sc.entered(db, admin, month="2027-01", now=NOW)
 
@@ -116,7 +120,7 @@ async def test_scope(data, world, client_factory):
     legal, gps = await client_factory("legal"), await client_factory("gps")
     assert (await legal.get("/api/v1/stats/topics/ctr/entered")).status_code == 200
     assert (await gps.get("/api/v1/stats/topics/ctr/sum")).status_code == 403
-    assert (await legal.get("/api/v1/stats/topics/ctr/entered/drill", params={"kind": "year"})).status_code == 422
+    assert (await legal.get("/api/v1/stats/topics/ctr/entered/drill", params={"kind": "quarter"})).status_code == 422
     for path in ("entered", "types", "sum", "funnel"):
         assert (await legal.get(f"/api/v1/stats/topics/ctr/{path}")).status_code == 200, path
 
@@ -131,3 +135,22 @@ async def test_manager_scope(data, world, client_factory):
         assert (await mgr.get(f"/api/v1/stats/topics/ctr/{path}", params={**extra, "district_id": b})).status_code == 403, path
     d = (await mgr.get("/api/v1/stats/topics/ctr/entered/drill", params={"kind": "month", "value": "2026-12"})).json()
     assert d["level"] == "regions" and len(d["rows"]) == 1
+
+
+async def test_types_registry_not_loaded(data, world, sessionmaker):
+    """K4: tumanda faqat shartnomadan qo'shilganlar (reestr yuklanmagan) — jamiga kirmaydi, tuman darajasida loaded=False."""
+    from sqlalchemy import delete
+    from app.models import RegistryEntity
+    admin = await _user(sessionmaker, "admin")
+    async with sessionmaker() as db:
+        await db.execute(delete(RegistryEntity).where(RegistryEntity.origin == "registry"))
+        await db.commit()
+        r = await sc.types(db, admin)
+        assert (r["total"], r["loaded"]) == (0, 0) and r["districts"] >= 2
+        t = await sc.types(db, admin, district_id=data)
+        assert t["loaded"] is False and t["total"] == 2  # world + «Sinov MChJ» — shartnomadan
+        db.add(RegistryEntity(district_id=data, stir="300000099", name="Namuna", oked="47730"))
+        await db.commit()
+        r = await sc.types(db, admin)
+        assert (r["total"], r["loaded"]) == (3, 1)
+        assert (await sc.types(db, admin, district_id=data))["loaded"] is True

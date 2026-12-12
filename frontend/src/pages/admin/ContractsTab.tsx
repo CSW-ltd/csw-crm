@@ -143,8 +143,8 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
           sx={{ bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }}>{t("new_contract")}</Button>}
       </Stack>
 
-      {/* «Kiritilgan»: joriy hafta / oy / yil (davr filtrisiz, tuman va boshqa filtrlar bilan) */}
-      <Paper variant="outlined" sx={{ p: 1.5 }} id="ctr-entered">
+      {/* «Kiritilgan»: joriy hafta / oy / yil (davr filtrisiz, tuman va boshqa filtrlar bilan); Statistika ichida — yuqoridagi kartalar (K4) */}
+      {!ext && <Paper variant="outlined" sx={{ p: 1.5 }} id="ctr-entered">
         <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", fontWeight: 700, letterSpacing: ".04em" }}>{t("ctr_entered")}</Typography>
         <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: "repeat(3, minmax(0,1fr))", mt: 0.5 }}>
           {(["week", "month", "year"] as const).map((k) => <Box key={k} data-entered={k}>
@@ -152,7 +152,7 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
             <Typography variant="body2" color="text.secondary">{t(`ctr_entered_${k}` as MessageKey)}</Typography>
           </Box>)}
         </Box>
-      </Paper>
+      </Paper>}
 
       {/* bosqich toifalari — bosilsa jadval shu toifaga; qayta bosilsa — hammasi */}
       <Box id="ctr-kpis" sx={{ display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0,1fr))", md: "repeat(4, minmax(0,1fr))", xl: "repeat(6, minmax(0,1fr))" } }}>
