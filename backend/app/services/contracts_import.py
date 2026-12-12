@@ -55,6 +55,16 @@ def _make(cust_id: int, actor: User, number: str, platform: str | None, platform
                     source=source, events=[ContractEvent(actor_id=actor.id, action="imported")])
 
 
+def _len(model, col: str) -> int:
+    return model.__table__.c[col].type.length
+
+
+# (xato maydoni, model, ustun) — qiymat ustun uzunligidan oshsa sinovda `too_long` (MySQL «Data too long» → 500 bo'lmasin)
+LIMITS = [("name", Customer, "name"), ("director", Customer, "director"), ("phone", Customer, "phone"),
+          ("legal_address", Customer, "legal_address"), ("address", Customer, "address"), ("bank", Customer, "bank"), ("oked", Customer, "oked"),
+          ("number", Contract, "number"), ("platform_id", Contract, "platform_id"), ("price_reason", Contract, "price_reason")]
+
+
 # --- Excel ---
 COLUMNS = [("district", "Tuman / shahar", 22), ("name", "Korxona nomi", 32), ("stir", "STIR (9 raqam)", 14), ("director", "Direktor F.I.Sh.", 24),
            ("phone", "Telefon", 16), ("legal_address", "Yuridik manzil", 30), ("address", "Obyekt manzili", 30), ("bank", "Bank", 22),
@@ -126,6 +136,9 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
     scope = access.scope(actor)
     customers = list((await db.execute(select(Customer))).scalars())
     rows, errors, seen_numbers = [], [], set()
+    pending: dict[tuple, tuple] = {}       # ("stir"|"name", tuman, kalit) → faylda yaratiladigan korxona guruhi
+    pending_stir: dict[tuple, str] = {}    # guruh → STIR
+    periods: dict[tuple, list] = {}        # guruh → [(boshlanish, tugash, qator)] — faylning o'zida ustma-ust davr
     header = None
     table = tables[0] if tables else []
     for i, row in enumerate(table.rows if hasattr(table, "rows") else table):
@@ -197,22 +210,57 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
                 price, reason = tariff, None
                 if not price:
                     err = "no_tariff"
+        field, extra = None, {}
         if not err:
-            cust = next((c for c in customers if c.district_id == d.id and ((stir and c.stir == stir) or c.name_key == name_key(name))), None)
-            if stir and not cust:
-                other = next((c for c in customers if c.stir == stir), None)
-                if other:
+            vals = {"name": name, "director": str(g("director") or "").strip(), "phone": format_phone(str(g("phone") or "")) or "",
+                    "legal_address": str(g("legal_address") or "").strip(), "address": str(g("address") or "").strip(),
+                    "bank": str(g("bank") or "").strip(), "oked": _digits(g("oked")), "number": number,
+                    "platform_id": str(g("platform_id") or "").strip(), "price_reason": reason or ""}
+            for f, model, col in LIMITS:
+                if len(vals[f]) > _len(model, col):
+                    err, field, extra = "too_long", f, {"max": _len(model, col)}
+                    break
+        nk = name_key(name) if d else ""
+        gkey = None
+        if not err:
+            in_d = [c for c in customers if c.district_id == d.id]
+            cust = next((c for c in in_d if stir and c.stir == stir), None) or next((c for c in in_d if c.name_key == nk), None)
+            if cust is not None:
+                gkey = ("id", cust.id)
+                if stir and cust.stir and cust.stir != stir:
+                    err = "stir_mismatch"  # shu nomli korxona bazada boshqa STIR bilan
+                elif stir and not cust.stir and any(c.stir == stir for c in customers):
                     err = "stir_taken"
+            elif stir and any(c.stir == stir for c in customers):
+                err = "stir_taken"
+            else:
+                # Faylning o'zida bitta yangi korxona bir necha qatorda — bitta korxona yaratiladi (oldin: ikkinchisi 500 berardi)
+                by_stir = pending.get(("stir", d.id, stir)) if stir else None
+                by_name = pending.get(("name", d.id, nk))
+                if by_stir and by_name and by_stir != by_name or (by_name and stir and pending_stir.get(by_name) not in (None, stir)):
+                    err, extra = "stir_mismatch_in_file", {"other_line": int((by_name or by_stir)[1])}
+                gkey = by_stir or by_name or ("new", line)
+            if not err:
+                for ovf, ovt, oline in periods.get(gkey, []):
+                    if vf <= ovt and vt >= ovf:
+                        err, extra = "overlap_in_file", {"other_line": oline}
+                        break
             if not err:
                 err = await _check(db, cust or Customer(id=None), number, str(g("platform_id") or "").strip() or None,
                                    ctype, price, vf, vt, seen_numbers)
         if err:
-            errors.append({"line": line, "error": err, "value": number or name})
+            errors.append({"line": line, "error": err, "value": number or name, **({"field": field} if field else {}), **extra})
             continue
         seen_numbers.add(number)
+        periods.setdefault(gkey, []).append((vf, vt, line))
+        if gkey[0] == "new":
+            if stir:
+                pending[("stir", d.id, stir)] = gkey
+                pending_stir[gkey] = stir
+            pending[("name", d.id, nk)] = gkey
         rows.append({"line": line, "district_id": d.id, "district": d.name, "name": name, "stir": stir or None, "number": number,
                      "type": ctype.value, "valid_from": vf, "valid_to": vt, "existing_customer": cust.id if cust else None,
-                     "_cust": cust, "_data": {"director": str(g("director") or "").strip() or None, "phone": format_phone(str(g("phone") or "")),
+                     "_cust": cust, "_group": gkey, "_data": {"director": str(g("director") or "").strip() or None, "phone": format_phone(str(g("phone") or "")),
                                              "legal_address": str(g("legal_address") or "").strip() or None,
                                              "address": str(g("address") or "").strip() or None, "bank": str(g("bank") or "").strip() or None,
                                              "mfo": mfo or None, "account": account or None, "oked": _digits(g("oked")) or None},
@@ -224,8 +272,9 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
     created = 0
     if not dry_run and rows:
         fixed = await next_fixed_no_start(db)
+        made: dict[tuple, Customer] = {}
         for r in rows:
-            cust = r["_cust"]
+            cust = r["_cust"] or made.get(r["_group"])
             if cust is None:
                 cust = Customer(fixed_no=f"A-{fixed:04d}", name=r["name"], name_key=name_key(r["name"]), district_id=r["district_id"],
                                 stir=r["stir"], source="import", location_status=LocationStatus.none)
@@ -233,6 +282,7 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
                 db.add(cust)
                 await db.flush()
                 customers.append(cust)
+                made[r["_group"]] = cust
             for k, v in r["_data"].items():
                 if v and not getattr(cust, k):
                     setattr(cust, k, v)

@@ -493,7 +493,8 @@ export interface DidoxAccountItem { id: number; provider_id: number; provider: s
 export interface DidoxList { mode: "live" | "mock" | "off"; key: boolean; items: DidoxAccountItem[] }
 export interface ExistingContract { customer_id: number; number: string; platform?: string | null; platform_id?: string | null; type: ContractType;
   price?: number | null; annual_volume?: number | null; signed_on: string; valid_from: string; valid_to: string; sign_method: "electronic" | "paper" }
-export interface ExistingImportResult { dry_run: boolean; ok: number; total: number; created: number; errors: { line: number; error: string; value: string }[];
+export interface ExistingImportResult { dry_run: boolean; ok: number; total: number; created: number;
+  errors: { line: number; error: string; value: string; field?: string; max?: number; other_line?: number }[];
   rows: { line: number; district: string; name: string; stir: string | null; number: string; type: ContractType; valid_from: string; valid_to: string;
     existing_customer: number | null }[] }
 export interface TariffHist { id: number; price: number; valid_from: string; order_no: string | null; order_date: string | null; note: string | null; created_at: string; by: string | null }

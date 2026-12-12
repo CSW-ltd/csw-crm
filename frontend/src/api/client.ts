@@ -40,6 +40,9 @@ api.interceptors.response.use(undefined, async (error: AxiosError<ApiErrorBody>)
   return Promise.reject(error);
 });
 
+/** Baza cheklovi xatolari (middleware.db_error): errorMessage maydon nomini qaytaradi. */
+export const DB_CODES = new Set(["duplicate", "in_use", "reference_missing", "value_required", "value_too_long", "value_out_of_range", "value_invalid"]);
+
 /** Backend xatosidan barqaror kodni oladi (tarjima uchun). */
 export function errorCode(e: unknown): string {
   const ax = e as AxiosError<ApiErrorBody>;
@@ -56,5 +59,7 @@ export function errorMessage(e: unknown): string | undefined {
   const err = (e as AxiosError<ApiErrorBody>).response?.data?.error;
   // Kutilmagan server xatosi: tErr("internal", ...) uchun fallback — so'rov kodi (rid), logdan topish uchun
   if (err?.code === "internal") return String(err.details?.rid ?? "—");
+  // E1: baza cheklovi — tErr uchun maydon nomi (duplicate / value_* → «… : STIR»)
+  if (err?.code && DB_CODES.has(err.code)) return String(err.details?.field ?? "");
   return err?.message;
 }

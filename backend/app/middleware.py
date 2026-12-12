@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import traceback
 import uuid
@@ -22,8 +23,42 @@ def _where(exc: BaseException) -> str:
     return last
 
 
-async def _situation(request: Request, rid: str, path: str, exc: BaseException, where: str) -> None:
-    """Kutilmagan xato → admin Vaziyat paneli (`server_error`); bir xil xato (yo'l + tur + qator) 10 daqiqada bir marta."""
+def db_error(exc: BaseException) -> tuple[int, str, dict] | None:
+    """Baza cheklovi buzilishi (MySQL / SQLite) → (status, kod, tafsilot) yoki None.
+    duplicate — takroriy qiymat (unique), reference_missing / in_use — bog'liq yozuv, value_too_long / value_out_of_range / value_invalid."""
+    from sqlalchemy.exc import DataError, IntegrityError
+    if not isinstance(exc, (IntegrityError, DataError)):
+        return None
+    msg = str(getattr(exc, "orig", exc))
+    if isinstance(exc, IntegrityError):
+        m = (re.search(r"Duplicate entry '(.*?)' for key '(?:[\w]+\.)?([\w]+)'", msg)
+             or re.search(r"UNIQUE constraint failed: ()([\w.]+(?:, [\w.]+)*)", msg))
+        if m:
+            key = m.group(2)
+            cols = [c.split(".")[-1] for c in key.split(", ")] if "." in key else [key]
+            return 409, "duplicate", {"field": _field(cols), "key": key, **({"value": m.group(1)[:60]} if m.group(1) else {})}
+        if "foreign key" in msg.lower() or "a child row" in msg or "a parent row" in msg:
+            return 409, "in_use" if "a parent row" in msg else "reference_missing", {}
+        if "NOT NULL" in msg or "cannot be null" in msg:
+            m = re.search(r"NOT NULL constraint failed: [\w]+\.([\w]+)|Column '([\w]+)' cannot be null", msg)
+            return 422, "value_required", {"field": next((x for x in (m.groups() if m else ()) if x), "")}
+        return 409, "duplicate", {}
+    m = re.search(r"column '([\w]+)'", msg)
+    col = m.group(1) if m else ""
+    code = "value_too_long" if "too long" in msg else "value_out_of_range" if "Out of range" in msg else "value_invalid"
+    return 422, code, {"field": col}
+
+
+def _field(cols: list[str]) -> str:
+    """Unique indeks nomidan maydon: «uq_customers_district_name» → name, «stir» → stir."""
+    c = cols[-1]
+    if c.startswith(("uq_", "ix_")):
+        c = c.split("_")[-1]
+    return c.removesuffix("_key")
+
+
+async def _situation(request: Request, rid: str, path: str, exc: BaseException, where: str, kind: str = "server_error") -> None:
+    """Kutilmagan xato → admin Vaziyat paneli (`server_error`; baza cheklovi — `data_error`); bir xil xato (yo'l + tur + qator) 10 daqiqada bir marta."""
     key = (request.method, path, type(exc).__name__, where)
     now = time.monotonic()
     if now - _said.get(key, -1e9) < ERROR_SITUATION_EVERY_S:
@@ -37,8 +72,9 @@ async def _situation(request: Request, rid: str, path: str, exc: BaseException, 
         agen = factory()
         db = await agen.__anext__()
         try:
-            situation.add(db, SituationLevel.error, "server_error",
-                          f"Kutilmagan xato: {request.method} {path} — {type(exc).__name__} ({where}) rid={rid}",
+            situation.add(db, SituationLevel.error if kind == "server_error" else SituationLevel.warning, kind,
+                          f"{'Kutilmagan xato' if kind == 'server_error' else 'Baza cheklovi'}: {request.method} {path} — "
+                          f"{type(exc).__name__} ({where}) rid={rid}",
                           params={"method": request.method, "path": path, "error": type(exc).__name__, "where": where, "rid": rid},
                           actor_id=getattr(request.state, "user_id", None))
             await situation.commit(db)
@@ -61,6 +97,15 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             route = request.scope.get("route")
             path = getattr(route, "path", None) or request.url.path
             where = _where(exc)
+            dbe = db_error(exc)
+            if dbe:  # baza cheklovi — foydalanuvchiga aniq sabab (maydon), logga bitta qator; 500 emas
+                status, code, det = dbe
+                log.warning("%s %s %s user=%s rid=%s %s: %s (%s)", status, request.method, request.url.path, getattr(request.state, "user_id", None),
+                            rid, code, str(getattr(exc, "orig", exc))[:300], where)
+                await _situation(request, rid, path, exc, where, "data_error")
+                return JSONResponse(status_code=status, headers={"X-Request-ID": rid},
+                                    content={"error": {"code": code, "message": f"{code}: {det.get('field', '')} (kod: {rid})",
+                                                       "details": {**det, "rid": rid}}})
             log.error("500 %s %s user=%s rid=%s %s: %s (%s)", request.method, request.url.path, getattr(request.state, "user_id", None),
                       rid, type(exc).__name__, str(exc)[:300], where, exc_info=exc)
             await _situation(request, rid, path, exc, where)

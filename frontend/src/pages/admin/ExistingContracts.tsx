@@ -42,7 +42,7 @@ export function ExistingImport({ fail, onDone }: { fail: (e: unknown) => void; o
         {res.errors.length > 0 && <Table size="small" sx={{ mt: 1 }}>
           <TableHead><TableRow><TableCell>{t("ex_line")}</TableCell><TableCell>{t("ex_value")}</TableCell><TableCell>{t("ex_error")}</TableCell></TableRow></TableHead>
           <TableBody>{res.errors.slice(0, 200).map((e, i) => <TableRow key={i} data-ex-error={e.error}><TableCell>{e.line}</TableCell><TableCell>{e.value}</TableCell>
-            <TableCell>{t(`exe_${e.error}` as MessageKey)}</TableCell></TableRow>)}</TableBody>
+            <TableCell>{t(`exe_${e.error}` as MessageKey, { field: e.field ? t(`fld_${e.field}` as MessageKey) : "", max: e.max ?? "", line: e.other_line ?? "" })}</TableCell></TableRow>)}</TableBody>
         </Table>}
         {res.dry_run && res.ok > 0 && <Button id="ex-run" sx={{ mt: 1.5, bgcolor: STAGE.green.bg, "&:hover": { bgcolor: STAGE.green.border } }} variant="contained"
           disableElevation disabled={busy} onClick={() => run(false)}>{t("ex_run", { n: res.ok })}</Button>}

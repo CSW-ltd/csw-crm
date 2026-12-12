@@ -1124,7 +1124,7 @@ class RequestSeen(TimestampMixin, Base):
 class AppSetting(Base):
     __tablename__ = "app_settings"
     key: Mapped[str] = mapped_column(String(50), primary_key=True)
-    value: Mapped[str] = mapped_column(String(255))
+    value: Mapped[str] = mapped_column(Text)  # 0057: JSON sozlamalar 255 belgidan uzun (MySQL'da «Data too long» → 500 edi)
 
 
 class SituationEvent(TimestampMixin, Base):

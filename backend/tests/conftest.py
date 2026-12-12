@@ -21,6 +21,29 @@ HEADERS = {"X-Requested-With": "csw"}
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 
 
+@pytest.fixture(autouse=True)
+def mysql_like_lengths():
+    """SQLite String uzunligini tekshirmaydi — MySQL (strict) kabi «Data too long» bo'lsin, aks holda prod'dagi 500 testda ko'rinmaydi."""
+    from sqlalchemy import String, event
+    from sqlalchemy.exc import DataError
+    from sqlalchemy.orm import Session
+
+    def check(session, _ctx, _inst):
+        for obj in list(session.new) + list(session.dirty):
+            table = getattr(obj, "__table__", None)
+            if table is None:
+                continue
+            for col in table.columns:
+                n = getattr(col.type, "length", None)
+                v = obj.__dict__.get(col.key)
+                if n and isinstance(col.type, String) and isinstance(v, str) and len(v) > n:
+                    raise DataError(f"{table.name}.{col.key}", {}, Exception(f"(1406, \"Data too long for column '{col.key}' at row 1\")"))
+
+    event.listen(Session, "before_flush", check)
+    yield
+    event.remove(Session, "before_flush", check)
+
+
 @pytest.fixture
 async def sessionmaker(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/test.db")

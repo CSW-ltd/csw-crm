@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { MESSAGES, type MessageKey } from "./messages";
 import { toCyrillic } from "./translit";
+import { DB_CODES } from "@/api/client";
 
 export type Lang = "uz" | "cy" | "ru" | "en";
 export const LANGS: { id: Lang; label: string }[] = [
@@ -41,6 +42,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const tErr = useCallback((code: string, fallback?: string) => {
     if (code === "internal") return t("err_internal", { rid: fallback ?? "—" });  // fallback — errorMessage: so'rov kodi
+    if (DB_CODES.has(code)) {  // E1: fallback — maydon nomi (errorMessage)
+      const f = `fld_${fallback ?? ""}` as MessageKey;
+      return t(`err_${code}` as MessageKey, { field: fallback ? (f in MESSAGES ? t(f) : fallback) : "—" });
+    }
     const key = `err_${code}` as MessageKey;
     return key in MESSAGES ? t(key) : fallback ?? t("err_unknown");
   }, [t]);
