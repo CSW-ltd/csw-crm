@@ -1192,6 +1192,8 @@ class RegistryEntity(Base):
     reg_date: Mapped[date | None] = mapped_column(Date)
     idle_date: Mapped[date | None] = mapped_column(Date)
     extra: Mapped[str | None] = mapped_column(Text)
+    # R2 (2026-12-12): registry — reestr faylidan; contract — reestrda yo'q, shartnoma kontragentidan (app.services.registry_sync)
+    origin: Mapped[str] = mapped_column(String(10), default="registry", server_default="registry")
     batch_id: Mapped[int | None] = mapped_column(ForeignKey("registry_batches.id"))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -1252,3 +1254,7 @@ from sqlalchemy import event as _event  # noqa: E402
 from sqlalchemy.orm import Session as _Session  # noqa: E402
 
 _event.listen(_Session, "before_flush", _assign_customer_codes)
+
+from app.services import registry_sync as _registry_sync  # noqa: E402  (R2: korxona → reestr)
+
+_event.listen(_Session, "after_flush", _registry_sync._after_flush)

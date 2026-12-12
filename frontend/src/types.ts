@@ -672,7 +672,7 @@ export interface RegPreview { file_name: string; sheets: RegSheet[]; fields: Reg
 export interface RegMapping { header_row: number; cols: Partial<Record<RegField, number>> }
 export interface RegBatch { id: number; district_id: number; file_name: string; sheet: string; mode: "merge" | "replace"; rows: number; added: number;
   updated: number; removed: number; liquidated: number; errors: number; duplicates: number; by: string | null; at: string }
-export interface RegDistrict { district_id: number; name: string; active: number; idle: number; with_oked: number;
+export interface RegDistrict { district_id: number; name: string; active: number; idle: number; with_oked: number; from_contracts: number;
   last: { at: string; by: string | null; file_name: string; mode: string } | null }
 
 // --- GPS PR-G3: tumanlar solishtiruvi ---

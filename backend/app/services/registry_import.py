@@ -19,6 +19,7 @@ from app.core.errors import invalid
 from app.db.base import utcnow
 from app.models import District, RegistryBatch, RegistryEntity, User
 from app.services import oked as ok
+from app.services.registry_sync import CONTRACT, REGISTRY
 from app.services.table_readers import read_tables
 
 HEADER_SCAN = 10
@@ -303,12 +304,15 @@ async def apply(db: AsyncSession, actor: User, file_name: str, sheet: Sheet, dis
     db.add(b)
     await db.flush()
     now = utcnow()
-    existing = dict((await db.execute(select(RegistryEntity.stir, RegistryEntity.id).where(RegistryEntity.district_id == district_id))).all())
+    rows = (await db.execute(select(RegistryEntity.stir, RegistryEntity.origin).where(RegistryEntity.district_id == district_id))).all()
+    existing = {s: o for s, o in rows}
     new_stirs = {x["stir"] for x in sheet.rows}
-    if mode == "replace":
-        b.removed = len(set(existing) - new_stirs)
-        await db.execute(delete(RegistryEntity).where(RegistryEntity.district_id == district_id))
-        fresh, overlap = sheet.rows, []
+    if mode == "replace":  # R2: shartnomadan qo'shilganlar (origin=contract) o'chirilmaydi — faylda bo'lsa reestrnikiga aylanadi
+        b.removed = len({s for s, o in existing.items() if o != CONTRACT} - new_stirs)
+        await db.execute(delete(RegistryEntity).where(RegistryEntity.district_id == district_id, RegistryEntity.origin != CONTRACT))
+        kept = {s for s, o in existing.items() if o == CONTRACT}
+        fresh = [x for x in sheet.rows if x["stir"] not in kept]
+        overlap = [x for x in sheet.rows if x["stir"] in kept]
     else:
         gone = [s for s in sheet.liquidated if s in existing]
         for i in range(0, len(gone), CHUNK):
@@ -326,6 +330,11 @@ async def apply(db: AsyncSession, actor: User, file_name: str, sheet: Sheet, dis
         q = select(RegistryEntity).where(RegistryEntity.district_id == district_id, RegistryEntity.stir.in_(keys[i:i + CHUNK]))
         for e in (await db.execute(q)).scalars():
             x, changed = by[e.stir], False
+            if e.origin == CONTRACT:  # reestrda keldi — reestr ma'lumoti ustun
+                for f in _FILL:
+                    if x[f] not in (None, ""):
+                        setattr(e, f, x[f])
+                e.origin, e.status, changed = REGISTRY, x["status"], True
             for f in _FILL:
                 if getattr(e, f) in (None, "", "—") and x[f] not in (None, ""):
                     setattr(e, f, x[f])
@@ -347,12 +356,14 @@ async def overview(db: AsyncSession) -> dict:
                                                        .group_by(RegistryEntity.district_id, RegistryEntity.status))).all()}
     oked_n = dict((await db.execute(select(RegistryEntity.district_id, func.count()).where(RegistryEntity.oked.is_not(None))
                                     .group_by(RegistryEntity.district_id))).all())
+    from_ct = dict((await db.execute(select(RegistryEntity.district_id, func.count()).where(RegistryEntity.origin == CONTRACT)
+                                     .group_by(RegistryEntity.district_id))).all())
     last: dict[int, RegistryBatch] = {}
     for b in (await db.execute(select(RegistryBatch).order_by(RegistryBatch.id))).scalars():
         last[b.district_id] = b
     users = {u.id: u.full_name for u in (await db.execute(select(User).where(User.id.in_({b.created_by_id for b in last.values()} or {-1})))).scalars()}
     return {"districts": [{"district_id": d.id, "name": d.name, "active": cnt.get((d.id, "active"), 0), "idle": cnt.get((d.id, "idle"), 0),
-                           "with_oked": oked_n.get(d.id, 0),
+                           "with_oked": oked_n.get(d.id, 0), "from_contracts": from_ct.get(d.id, 0),
                            "last": ({"at": last[d.id].created_at.isoformat(), "by": users.get(last[d.id].created_by_id), "file_name": last[d.id].file_name,
                                      "mode": last[d.id].mode} if d.id in last else None)} for d in ds]}
 

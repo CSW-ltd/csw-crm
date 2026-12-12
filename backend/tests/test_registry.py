@@ -53,7 +53,7 @@ async def test_preview_import_merge_replace(world, client_factory, sessionmaker)
     assert r.status_code == 200, r.text
     assert sorted((x["district_id"], x["added"], x["liquidated"]) for x in r.json()["batches"]) == sorted([(a, 3, 1), (b, 2, 0)])
     async with sessionmaker() as s:
-        rows = {e.stir: e for e in (await s.execute(select(RegistryEntity))).scalars()}
+        rows = {e.stir: e for e in (await s.execute(select(RegistryEntity).where(RegistryEntity.origin == "registry"))).scalars()}
     assert len(rows) == 5 and rows[stir(2)].oked == "01110" and rows[stir(2)].sector == 1 and rows[stir(3)].status == "idle"
     assert rows[stir(11)].director == "Namunaviy Rahbar" and rows[stir(11)].phone == "761112233, 761114455" and rows[stir(12)].employees == 3
     assert json.loads(rows[stir(11)].extra) == {"N": "1", "Махалля": "Namuna MFY"}
@@ -71,7 +71,7 @@ async def test_preview_import_merge_replace(world, client_factory, sessionmaker)
     x = r.json()["batches"][0]
     assert (x["added"], x["updated"], x["removed"]) == (1, 1, 1)
     async with sessionmaker() as s:
-        rows = {e.stir: e for e in (await s.execute(select(RegistryEntity).where(RegistryEntity.district_id == a))).scalars()}
+        rows = {e.stir: e for e in (await s.execute(select(RegistryEntity).where(RegistryEntity.district_id == a, RegistryEntity.origin == "registry"))).scalars()}
     assert set(rows) == {stir(1), stir(3), stir(5)} and rows[stir(1)].name == "Namuna Savdo MChJ" and rows[stir(1)].director == "Namunaviy Direktor"
 
     # replace: tuman reestri fayldagi bilan almashtiriladi
@@ -80,6 +80,7 @@ async def test_preview_import_merge_replace(world, client_factory, sessionmaker)
     x = r.json()["batches"][0]
     assert (x["added"], x["removed"], x["mode"]) == (2, 3, "replace")
     ov = {d["district_id"]: d for d in (await admin.get("/api/v1/registry")).json()["districts"]}
-    assert (ov[a]["active"], ov[a]["idle"], ov[b]["active"]) == (2, 0, 2) and ov[a]["last"]["mode"] == "replace"
+    assert (ov[a]["active"], ov[a]["idle"], ov[b]["active"]) == (3, 0, 2) and ov[a]["last"]["mode"] == "replace"
+    assert (ov[a]["from_contracts"], ov[b]["from_contracts"]) == (1, 0)  # R2: replace shartnomadan qo'shilganni o'chirmaydi
     assert len((await admin.get("/api/v1/registry/batches", params={"district_id": a})).json()) == 3
     assert (await admin.post("/api/v1/registry/preview", files=_f(b"x", "a.pdf"))).json()["error"]["code"] == "registry_format"

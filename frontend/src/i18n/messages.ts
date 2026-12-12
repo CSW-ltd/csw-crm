@@ -3041,6 +3041,10 @@ export const MESSAGES = {
   ctr_s_ready: ["Didox'ga yuborish", "Отправка в Didox", "Sending to Didox"],
   ctr_s_counterparty: ["Kontragent imzosi", "Подпись контрагента", "Counterparty signature"],
   ctr_s_approve: ["Yakuniy tasdiq", "Итоговое подтверждение", "Final approval"],
+  reg_from_contracts: ["Shartnomadan", "Из договоров", "From contracts"],
+  reg_from_contracts_hint: ["Reestrda yo'q, lekin shartnoma kontragenti sifatida STIR bilan kiritilgan korxonalar — avtomatik qo'shiladi; reestr kelsa unga aylanadi",
+    "Нет в реестре, но внесены как контрагент договора по ИНН — добавляются автоматически; при загрузке реестра переходят в него",
+    "Not in the registry but entered as contract counterparties by TIN — added automatically; become registry rows once the registry arrives"],
   // backend xato kodlari
   err_duplicate: ["Bunday qiymat allaqachon bor: {field}", "Такое значение уже есть: {field}", "This value already exists: {field}"],
   err_in_use: ["Bu yozuv boshqa joyda ishlatilmoqda — o'chirib bo'lmaydi", "Запись используется в другом месте — удалить нельзя", "This record is in use elsewhere — cannot delete"],

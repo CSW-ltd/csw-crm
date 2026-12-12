@@ -3,7 +3,7 @@ import io
 from datetime import date, timedelta
 
 from openpyxl import load_workbook
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.core.security import hash_password
 from app.core.permissions import apply_template
@@ -190,6 +190,7 @@ async def test_contracts_registry_coverage(world, client_factory, sessionmaker):
     """Reestr qamrovi: faol subyektlar (faoliyatsiz — maxrajda emas) vs shartnomasi bor STIR; shartnomasizlar ro'yxati."""
     a = world["districts"]["a"]
     async with sessionmaker() as s:
+        await s.execute(delete(RegistryEntity).where(RegistryEntity.origin == "contract"))  # R2: world korxonasi — reestr yuklanadi
         s.add_all([RegistryEntity(district_id=a, stir=world["customer"].stir, name="Namuna A", oked="47190", sector=4),
                    RegistryEntity(district_id=a, stir="300000077", name="Namuna B", oked="01110", sector=1, phone="901112233"),
                    RegistryEntity(district_id=a, stir="300000078", name="Namuna C", oked=None, sector=None),
@@ -302,6 +303,7 @@ async def test_contracts_live_feed_and_in_process(world, client_factory, session
         assert await feed.changes(s) == {a}
         assert await feed.changes(s) == set()
         await s.execute(update(Contract).where(Contract.id == ct.id).values(status="sent"))
+        await s.execute(delete(RegistryEntity).where(RegistryEntity.origin == "contract"))  # R2: world korxonasi — reestr yuklanadi
         s.add(RegistryEntity(district_id=a, stir=world["customer"].stir, name="Namuna A", oked="47190", sector=4))
         await s.commit()
     legal = await client_factory("legal")
@@ -316,6 +318,7 @@ async def test_types_drill(world, client_factory, sessionmaker):
     from app.models import District
     a, b = world["districts"]["a"], world["districts"]["b"]
     async with sessionmaker() as s:
+        await s.execute(delete(RegistryEntity).where(RegistryEntity.origin == "contract"))  # R2: world korxonasi — reestr yuklanadi
         s.add_all([RegistryEntity(district_id=a, stir=world["customer"].stir, name="Namuna A", oked="47190", sector=4),
                    RegistryEntity(district_id=a, stir="300000077", name="Namuna B", oked="47110", sector=4),
                    RegistryEntity(district_id=a, stir="300000078", name="Namuna C", oked="01110", sector=1),

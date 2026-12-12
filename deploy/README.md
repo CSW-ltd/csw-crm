@@ -168,6 +168,23 @@ Parollarni almashtirish: `.env` dagi `DEMO_CREDENTIALS` → `../deploy.sh $(cat 
 
 Test serverga haqiqiy ma'lumot yuklanmaydi.
 
+## Reestrni bazaga yuklash (faqat prod, bir marta)
+
+Haqiqiy reestr fayllari faqat prod serverga vaqtincha ko'chiriladi (repoga va test serverga — hech qachon):
+
+```bash
+# o'z kompyuteringizdan
+scp -r <reestr papkasi> <csw-app>:/opt/csw/reestr && ssh <csw-app> 'chmod -R go-rwx /opt/csw/reestr'
+# csw-app'da
+cd /opt/csw/deploy/app
+../dc run --rm -v /opt/csw/reestr:/reestr:ro api python -m app.registry_load /reestr --dry-run   # faqat sonlar
+# tanilmagan varaq / tuman bo'lsa: /opt/csw/reestr-map.json (namuna — app/registry_load.py boshida), keyin:
+../dc run --rm -v /opt/csw/reestr:/reestr:ro -v /opt/csw/reestr-map.json:/map.json:ro api python -m app.registry_load /reestr --map /map.json
+rm -rf /opt/csw/reestr /opt/csw/reestr-map.json   # yuklangach fayllar serverda qolmaydi
+```
+
+Keyin yangi korxonalar reestrga shartnomadan avtomatik qo'shiladi (`origin=contract`).
+
 ## Tekshiruv ro'yxati (har serverda)
 
 - `curl -sk https://<csw-app IP>/` va `curl -s https://boshqa.csw.uz/` → ulanish rad etiladi; `admin.csw.uz` — login sahifasi (IP cheklovi o'chiq).

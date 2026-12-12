@@ -41,9 +41,9 @@ async def test_admin_crud(world, client_factory, sessionmaker):
     r = await admin.get(URL)
     assert r.status_code == 200, r.text
     items = r.json()["items"]
-    assert len(items) == len(DEFAULTS) + 1 and items[-1]["is_other"] and r.json()["no_oked"] == 1
+    assert len(items) == len(DEFAULTS) + 1 and items[-1]["is_other"] and r.json()["no_oked"] == 2  # + world korxonasi (R2: shartnomadan)
     by = {x["name_uz"]: x for x in items}
-    assert by["Dorixonalar"]["count"] == 1 and by["Savdo do'konlari"]["count"] == 1 and by["Boshqalar"]["count"] == 2  # idle — sanalmaydi
+    assert by["Dorixonalar"]["count"] == 1 and by["Savdo do'konlari"]["count"] == 1 and by["Boshqalar"]["count"] == 3  # idle — sanalmaydi
     assert by["Dorixonalar"]["prefixes_text"] == "47.73"
 
     # yangi tur — «Boshqalar»dan oldin; takror prefiks — 409
@@ -55,7 +55,7 @@ async def test_admin_crud(world, client_factory, sessionmaker):
     r = await admin.post(URL, json={"name_uz": "IT kompaniyalar", "name_ru": "IT", "prefixes": "62, 63"})
     assert r.status_code == 200, r.text
     items = r.json()["items"]
-    assert items[-2]["name_uz"] == "IT kompaniyalar" and items[-2]["count"] == 1 and items[-1]["is_other"] and items[-1]["count"] == 1
+    assert items[-2]["name_uz"] == "IT kompaniyalar" and items[-2]["count"] == 1 and items[-1]["is_other"] and items[-1]["count"] == 2
 
     it = items[-2]
     r = await admin.put(f"{URL}/{it['id']}", json={"name_uz": "IT", "prefixes": "62", "visible": False})

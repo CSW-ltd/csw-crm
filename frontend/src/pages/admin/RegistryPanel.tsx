@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Stack, Table,
-  TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
+  TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import UploadIcon from "@mui/icons-material/UploadFile";
 import HistoryIcon from "@mui/icons-material/History";
 import { registryApi } from "@/api/endpoints";
@@ -82,13 +82,16 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("reg_hint")}</Typography>
       {!rows ? <CircularProgress size={20} /> : <Table size="small" id="registry-districts" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
         <TableHead><TableRow><TableCell>{t("st3_district")}</TableCell><TableCell align="right">{t("reg_active")}</TableCell>
-          <TableCell align="right">{t("reg_idle")}</TableCell><TableCell align="right">{t("reg_with_oked")}</TableCell><TableCell>{t("reg_last")}</TableCell></TableRow></TableHead>
+          <TableCell align="right">{t("reg_idle")}</TableCell><TableCell align="right">{t("reg_with_oked")}</TableCell>
+          <TableCell align="right"><Tooltip title={t("reg_from_contracts_hint")}><span>{t("reg_from_contracts")}</span></Tooltip></TableCell>
+          <TableCell>{t("reg_last")}</TableCell></TableRow></TableHead>
         <TableBody>{rows.map((r) => <TableRow key={r.district_id} hover sx={{ cursor: r.last ? "pointer" : undefined }} data-row={r.name}
           onClick={() => r.last && registryApi.batches(r.district_id).then((items) => setHistory({ d: r, items })).catch(fail)}>
           <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
           <TableCell align="right" sx={{ fontFamily: "monospace" }}>{r.active ? n(r.active) : "—"}</TableCell>
           <TableCell align="right" sx={{ fontFamily: "monospace" }}>{r.idle ? n(r.idle) : "—"}</TableCell>
           <TableCell align="right" sx={{ fontFamily: "monospace" }}>{r.with_oked ? n(r.with_oked) : "—"}</TableCell>
+          <TableCell align="right" sx={{ fontFamily: "monospace" }}>{r.from_contracts ? n(r.from_contracts) : "—"}</TableCell>
           <TableCell>{r.last ? <Typography variant="body2">{dt(r.last.at)} · {r.last.by ?? "—"} · <Box component="span" sx={{ color: "text.secondary" }}>{r.last.file_name}</Box></Typography>
             : <Chip size="small" label={t("reg_not_loaded")} variant="outlined" />}</TableCell>
         </TableRow>)}</TableBody>
