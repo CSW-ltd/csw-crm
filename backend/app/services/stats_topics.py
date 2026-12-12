@@ -495,16 +495,12 @@ async def _pay_records(db: AsyncSession, district_id: int, staff_id: int, w: Win
 # =====================================================================
 # Shartnomalar (ctr) — legal'ning mavzusi
 # =====================================================================
-EXPIRING_DAYS = 30
-PLAN = ("normal", "over", "behind")  # fakt / kutilgan (muddatning o'tgan qismi): 90–110% — me'yorda, >110% — oshgan, <90% — orqada
-CT_STATUSES = ("approved", "signed", "sent", "ready", "review", "returned", "draft")
 # B3: har bosqichga o'tish (davrda, shartnoma bo'yicha bir marta) — shartnoma tarixi (ContractEvent) bo'yicha
 STAGES = ("created", "review", "review_ok", "sent", "signed", "approved", "returned")
 EV_STAGE = {"created": "created", "imported": "created", "review": "review", "review_ok": "review_ok", "sent": "sent",
             "returned": "returned", "didox_rejected": "returned"}  # tuzilgan — imzolangan sana, tasdiqlangan — approved_at bo'yicha
 IN_PROCESS = ("review", "ready", "sent")
 SIGNED = ("signed", "approved")  # kontragent imzolagan; qamrov ham shu
-PAPER = ("no_eri", "no_didox", "gov", "other", "none")
 DURS = ("d_review", "d_counterparty", "d_approve", "d_total")
 
 
@@ -584,43 +580,7 @@ def _approved_in(c: Contract, d0: date, d1: date) -> bool:
     return c.approved_at is not None and d0 <= local(c.approved_at).date() < d1
 
 
-def _plan(led, ct: Contract, today: date) -> tuple[float, float] | None:
-    """Yillik reja vs fakt: (fakt, kutilgan) — kutilgan = yillik reja × muddatning o'tgan qismi (kun / 365)."""
-    if ct.status != "approved" or not ct.is_active or not (ct.valid_from <= today <= ct.valid_to):
-        return None
-    part = ((today - ct.valid_from).days + 1) / 365
-    if ct.type == ContractType.per_trip and ct.annual_trips:
-        fact = sum(1 for g in led.greens[ct.customer_id] if g.contract is not None and g.contract.id == ct.id)
-        return float(fact), ct.annual_trips * part
-    if ct.annual_volume:
-        return float(led.usage[ct.id]), float(ct.annual_volume) * part
-    return None
-
-
-def _plan_level(fact: float, expected: float) -> str:
-    pct = 100 * fact / expected if expected else 0
-    return "behind" if pct < 90 else "normal" if pct <= 110 else "over"
-
-
-async def _ledger(db: AsyncSession, scope):
-    from app.services import billing
-    q = select(Customer).where(Customer.id.in_(select(Contract.customer_id).where(Contract.status.notin_(("draft", "deleted")))))
-    if scope is not None:
-        q = q.where(Customer.district_id.in_(scope))
-    return await billing.load(db, list((await db.execute(q)).scalars()))
-
-
-def _balances(led, at: date) -> dict[int, tuple[float, float]]:
-    """Korxona → (debit, kredit) `at` kuniga."""
-    out = {}
-    for cid in led.customers:
-        b = float(led.balance(cid, at))
-        out[cid] = (max(b, 0.0), max(-b, 0.0))
-    return out
-
-
-def _ctr_kpis(cts: list[tuple[Contract, int]], w: Window, today: date, bal: dict, plans: list[tuple[float, float]], evs: dict) -> dict:
-    fact, exp = sum(p[0] for p in plans), sum(p[1] for p in plans)
+def _ctr_kpis(cts: list[tuple[Contract, int]], w: Window, evs: dict) -> dict:
     stage: dict[str, int] = defaultdict(int)
     durs: dict[str, list[float]] = defaultdict(list)
     for c, _ in cts:
@@ -630,123 +590,42 @@ def _ctr_kpis(cts: list[tuple[Contract, int]], w: Window, today: date, bal: dict
             durs[k].append(v)
     return {**{k: stage[k] for k in STAGES}, "returned_acc": stage["returned_acc"], "returned_dx": stage["returned_dx"],
             "in_process": sum(c.status in IN_PROCESS for c, _ in cts), "awaiting": sum(c.status == "signed" for c, _ in cts),
-            **{k: _avg(durs[k]) for k in DURS},
-            "expiring": sum(c.status == "approved" and c.is_active and today <= c.valid_to < today + timedelta(days=EXPIRING_DAYS) for c, _ in cts),
-            "debit": round(sum(v[0] for v in bal.values()), 2), "credit": round(sum(v[1] for v in bal.values()), 2),
-            "plan_pct": _pct(fact, exp)}
+            **{k: _avg(durs[k]) for k in DURS}}
 
 
 async def _ctr_topic(db: AsyncSession, scope, w: Window, now: datetime) -> dict:
+    """v4 (2026-12-12): sahifa bloklari — services/stats_ctr; bu yerda bosqich KPI'lari, dinamika va tumanlar (eksport, xodimlar drill)."""
     p = w.prev()
-    today = local(now).date()
     cts = await _contracts(db, scope)
     evs = await _ctr_events(db, scope)
-    led = await _ledger(db, scope)
-    at_c, at_p = min(w.d1 - timedelta(days=1), today), min(p.d1 - timedelta(days=1), today)
-    bal_c, bal_p = _balances(led, at_c), _balances(led, at_p)
-    plans = {c.id: x for c, _ in cts if (x := _plan(led, c, today)) is not None and x[1] > 0}
-    a = _ctr_kpis(cts, w, today, bal_c, list(plans.values()), evs)
-    b = _ctr_kpis(cts, p, today, bal_p, [], evs)
+    a, b = _ctr_kpis(cts, w, evs), _ctr_kpis(cts, p, evs)
     kpis = [_kpi("signed", a["signed"], b["signed"], "cnt"), _kpi("created", a["created"], b["created"], "cnt"),
             _kpi("review", a["review"], b["review"], "cnt"), _kpi("review_ok", a["review_ok"], b["review_ok"], "cnt"),
             _kpi("sent", a["sent"], b["sent"], "cnt"), _kpi("approved", a["approved"], b["approved"], "cnt"),
             _kpi("returned", a["returned"], b["returned"], "cnt", False), _kpi("in_process", a["in_process"], None, "cnt"),
-            _kpi("awaiting", a["awaiting"], None, "cnt", False), _kpi("d_total", a["d_total"], b["d_total"], "day", False),
-            _kpi("expiring", a["expiring"], None, "cnt", False), _kpi("debit", a["debit"], b["debit"], "som", False),
-            _kpi("credit", a["credit"], b["credit"], "som"), _kpi("plan_pct", a["plan_pct"], None, "pct")]
-    reg = await _registry(db, scope)
-    covered = await _covered_stirs(db) if reg else set()
-    inproc = await _covered_stirs(db, IN_PROCESS) if reg else set()
-    oked_card = _coverage(reg, covered, inproc)
-    kpis.append(_kpi("coverage", oked_card["pct"] if oked_card else None, None, "pct"))
-    reg_d: dict[int, list] = defaultdict(list)
-    for x in reg:
-        reg_d[x[0]].append(x)
+            _kpi("awaiting", a["awaiting"], None, "cnt", False), _kpi("d_total", a["d_total"], b["d_total"], "day", False)]
     sc, sp = defaultdict(int), defaultdict(int)
-    types = defaultdict(int)
-    sign = defaultdict(int)
     for c, _ in cts:
         if _made(c, w.d0, w.d1):
             sc[_key(w, ctr_day(c))] += 1
-            types[c.type.value] += 1
-            sign["electronic" if c.sign_method == "electronic" else (c.paper_reason or "none")] += 1
         if _made(c, p.d0, p.d1):
             sp[_key(p, ctr_day(c))] += 1
     dist, regs = await _units(db, scope)
     by_d: dict[int, list] = defaultdict(list)
     for x in cts:
         by_d[x[1]].append(x)
-    cust_d = {cid: c.district_id for cid, c in led.customers.items()}
-    bal_d: dict[int, dict] = defaultdict(dict)
-    for cid, v in bal_c.items():
-        bal_d[cust_d[cid]][cid] = v
-    plan_d: dict[int, dict] = defaultdict(lambda: {k: 0 for k in PLAN})
-    plan_v: dict[int, list] = defaultdict(list)
-    for c, d in cts:
-        if c.id in plans:
-            plan_d[d][_plan_level(*plans[c.id])] += 1
-            plan_v[d].append(plans[c.id])
     trend: dict[int, list[int]] = defaultdict(lambda: [0] * 8)
     for c, d in cts:
         if c.status in SIGNED and (i := _week_idx(w.d1, ctr_day(c))) is not None:
             trend[d][i] += 1
+
     def vals(u: Unit) -> dict:
-        cs = _pick(by_d, u.ids)
-        m = _ctr_kpis(cs, w, today, {k: v for i in u.ids for k, v in bal_d.get(i, {}).items()}, _pick(plan_v, u.ids), evs)
-        cv = _coverage(_pick(reg_d, u.ids), covered, inproc)
-        m["coverage"], m["uncovered"] = (cv["pct"], cv["total"] - cv["contracted"]) if cv else (None, None)
-        return {"values": m, "trend": _tsum(trend, u.ids), "parts": [sum(c.status == s for c, _ in cs) for s in CT_STATUSES]}
-    rows = [_urow(u, vals(u)) for u in dist]
-    return {"kpis": kpis, "series": _series(w, sc, sp),
-            "charts": {"status": [{"name": r["name"], "parts": r.pop("parts")} for r in rows],
-                       "funnel": [{"name": r["name"], "parts": [r["values"][k] for k in ("review", "review_ok", "sent", "signed", "approved")]}
-                                  for r in rows],
-                       "durations": [{"key": k, "value": a[k]} for k in DURS if a[k] is not None],
-                       "sign": [{"key": k, "value": v} for k, v in sorted(sign.items(), key=lambda x: -x[1])],
-                       "type": [{"key": k, "value": v} for k, v in sorted(types.items(), key=lambda x: -x[1])],
-                       "balance": [{"name": r["name"], "parts": [r["values"]["debit"], r["values"]["credit"]]} for r in rows],
-                       "plan": [{"name": d.name, "parts": [plan_d[d.id][k] for k in PLAN]} for d in dist],
-                       "oked": oked_card},  # reestr yuklanmagan bo'lsa — None
-            "oked_table": _oked_table(dist, regs, reg_d, covered, inproc) if reg else None,
-            "districts": rows, "regions": [_urow(u, vals(u), True) for u in regs]}
-
-
-def _oked_cells(reg: list[tuple], covered: set[str], inproc: set[str]) -> dict:
-    """OKED bo'limi → [reestrda (faol), imzolangan, jarayonda]; «total» — jami."""
-    m: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
-    for _, stir, oked, _, status in reg:
-        if status != "active":
-            continue
-        c = stir in covered
-        for k in (okd.section(oked) or "?", "total"):
-            v = m[k]
-            v[0] += 1
-            v[1] += c
-            v[2] += (not c) and stir in inproc
-    return dict(m)
-
-
-def _oked_table(dist: list[Unit], regs: list[Unit], reg_d: dict, covered: set[str], inproc: set[str]) -> dict:
-    """B4: Tuman × OKED bo'limi (A–U, «?» — OKEDsiz) — har katak [reestrda, imzolangan, jarayonda]; viloyat va jami qatorlari.
-    Reestr yuklanmagan tuman — `has_reg: false`."""
-    cols = [x[0] for x in okd.SECTIONS] + ["?"]
-    def row(u: Unit, kind: str) -> dict:
-        r = _pick(reg_d, u.ids)
-        return {"kind": kind, "id": u.id, "region_id": u.region_id if kind == "district" else u.id, "name": u.name,
-                "has_reg": bool(r), "cells": _oked_cells(r, covered, inproc)}
-    allr = [x for lst in reg_d.values() for x in lst]
-    return {"cols": cols, "districts": [row(u, "district") for u in dist], "regions": [row(u, "region") for u in regs],
-            "total": {"kind": "total", "name": "", "has_reg": bool(allr), "cells": _oked_cells(allr, covered, inproc)}}
+        return {"values": _ctr_kpis(_pick(by_d, u.ids), w, evs), "trend": _tsum(trend, u.ids)}
+    return {"kpis": kpis, "series": _series(w, sc, sp), "charts": {},
+            "districts": [_urow(u, vals(u)) for u in dist], "regions": [_urow(u, vals(u), True) for u in regs]}
 
 
 # ---------- reestr bo'yicha qamrov (S1c-3): faol subyektlar (faoliyatsizlar maxrajga kirmaydi) vs shartnoma tuzilganlar (STIR) ----------
-async def _registry(db: AsyncSession, scope) -> list[tuple[int, str, str | None, int | None, str]]:
-    q = select(RegistryEntity.district_id, RegistryEntity.stir, RegistryEntity.oked, RegistryEntity.sector, RegistryEntity.status)
-    if scope is not None:
-        q = q.where(RegistryEntity.district_id.in_(scope))
-    return [tuple(r) for r in (await db.execute(q)).all()]
-
-
 async def _covered_stirs(db: AsyncSession, statuses=SIGNED) -> set[str]:
     """Shartnomasi bor korxonalar STIR'i (B3: faqat kontragent imzolagan — imzolangan / tasdiqlangan) — tumanidan qat'i nazar.
     `statuses=IN_PROCESS` — jarayondagilar (tekshiruv / tayyor / yuborilgan)."""
@@ -756,27 +635,6 @@ async def _covered_stirs(db: AsyncSession, statuses=SIGNED) -> set[str]:
     q = (select(stir).join(Contract, Contract.customer_id == Customer.id).outerjoin(head, head.id == Customer.parent_id)
          .where(Contract.status.in_(statuses), stir.is_not(None)))
     return {s for (s,) in (await db.execute(q)).all()}
-
-
-def _coverage(reg: list[tuple], covered: set[str], inproc: set[str] = frozenset()) -> dict | None:
-    """Qamrov: faqat imzolangan shartnomalar; `in_process` — shartnomasi hali jarayonda (tekshiruv / tayyor / yuborilgan)."""
-    if not reg:
-        return None
-    act = [x for x in reg if x[4] == "active"]
-    sec: dict[int, list[int]] = {k: [0, 0, 0] for k in (*okd.SECTORS, 0)}
-    part: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
-    for _, stir, oked, sector, _ in act:
-        c = stir in covered
-        ip = not c and stir in inproc
-        for v in (sec[sector or 0], part[okd.section(oked) or "?"]):
-            v[0] += 1
-            v[1] += c
-            v[2] += ip
-    n, cn = len(act), sum(1 for x in act if x[1] in covered)
-    ipn = sum(1 for x in act if x[1] not in covered and x[1] in inproc)
-    return {"total": n, "contracted": cn, "in_process": ipn, "idle": len(reg) - n, "pct": _pct(cn, n),
-            "sectors": [{"key": k, "total": v[0], "contracted": v[1], "in_process": v[2]} for k, v in sec.items() if v[0]],
-            "sections": [{"key": k, "total": v[0], "contracted": v[1], "in_process": v[2]} for k, v in sorted(part.items())]}
 
 
 async def uncovered(db: AsyncSession, user: User, district_id: int | None = None, sector: int | None = None,

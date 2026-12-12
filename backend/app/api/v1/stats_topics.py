@@ -10,6 +10,7 @@ from app.api.deps import DB, require_roles
 from app.db.base import utcnow
 from app.models import User
 from app.models.enums import Role
+from app.services import stats_ctr
 from app.services import stats_topics as svc
 from app.services.stats_topics_export import to_xlsx
 
@@ -52,6 +53,54 @@ async def uncovered(district_id: int | None = None, sector: int | None = Query(N
                     db: AsyncSession = DB) -> dict:
     """Reestrdagi shartnomasiz faol korxonalar (ish ro'yxati); sector 0 — sohasi noma'lum, section «?» — OKEDsiz; region_id — viloyat."""
     return await svc.uncovered(db, user, district_id, sector, section, region_id)
+
+
+# ---- Shartnomalar v4 (2026-12-12, services/stats_ctr) ----
+DAY = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+MONTH = Query(None, pattern=r"^\d{4}-\d{2}$")
+
+
+@router.get("/stats/topics/ctr/entered")
+async def ctr_entered(day: str | None = DAY, week: str | None = DAY, month: str | None = MONTH, district_id: int | None = None,
+                      region_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """① Kiritilgan shartnomalar: kun (soatlar), hafta (week — haftaning istalgan kuni), oy; oldingi kun / hafta / oyga solishtirish."""
+    return await stats_ctr.entered(db, user, day, week, month, district_id, region_id)
+
+
+@router.get("/stats/topics/ctr/entered/drill")
+async def ctr_entered_drill(kind: str = Query(pattern="^(day|week|month)$"), value: str | None = Query(None, pattern=r"^\d{4}-\d{2}(-\d{2})?$"),
+                            district_id: int | None = None, region_id: int | None = None, staff_id: int | None = None,
+                            offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """Viloyatlar → tumanlar (region_id) → xodimlar (district_id) → shartnomalar (district_id + staff_id, 10 tadan)."""
+    return await stats_ctr.entered_drill(db, user, kind, value, district_id, region_id, staff_id, offset)
+
+
+@router.get("/stats/topics/ctr/types")
+async def ctr_types(district_id: int | None = None, region_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """② Korxona turlari qamrovi: viloyatlar → tumanlar (region_id) → turlar (district_id)."""
+    return await stats_ctr.types(db, user, district_id, region_id)
+
+
+@router.get("/stats/topics/ctr/types/list")
+async def ctr_type_list(district_id: int, type_id: int, status: str = Query("none", pattern="^(none|process|signed)$"),
+                        offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """Tur bo'yicha korxonalar: shartnomasiz / jarayonda / shartnoma bor (10 tadan)."""
+    return await stats_ctr.type_list(db, user, district_id, type_id, status, offset)
+
+
+@router.get("/stats/topics/ctr/sum")
+async def ctr_sum(period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                  mode: str = Query("signed", pattern="^(signed|process)$"), month: str | None = MONTH, district_id: int | None = None,
+                  region_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """③ Shartnomalar summasi (QQS bilan): davr dinamikasi (oldingi davr bilan) va tanlangan oy uchun top-10 tumanlar."""
+    return await stats_ctr.sums(db, user, period, d_from, d_to, mode, month, district_id, region_id)
+
+
+@router.get("/stats/topics/ctr/funnel")
+async def ctr_funnel(period: str = PERIOD, d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                     district_id: int | None = None, region_id: int | None = None, user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """④ Jarayon voronkasi va bosqich muddatlari (o'rtacha / eng uzoq, kutayotganlar, chegaradan oshganlar)."""
+    return await stats_ctr.funnel(db, user, period, d_from, d_to, district_id, region_id)
 
 
 @router.get("/stats/topics/{key}")

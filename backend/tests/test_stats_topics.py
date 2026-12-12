@@ -129,7 +129,7 @@ async def test_payments_topic_and_export(world, client_factory, sessionmaker):
 
 
 async def test_contracts_topic(world, client_factory, sessionmaker):
-    """Shartnomalar: tuzilgan / tasdiqlangan / kutilmoqda / qaytarilgan / muddati tugayotgan; debet-kredit; yillik reja vs fakt."""
+    """Shartnomalar: bosqich KPI'lari (tuzilgan / tasdiqlangan / kutilmoqda / qaytarilgan), tumanlar, xodimlar drill, eksport."""
     now = utcnow()
     today = st.local(now).date()
     u, a = world["users"], world["districts"]["a"]
@@ -162,19 +162,11 @@ async def test_contracts_topic(world, client_factory, sessionmaker):
     d = (await legal.get("/api/v1/stats/topics/ctr", params=p)).json()
     k = {x["key"]: x["value"] for x in d["kpis"]}
     assert k == {"signed": 3, "created": 1, "review": 3, "review_ok": 2, "sent": 2, "approved": 1, "returned": 1, "in_process": 1, "awaiting": 1,
-                 "d_total": 4.0, "expiring": 1, "debit": 200_000, "credit": 50_000, "plan_pct": 0.0, "coverage": None}
+                 "d_total": 4.0}
     prev = {x["key"]: x["prev"] for x in d["kpis"]}
-    assert (prev["signed"], prev["review"], prev["debit"], prev["credit"], prev["awaiting"]) == (0, 0, 200_000, 0, None)
+    assert (prev["signed"], prev["review"], prev["awaiting"]) == (0, 0, None)
     row = next(x for x in d["districts"] if x["district_id"] == a)
-    assert row["values"]["signed"] == 3 and row["trend"][-1] == 3 and row["values"]["returned_acc"] == 1
-    assert next(x for x in d["charts"]["status"] if x["name"] == row["name"])["parts"] == [2, 1, 1, 0, 0, 1, 1]
-    assert next(x for x in d["charts"]["funnel"] if x["name"] == row["name"])["parts"] == [3, 2, 2, 3, 1]
-    assert d["charts"]["durations"] == [{"key": "d_review", "value": 0.5}, {"key": "d_counterparty", "value": 2.0},
-                                        {"key": "d_approve", "value": 1.0}, {"key": "d_total", "value": 4.0}]
-    assert next(x for x in d["charts"]["plan"] if x["name"] == row["name"])["parts"] == [0, 0, 1]
-    assert next(x for x in d["charts"]["balance"] if x["name"] == row["name"])["parts"] == [200_000, 50_000]
-    assert sum(x["value"] for x in d["charts"]["type"]) == 3 and d["charts"]["oked"] is None
-    assert sum(x["value"] for x in d["charts"]["sign"]) == 3
+    assert row["values"]["signed"] == 3 and row["trend"][-1] == 3 and row["values"]["returned_acc"] == 1 and d["charts"] == {}
     s = (await admin.get("/api/v1/stats/topics/ctr/drill", params={**p, "district_id": a})).json()
     assert s["rows"] == [{"user_id": u["legal"], "name": "Yurist", "role": "legal",
                           "values": {"created": 1, "review": 3, "review_ok": 2, "sent": 2, "signed": 2, "approved": 1, "returned": 1,
@@ -204,17 +196,11 @@ async def test_contracts_registry_coverage(world, client_factory, sessionmaker):
                    RegistryEntity(district_id=a, stir="300000079", name="Namuna D", oked="47110", sector=4, status="idle")])
         await s.commit()
     legal, gps = await client_factory("legal"), await client_factory("gps")
-    d = (await legal.get("/api/v1/stats/topics/ctr", params={"period": "month"})).json()
-    o = d["charts"]["oked"]
-    assert (o["total"], o["contracted"], o["idle"], o["pct"]) == (3, 1, 1, 33.3)
-    assert o["sectors"] == [{"key": 1, "total": 1, "contracted": 0, "in_process": 0}, {"key": 4, "total": 1, "contracted": 1, "in_process": 0},
-                            {"key": 0, "total": 1, "contracted": 0, "in_process": 0}]
-    assert o["sections"] == [{"key": "?", "total": 1, "contracted": 0, "in_process": 0}, {"key": "A", "total": 1, "contracted": 0, "in_process": 0},
-                             {"key": "G", "total": 1, "contracted": 1, "in_process": 0}]
-    assert {x["key"]: x["value"] for x in d["kpis"]}["coverage"] == 33.3
-    row = next(x for x in d["districts"] if x["district_id"] == a)
-    assert (row["values"]["coverage"], row["values"]["uncovered"]) == (33.3, 2)
-    assert next(x for x in d["districts"] if x["district_id"] == world["districts"]["b"])["values"]["coverage"] is None
+    t = (await legal.get("/api/v1/stats/topics/ctr/types", params={"district_id": a})).json()
+    assert (t["level"], t["total"], t["signed"], t["process"]) == ("types", 3, 1, 0)  # faoliyatsiz — maxrajda emas
+    by = {x["name_uz"]: x for x in t["rows"]}
+    assert (by["Supermarket va universal do'konlar"]["total"], by["Supermarket va universal do'konlar"]["signed"]) == (1, 1)
+    assert by["Qishloq xo'jaligi (fermerlar)"]["total"] == 1 and by["Boshqalar"]["total"] == 1  # OKED'siz — «Boshqalar»
     u = (await legal.get("/api/v1/stats/topics/ctr/uncovered")).json()
     assert u["total"] == 2 and {x["name"] for x in u["rows"]} == {"Namuna B", "Namuna C"}
     assert (await legal.get("/api/v1/stats/topics/ctr/uncovered", params={"sector": 1})).json()["rows"][0]["phone"] == "901112233"
@@ -319,14 +305,14 @@ async def test_contracts_live_feed_and_in_process(world, client_factory, session
         s.add(RegistryEntity(district_id=a, stir=world["customer"].stir, name="Namuna A", oked="47190", sector=4))
         await s.commit()
     legal = await client_factory("legal")
-    o = (await legal.get("/api/v1/stats/topics/ctr", params={"period": "month"})).json()["charts"]["oked"]
-    assert (o["total"], o["contracted"], o["in_process"]) == (1, 0, 1)
+    o = (await legal.get("/api/v1/stats/topics/ctr/types", params={"district_id": a})).json()
+    assert (o["total"], o["signed"], o["process"]) == (1, 0, 1)
     u = (await legal.get("/api/v1/stats/topics/ctr/uncovered")).json()
     assert u["total"] == 1 and u["rows"][0]["in_process"] is True
 
 
-async def test_oked_district_table(world, client_factory, sessionmaker):
-    """B4: Tuman × OKED bo'limi — katak [reestrda, imzolangan, jarayonda]; viloyat va jami qatorlari; viloyat bo'yicha shartnomasizlar; Excel."""
+async def test_types_drill(world, client_factory, sessionmaker):
+    """v4: korxona turlari qamrovi — viloyatlar → tumanlar → turlar; tur bo'yicha ro'yxat; viloyat bo'yicha shartnomasizlar."""
     from app.models import District
     a, b = world["districts"]["a"], world["districts"]["b"]
     async with sessionmaker() as s:
@@ -337,23 +323,22 @@ async def test_oked_district_table(world, client_factory, sessionmaker):
         ra = (await s.get(District, a)).region_id
         await s.commit()
     admin = await client_factory("admin")
-    p = {"period": "month"}
-    t = (await admin.get("/api/v1/stats/topics/ctr", params=p)).json()["oked_table"]
-    assert t["cols"][0] == "A" and t["cols"][-2:] == ["U", "?"]
-    da = next(x for x in t["districts"] if x["id"] == a)
-    assert da["has_reg"] and da["cells"] == {"G": [2, 1, 0], "A": [1, 0, 0], "total": [3, 1, 0]}
-    assert next(x for x in t["districts"] if x["id"] == b)["has_reg"] is False
-    assert next(x for x in t["regions"] if x["id"] == ra)["cells"]["total"] == [3, 1, 0]
-    assert t["total"]["cells"]["G"] == [2, 1, 0]
+    r = (await admin.get("/api/v1/stats/topics/ctr/types")).json()
+    assert r["level"] == "regions" and (r["total"], r["signed"]) == (3, 1)
+    assert next(x for x in r["rows"] if x["region_id"] == ra)["total"] == 3
+    d = (await admin.get("/api/v1/stats/topics/ctr/types", params={"region_id": ra})).json()
+    assert d["level"] == "districts" and next(x for x in d["rows"] if x["district_id"] == a)["signed"] == 1
+    t = (await admin.get("/api/v1/stats/topics/ctr/types", params={"district_id": a})).json()
+    sup = next(x for x in t["rows"] if x["name_uz"].startswith("Supermarket"))
+    assert (sup["total"], sup["signed"]) == (2, 1)
+    q = {"district_id": a, "type_id": sup["type_id"]}
+    lst = (await admin.get("/api/v1/stats/topics/ctr/types/list", params=q)).json()
+    assert lst["counts"] == {"none": 1, "process": 0, "signed": 1} and [x["name"] for x in lst["rows"]] == ["Namuna B"]
+    lst = (await admin.get("/api/v1/stats/topics/ctr/types/list", params={**q, "status": "signed"})).json()
+    assert [x["name"] for x in lst["rows"]] == ["Namuna A"]
+    assert (await admin.get("/api/v1/stats/topics/ctr/types", params={"district_id": b})).json()["total"] == 0
     u = (await admin.get("/api/v1/stats/topics/ctr/uncovered", params={"region_id": ra, "section": "G"})).json()
     assert [x["name"] for x in u["rows"]] == ["Namuna B"]
-    assert (await admin.get("/api/v1/stats/topics/ctr/uncovered", params={"region_id": ra + 999})).json()["total"] == 0
-    r = await admin.get("/api/v1/stats/topics/ctr/export", params=p)
-    ws = load_workbook(io.BytesIO(r.content))["OKED"]
-    assert ws["C1"].value == "A" and ws["D2"].value == "Imzolangan"
-    rows = {(x[0].value, x[1].value or ""): x for x in ws.iter_rows(min_row=3)}
-    g = 2 + 6 * 4  # G — 7-bo'lim: reestrda / imzolangan / % / jarayonda
-    assert [c.value for c in rows[("Jami", "")][g:g + 4]] == [2, 1, 50.0, 0]
 
 
 async def test_island_order_per_user(world, client_factory):
