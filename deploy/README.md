@@ -22,7 +22,16 @@ Filiallar: `dev` (test) → `prod` (production) → `master` (oxirgi barqaror ve
 5. Muammo bo'lsa: tezkor — `../deploy.sh --rollback` (faqat rasm; migratsiya qaytmaydi — kerak bo'lsa `restore.sh`);
    jiddiy — `prod` kodini `master` holatiga qaytarish (revert commit) va `../deploy.sh $(git rev-parse origin/master)`.
 
-`deploy.sh` rasmni tortadi, `up -d` qiladi va `/api/v1/health` ni kutadi; o'tmasa oldingi tag'ga avtomatik qaytaradi.
+`deploy.sh` (D, 2026-12-12) hammasini **bitta commitga** keltiradi:
+1. `git fetch`; SHA filial tarixida bo'lishi shart (`deploy/app` — `origin/prod`, `deploy/test` — `origin/dev`);
+   serverda kuzatiladigan fayl qo'lda o'zgartirilgan bo'lsa — to'xtaydi (`git -C /opt/csw diff`); so'ng
+   `/opt/csw` → `git checkout --detach <sha>` (compose, nginx shablonlari, `dc`, `deploy.sh` ham) va skriptning yangi versiyasi davom etadi.
+2. `deploy/app`: nginx shablonlari yoki `admin-allow.conf` o'zgargan bo'lsa (`.edge-hash`) — avval vaqtinchalik konteynerda `nginx -t`;
+   xato bo'lsa fayllar qaytariladi, sayt to'xtamaydi.
+3. Rasmlar, `up -d`, `/api/v1/health`; o'tmasa — oldingi rasm **va** oldingi fayllar.
+4. Edge o'zgargan bo'lsa — `up -d --force-recreate edge` (2–3 s). `--rollback` — fayllar ham oldingi commitga.
+
+`/opt/csw` qo'lda `git pull` qilinmaydi — `deploy.sh` o'zi boshqaradi (HEAD «detached» bo'lishi normal).
 Joriy versiya: `cat .image-tag` yoki `curl https://manager.csw.uz/api/v1/health`.
 Qo'lda compose buyruqlari (`ps`, `logs`, `exec`) — `../dc ...` orqali: u `IMAGE_TAG`ni `.image-tag`dan oladi
 (oddiy `docker compose ...` «IMAGE_TAG kerak» xatosini beradi).

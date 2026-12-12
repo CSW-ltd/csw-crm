@@ -26,6 +26,7 @@ dist/
 deploy/**/.env
 deploy/**/backup.env
 deploy/**/.image-tag*
+deploy/**/.edge-hash
 deploy/**/bootstrap.yaml
 *.age
 key.txt
