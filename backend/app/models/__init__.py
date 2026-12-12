@@ -1196,8 +1196,22 @@ class RegistryEntity(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class BusinessType(TimestampMixin, Base):
+    """Korxona turi (Statistika › Shartnomalar qamrovi, qaror 2026-12-12): tushunarli tur (bozor, dorixona, maktab…) ↔ OKED prefikslari.
+    Admin tahrirlaydi; OKED eng uzun mos prefiks bo'yicha turga tushadi, hech biriga tushmasa yoki OKED bo'sh — `is_other` («Boshqalar»)."""
+    __tablename__ = "business_types"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name_uz: Mapped[str] = mapped_column(String(100))
+    name_ru: Mapped[str | None] = mapped_column(String(100))
+    name_en: Mapped[str | None] = mapped_column(String(100))
+    prefixes: Mapped[str] = mapped_column(String(1000), default="")  # faqat raqamlar, vergul bilan: "4773,4781"
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    visible: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
+    is_other: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+
+
 __all__ = [
-    "Base", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
+    "Base", "BusinessType", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "ContractTemplate", "DidoxAccount", "ContractTemplateVersion", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
     "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "WorkScheduleUnmatched", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehicleDayOff", "ScheduleChange", "RoleJournal", "RoleClosure", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
     "RegistryBatch", "RegistryEntity",

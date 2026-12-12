@@ -714,3 +714,9 @@ export type ClosedMap = Record<string, { all: boolean; districts: number[]; reas
 /** R2b: rahbar «Funksiyalar» ekrani */
 export interface HeadFunction { key: string; kind: "section" | "action"; group: string; parent: string | null; all: boolean; district_ids: number[];
   reason: string | null; by: string | null; at: string | null }
+
+/** Korxona turlari (2026-12-12): tur ↔ OKED prefikslari — admin › Sozlamalar. */
+export interface BusinessType { id: number; name_uz: string; name_ru: string | null; name_en: string | null; prefixes: string[]; prefixes_text: string;
+  sort: number; visible: boolean; is_other: boolean; count?: number }
+export interface BusinessTypesData { items: BusinessType[]; no_oked: number }
+export interface BusinessTypeIn { name_uz: string; name_ru?: string | null; name_en?: string | null; prefixes?: string; visible: boolean }

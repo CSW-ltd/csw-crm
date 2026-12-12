@@ -13,6 +13,7 @@ import type { MessageKey } from "@/i18n/messages";
 import type { RefData } from "./AdminHome";
 import { TariffsTab } from "./TariffsTab";
 import { RegistryPanel } from "./RegistryPanel";
+import { BusinessTypesPanel } from "./BusinessTypesPanel";
 import { ContractTemplatesPanel } from "./ContractTemplatesPanel";
 import { DidoxPanel } from "./DidoxPanel";
 
@@ -91,6 +92,7 @@ export function SettingsTab(ref: RefData) {
       </Paper>
       <Requisites isAdmin={isAdmin} />
       {isAdmin && <RegistryPanel districts={ref.districts} />}
+      {isAdmin && <BusinessTypesPanel />}
       {/* Manager: o'z tumanlari ta'rifi shu yerda (admin uchun — «Tumanlar» bo'limida) */}
       {role === "manager" && <><Typography variant="h6" sx={{ pt: 1 }} id="tariffs-title">{t("tab_tariffs")}</Typography><TariffsTab {...ref} /></>}
     </Stack>
