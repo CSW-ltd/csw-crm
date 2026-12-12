@@ -1,6 +1,6 @@
 """Korxona turlari — standart ro'yxat (qaror 2026-12-12) va OKED prefiksi yozuvini o'qish.
 
-DEFAULTS — 0056 migratsiyasi va «Standart ro'yxatni tiklash» manbasi. Kodlar — O'zbekiston OKED (NACE rev.2 asosida);
+DEFAULTS — 0056 migratsiyasi va «Standart ro'yxatni tiklash» manbasi (2026-12-12: haqiqiy reestr agregati bo'yicha tuzatildi, 0058). Kodlar — O'zbekiston OKED (NACE rev.2 asosida);
 admin › Sozlamalar › «Korxona turlari»da tekshirib, kerak bo'lsa o'zgartiriladi.
 Prefiks yozuvi: «47.73», «4773», «47» yoki oraliq «10-33» / «10–33» (bir xil uzunlikdagi kodlar); vergul / bo'sh joy bilan ajratiladi.
 """
@@ -8,17 +8,16 @@ import re
 
 # (uz, ru, en, prefikslar)
 DEFAULTS: list[tuple[str, str, str, str]] = [
-    ("Bozorlar", "Рынки", "Markets", "47.81, 47.82, 47.89"),
+    ("Bozorlar", "Рынки", "Markets", "68.20.1, 47.81, 47.82, 47.89"),
     ("Dorixonalar", "Аптеки", "Pharmacies", "47.73"),
-    ("Maktablar", "Школы", "Schools", "85.20, 85.31"),
+    ("Maktablar", "Школы", "Schools", "85.20, 85.31, 85.32"),
     ("Bog'chalar (MTT)", "Детские сады", "Kindergartens", "85.10"),
+    ("Boshqa ta'lim (kurslar, oliy)", "Прочее образование (курсы, вузы)", "Other education (courses, higher)", "85.4, 85.5, 85.6"),
     ("Davlat tashkilotlari", "Госорганизации", "Government bodies", "84"),
-    ("Supermarketlar", "Супермаркеты", "Supermarkets", "47.11"),
+    ("Supermarket va universal do'konlar", "Супермаркеты и универсальные магазины", "Supermarkets and general stores", "47.11, 47.19"),
     ("Savdo do'konlari", "Магазины", "Shops", "47"),
     ("Ulgurji savdo", "Оптовая торговля", "Wholesale", "46"),
-    ("Restoranlar", "Рестораны", "Restaurants", "56.10"),
-    ("Kafelar", "Кафе", "Cafes", "56.30"),
-    ("Oshxonalar", "Столовые", "Canteens", "56.21, 56.29"),
+    ("Restoran, kafe, choyxona, oshxona", "Рестораны, кафе, чайханы, столовые", "Restaurants, cafes, canteens", "56"),
     ("Mehmonxonalar", "Гостиницы", "Hotels", "55"),
     ("Kasalxona va poliklinikalar", "Больницы и поликлиники", "Hospitals and clinics", "86"),
     ("Avtoservis va yoqilg'i", "Автосервис и АЗС", "Car service and fuel", "45, 47.30"),
@@ -27,6 +26,7 @@ DEFAULTS: list[tuple[str, str, str, str]] = [
     ("Transport va omborlar", "Транспорт и склады", "Transport and storage", "49-53"),
     ("Maishiy xizmatlar", "Бытовые услуги", "Personal services", "95, 96"),
     ("Banklar va moliya", "Банки и финансы", "Banks and finance", "64-66"),
+    ("Qishloq xo'jaligi (fermerlar)", "Сельское хозяйство (фермеры)", "Agriculture (farms)", "01-03"),
 ]
 OTHER = ("Boshqalar", "Прочие", "Other")
 

@@ -35,7 +35,7 @@ async def test_admin_crud(world, client_factory, sessionmaker):
     a = world["districts"]["a"]
     async with sessionmaker() as db:
         db.add_all([RegistryEntity(district_id=a, stir=f"30000000{i}", name=f"Namuna {i}", oked=o, status=st)
-                    for i, (o, st) in enumerate([("47730", "active"), ("47190", "active"), ("47730", "idle"), (None, "active"), ("62010", "active")])])
+                    for i, (o, st) in enumerate([("47730", "active"), ("47290", "active"), ("47730", "idle"), (None, "active"), ("62010", "active")])])
         await db.commit()
 
     r = await admin.get(URL)
