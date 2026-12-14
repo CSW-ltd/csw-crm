@@ -568,7 +568,7 @@ REQUEST_KINDS = {"amendment": "Qo'shimcha shartnoma", "branch": "Yangi filial", 
 
 
 class RequestIn(BaseModel):
-    stir: str = Field(pattern=r"^\d{9}$")
+    stir: str = Field(pattern=r"^(\d{9}|\d{14})$")  # J: STIR (9) yoki JSHSHIR (14, o'zini o'zi band qilgan)
     kind: str = Field(pattern="^(amendment|address)$")  # D3a: «branch» — endi haqiqiy filial (create_branch)
     note: str | None = Field(None, max_length=500)
 
@@ -576,7 +576,7 @@ class RequestIn(BaseModel):
 async def create_request(db: AsyncSession, actor: User, body: RequestIn) -> ContractRequest:
     """Yangi shartnoma o'rniga — mavjud kontragent bo'yicha so'rov: qo'shimcha shartnoma (buxgalterga) yoki filial/manzil (GPS'ga)."""
     from app.repositories import customers as cust_repo
-    cust = await cust_repo.by_stir(db, body.stir)
+    cust = await (cust_repo.by_pinfl(db, body.stir) if len(body.stir) == 14 else cust_repo.by_stir(db, body.stir))
     if not cust:
         raise not_found("customer")
     access.check_scope(actor, cust.district_id)

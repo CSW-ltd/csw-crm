@@ -2,7 +2,8 @@
 
 Yangi shartnoma bilan bir xil to'liq ma'lumot (rekvizitlar majburiy). Har bir shartnoma «Tugallanmagan»da asl PDF'ini kutadi;
 PDF yuklangach buxgalter navbatiga tushadi va bittalab tasdiqlanadi. source = import, tarixda «imported».
-Korxona: tuman + STIR (yoki tuman + nom) bo'yicha topiladi, topilmasa yaratiladi. Kub turidagi shartnomada hisob — ta'rif bo'yicha.
+Korxona: tuman + STIR (yoki tuman + nom) bo'yicha topiladi, topilmasa yaratiladi.
+J (2026-12-14): «STIR» ustunida 14 raqam — JSHSHIR, o'zini o'zi band qilgan (kind=self_employed; direktor va bank rekvizitlari ixtiyoriy). Kub turidagi shartnomada hisob — ta'rif bo'yicha.
 """
 import io
 import re
@@ -66,7 +67,7 @@ LIMITS = [("name", Customer, "name"), ("director", Customer, "director"), ("phon
 
 
 # --- Excel ---
-COLUMNS = [("district", "Tuman / shahar", 22), ("name", "Korxona nomi", 32), ("stir", "STIR (9 raqam)", 14), ("director", "Direktor F.I.Sh.", 24),
+COLUMNS = [("district", "Tuman / shahar", 22), ("name", "Korxona nomi", 32), ("stir", "STIR (9) / JSHSHIR (14)", 18), ("director", "Direktor F.I.Sh.", 24),
            ("phone", "Telefon", 16), ("legal_address", "Yuridik manzil", 30), ("address", "Obyekt manzili", 30), ("bank", "Bank", 22),
            ("mfo", "MFO (5)", 9), ("account", "Hisob raqam (20)", 24), ("oked", "OKED", 9), ("number", "Shartnoma raqami", 18),
            ("platform_id", "Platforma ID (Didox / hujjat.uz)", 22), ("type", "Turi (kub / reys / oylik)", 14),
@@ -129,7 +130,7 @@ def _digits(v) -> str:
 async def import_file(db: AsyncSession, actor: User, file_name: str, content: bytes, dry_run: bool) -> dict:
     from app.services.table_readers import read_tables
     _, tables = read_tables(file_name, content)
-    titles = {t.lower(): k for k, t, _ in COLUMNS} | {"narx (reys/oylik uchun, qqs bilan)": "price"}  # PR #20 shabloni ham o'qiladi
+    titles = {t.lower(): k for k, t, _ in COLUMNS} | {"narx (reys/oylik uchun, qqs bilan)": "price", "stir (9 raqam)": "stir"}  # eski shablon ham  # PR #20 shabloni ham o'qiladi
     manual = actor.can("customers.existing_price")
     districts = list((await db.execute(select(District).where(District.is_active.is_(True)))).scalars())
     by_dname = {name_key(d.name): d for d in districts}
@@ -158,6 +159,8 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             continue  # shablondagi namuna qatori
         d = by_dname.get(name_key(dname))
         stir = _digits(g("stir"))
+        se = len(stir) == 14  # J: JSHSHIR — o'zini o'zi band qilgan
+        attr = "pinfl" if se else "stir"
         account, mfo = _digits(g("account")), _digits(g("mfo"))
         ctype = TYPES.get(str(g("type") or "kub").strip().lower())
         vf, vt, signed = _date(g("valid_from")), _date(g("valid_to")), _date(g("signed_on"))
@@ -170,19 +173,19 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             err = "out_of_scope"
         elif len(name) < 2:
             err = "name_required"
-        elif len(stir) != 9:
+        elif len(stir) not in (9, 14):
             err = "stir"
-        elif not str(g("director") or "").strip():
+        elif not se and not str(g("director") or "").strip():
             err = "director_required"
         elif len(_digits(g("phone"))[-9:]) != 9:
             err = "phone"
         elif not str(g("legal_address") or "").strip():
             err = "legal_address_required"
-        elif not str(g("bank") or "").strip():
+        elif not se and not str(g("bank") or "").strip():
             err = "bank_required"
-        elif len(account) != 20:
+        elif (not se or account) and len(account) != 20:
             err = "account"
-        elif len(mfo) != 5:
+        elif (not se or mfo) and len(mfo) != 5:
             err = "mfo"
         elif not number:
             err = "number_required"
@@ -225,16 +228,16 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
         gkey = None
         if not err:
             in_d = [c for c in customers if c.district_id == d.id]
-            cust = next((c for c in in_d if stir and c.stir == stir), None) or next((c for c in in_d if c.name_key == nk), None)
+            cust = next((c for c in in_d if stir and getattr(c, attr) == stir), None) or next((c for c in in_d if c.name_key == nk), None)
             if cust is not None:
                 gkey = ("id", cust.id)
-                if stir and cust.stir and cust.stir != stir:
-                    err = "stir_mismatch"  # shu nomli korxona bazada boshqa STIR bilan
-                elif stir and not cust.stir and any(c.stir == stir for c in customers):
+                if stir and ((getattr(cust, attr) and getattr(cust, attr) != stir) or (se and cust.stir) or (not se and cust.pinfl)):
+                    err = "stir_mismatch"  # shu nomli korxona bazada boshqa STIR / JSHSHIR bilan
+                elif stir and not getattr(cust, attr) and any(getattr(c, attr) == stir for c in customers):
                     err = "stir_taken"
-                elif stir and not cust.stir and stir in file_stirs and file_stirs[stir][0] != d.id:
+                elif stir and not getattr(cust, attr) and stir in file_stirs and file_stirs[stir][0] != d.id:
                     err, extra = "stir_other_district_in_file", {"other_line": file_stirs[stir][1]}
-            elif stir and any(c.stir == stir for c in customers):
+            elif stir and any(getattr(c, attr) == stir for c in customers):
                 err = "stir_taken"
             elif stir and stir in file_stirs and file_stirs[stir][0] != d.id:
                 # bitta yangi STIR faylda ikki tumanda — haqiqiy importda baza rad etardi (butun fayl kiritilmasdi)
@@ -259,7 +262,7 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             continue
         seen_numbers.add(number)
         periods.setdefault(gkey, []).append((vf, vt, line))
-        if stir and (gkey[0] == "new" or (cust is not None and not cust.stir)):
+        if stir and (gkey[0] == "new" or (cust is not None and not getattr(cust, attr))):
             file_stirs.setdefault(stir, (d.id, line))
         if gkey[0] == "new":
             if stir:
@@ -268,7 +271,7 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             pending[("name", d.id, nk)] = gkey
         rows.append({"line": line, "district_id": d.id, "district": d.name, "name": name, "stir": stir or None, "number": number,
                      "type": ctype.value, "valid_from": vf, "valid_to": vt, "existing_customer": cust.id if cust else None,
-                     "_cust": cust, "_group": gkey, "_data": {"director": str(g("director") or "").strip() or None, "phone": format_phone(str(g("phone") or "")),
+                     "_cust": cust, "_group": gkey, "_se": se, "_data": {"director": str(g("director") or "").strip() or None, "phone": format_phone(str(g("phone") or "")),
                                              "legal_address": str(g("legal_address") or "").strip() or None,
                                              "address": str(g("address") or "").strip() or None, "bank": str(g("bank") or "").strip() or None,
                                              "mfo": mfo or None, "account": account or None, "oked": _digits(g("oked")) or None},
@@ -284,8 +287,10 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
         for r in rows:
             cust = r["_cust"] or made.get(r["_group"])
             if cust is None:
+                se = r["_se"]
                 cust = Customer(fixed_no=f"A-{fixed:04d}", name=r["name"], name_key=name_key(r["name"]), district_id=r["district_id"],
-                                stir=r["stir"], source="import", location_status=LocationStatus.none)
+                                stir=None if se else r["stir"], pinfl=r["stir"] if se else None, kind="self_employed" if se else "legal",
+                                source="import", location_status=LocationStatus.none)
                 fixed += 1
                 db.add(cust)
                 await db.flush()
@@ -294,7 +299,9 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             for k, v in r["_data"].items():
                 if v and not getattr(cust, k):
                     setattr(cust, k, v)
-            if r["stir"] and not cust.stir:
+            if r["stir"] and r["_se"] and not cust.pinfl:
+                cust.pinfl, cust.kind = r["stir"], "self_employed"
+            elif r["stir"] and not r["_se"] and not cust.stir:
                 cust.stir = r["stir"]
             if r["_coords"] and cust.location_status != LocationStatus.confirmed:
                 # Exceldagi nuqta — shartnomadagi kabi «kutilmoqda» (manba legal); tasdiqlangan nuqtaga tegilmaydi
