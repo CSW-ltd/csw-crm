@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus } from "@/types";
 
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
@@ -349,8 +349,12 @@ export const registryApi = {
   import: (file: File, assign: { sheet: number; district_id: number; mode: "merge" | "replace" }[], mapping?: Record<string, RegMapping>) => {
     const fd = new FormData(); fd.append("file", file); fd.append("assign", JSON.stringify(assign));
     if (mapping && Object.keys(mapping).length) fd.append("mapping", JSON.stringify(mapping));
-    return api.post<{ batches: RegBatch[] }>("/registry/import", fd, { timeout: REG_TIMEOUT }).then((r) => r.data.batches);
+    return api.post<{ batches: RegBatch[]; skipped_other: number }>("/registry/import", fd, { timeout: REG_TIMEOUT }).then((r) => r.data);
   },
+  // R4: yuklamani o'chirish, boshqa tuman qatorlarini o'z tumaniga, tuman SOATO kodi
+  deleteBatch: (id: number) => api.delete<{ id: number; deleted_rows: number }>(`/registry/batches/${id}`, { timeout: REG_TIMEOUT }).then((r) => r.data),
+  moveForeign: (district_id: number) => api.post<{ moved: number; dropped: number }>(`/registry/districts/${district_id}/move-foreign`, null, { timeout: REG_TIMEOUT }).then((r) => r.data),
+  setSoato: (district_id: number, soato: string | null) => api.put(`/registry/districts/${district_id}/soato`, { soato }).then((r) => r.data),
 };
 
 export const topicsApi = {
@@ -497,6 +501,13 @@ export const contractsApi = {
   saveDraft: (id: number, body: ContractDraft) => api.put<ContractItem>(`/contracts/${id}/draft`, body).then((r) => r.data),
   createExisting: (body: ContractDraft) => api.post<ContractItem>("/contracts/existing", body).then((r) => r.data),
   existingTemplate: () => api.get<Blob>("/contracts/existing/template", { responseType: "blob" }).then((r) => r.data),
+  /** I: noto'g'ri tumanga tushgan import shartnomalari — to'g'rilangan Excel bo'yicha ko'chirish. */
+  fixDistricts: (file: File, dry_run: boolean, reason?: string) => {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    if (reason) fd.append("reason", reason);
+    return api.post<FixDistrictsResult>("/contracts/existing/fix-districts", fd, { params: { dry_run }, timeout: 180_000 }).then((r) => r.data);
+  },
   importExisting: (file: File, dry_run: boolean) => {
     const fd = new FormData();
     fd.append("file", file, file.name);

@@ -61,6 +61,13 @@ async def existing_import(dry_run: bool = True, file: UploadFile = File(...), us
     return await imp.import_file(db, user, file.filename or "shartnomalar.xlsx", await file.read(), dry_run)
 
 
+@router.post("/existing/fix-districts")
+async def existing_fix_districts(dry_run: bool = True, file: UploadFile = File(...), reason: str | None = Form(None), user: User = Legal,
+                                 db: AsyncSession = DB) -> dict:
+    """I: noto'g'ri tumanga tushgan import shartnomalari — to'g'rilangan Excel bo'yicha (raqam → «Tuman / shahar») ko'chirish."""
+    return await imp.fix_districts(db, user, file.filename or "shartnomalar.xlsx", await file.read(), dry_run, reason)
+
+
 @router.post("/{contract_id}/scan-upload")
 async def scan_upload(contract_id: int, file: UploadFile = File(...), user: User = Legal, db: AsyncSession = DB,
                       storage: Storage = Depends(get_storage)) -> dict:

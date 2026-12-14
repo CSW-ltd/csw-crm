@@ -184,7 +184,7 @@ async def create_new_company(db: AsyncSession, actor: User, body) -> Appeal:
     from app.services.normalize import phone_digits
     if len(phone_digits(body.phone)) != 9:
         raise invalid("bad_phone", "Telefon raqami 9 xonali bo'lishi kerak (masalan, 94 512 11 16)")
-    other = await cust_repo.by_stir(db, body.stir)
+    other = await (cust_repo.by_pinfl(db, body.stir) if len(body.stir) == 14 else cust_repo.by_stir(db, body.stir))
     if other:
         raise stir_taken(other)
     district_id = body.district_id
@@ -198,7 +198,7 @@ async def create_new_company(db: AsyncSession, actor: User, body) -> Appeal:
         raise not_found("district")
     access.check_scope(actor, d.id)
     phone = format_phone(body.phone)
-    a = Appeal(district_id=d.id, org_name=f"Yangi korxona (STIR {body.stir})", stir=body.stir, caller_name=body.contact_name.strip(),
+    a = Appeal(district_id=d.id, org_name=f"Yangi korxona ({'JSHSHIR' if len(body.stir) == 14 else 'STIR'} {body.stir})", stir=body.stir, caller_name=body.contact_name.strip(),
                caller_phone=phone, waste_type=body.waste_type, created_by_id=actor.id)
     db.add(a)
     await db.flush()

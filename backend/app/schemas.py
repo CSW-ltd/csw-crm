@@ -612,7 +612,7 @@ class AppealIn(BaseModel):
 class NewCompanyIn(BaseModel):
     """Operator: yangi korxona — faqat telefon, STIR va mashinani kutib oluvchi shaxs (tuman — operatorda bir nechta bo'lsa)."""
     phone: str = Field(min_length=7, max_length=30)
-    stir: str = Field(pattern=r"^\d{9}$")
+    stir: str = Field(pattern=r"^(\d{9}|\d{14})$")  # J: STIR (9) yoki JSHSHIR (14, o'zini o'zi band qilgan)
     contact_name: str = Field(min_length=2, max_length=150)
     district_id: int | None = None
     waste_type: WasteType = WasteType.household

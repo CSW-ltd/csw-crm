@@ -54,7 +54,7 @@ FUNCTIONS: dict[Role, list[Fn]] = {
             "POST /contracts/{contract_id}/review")),
         Fn("legal_sign", "action", "nav_g_work", _r("POST /contracts/{contract_id}/send", "POST /contracts/{contract_id}/mark-signed",
                                                     "POST /contracts/{contract_id}/sign", "POST /contracts/{contract_id}/scan-upload")),
-        Fn("legal_existing", "action", "nav_g_work", _r("POST /contracts/existing", "GET /contracts/existing/template", "POST /contracts/existing/import")),
+        Fn("legal_existing", "action", "nav_g_work", _r("POST /contracts/existing", "GET /contracts/existing/template", "POST /contracts/existing/import", "POST /contracts/existing/fix-districts")),
         Fn("legal_appeals_review", "action", "nav_g_work", _r("POST /appeals/{appeal_id}/accept", "POST /appeals/{appeal_id}/reject")),
         Fn("legal_order_close", "action", "nav_g_work", _r("POST /order-forms/{form_id}/scan", "POST /order-forms/{form_id}/verify",
                                                            "POST /order-forms/{form_id}/close")),

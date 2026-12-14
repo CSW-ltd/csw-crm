@@ -23,7 +23,7 @@ from app.services import access, situation
 from app.services.geo import coords_error
 from app.services.tariffs import price_for
 from app.services.customer_service import _check_stir
-from app.services.normalize import format_phone, key as name_key
+from app.services.normalize import format_phone, key as name_key, place_key
 from app.services.customer_import import next_fixed_no_start
 
 TYPES = {"kub": ContractType.by_volume, "hajm": ContractType.by_volume, "by_volume": ContractType.by_volume,
@@ -137,6 +137,8 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
     scope = access.scope(actor)
     customers = list((await db.execute(select(Customer))).scalars())
     rows, errors, seen_numbers = [], [], set()
+    warnings: list[dict] = []
+    other_base = _district_bases(districts)
     pending: dict[tuple, tuple] = {}       # ("stir"|"name", tuman, kalit) → faylda yaratiladigan korxona guruhi
     pending_stir: dict[tuple, str] = {}    # guruh → STIR
     file_stirs: dict[str, tuple[int, int]] = {}  # E2: faylda korxonaga beriladigan STIR → (tuman, qator); boshqa tumanda takror — sinovda xato
@@ -269,6 +271,9 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
                 pending[("stir", d.id, stir)] = gkey
                 pending_stir[gkey] = stir
             pending[("name", d.id, nk)] = gkey
+        w = _address_hint(d, other_base, str(g("legal_address") or ""), str(g("address") or ""))
+        if w:
+            warnings.append({"line": line, "warning": "address_other_district", "district": d.name, "other": w, "value": number or name})
         rows.append({"line": line, "district_id": d.id, "district": d.name, "name": name, "stir": stir or None, "number": number,
                      "type": ctype.value, "valid_from": vf, "valid_to": vt, "existing_customer": cust.id if cust else None,
                      "_cust": cust, "_group": gkey, "_se": se, "_data": {"director": str(g("director") or "").strip() or None, "phone": format_phone(str(g("phone") or "")),
@@ -317,5 +322,132 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
         situation.activity(db, "act_contract_import", f"Excel'dan mavjud shartnomalar kiritildi (tasdiqqa): {created} ta ({file_name})",
                            params={"count": created, "file": file_name}, actor_id=actor.id)
         await db.commit()
+    by_d: dict[int, dict] = {}
+    for r in rows:
+        x = by_d.setdefault(r["district_id"], {"district_id": r["district_id"], "district": r["district"], "count": 0})
+        x["count"] += 1
     return {"dry_run": dry_run, "ok": len(rows), "total": len(rows) + len(errors), "created": created, "errors": errors,
+            "warnings": warnings[:500], "warnings_total": len(warnings),
+            "by_district": sorted(by_d.values(), key=lambda x: -x["count"]),
+            # I: hisobda bir nechta tuman, fayldagi hamma qator bitta tumanda — «Tuman / shahar» ustuni tekshirilsin
+            "one_district_warn": len(by_d) == 1 and len(rows) >= 20 and (scope is None or len(scope) > 1),
             "rows": [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows[:500]]}
+
+
+def _district_bases(districts: list[District]) -> dict[str, District]:
+    """Tuman nomi asosi («asaka», «oltinkol») → tuman; bir nechta tumanda bir xil asos («andijon» — shahar va tuman) — olinmaydi."""
+    seen: dict[str, list[District]] = {}
+    for d in districts:
+        b = place_key(d.name)
+        if len(b) >= 4:
+            seen.setdefault(b, []).append(d)
+    return {b: ds[0] for b, ds in seen.items() if len(ds) == 1}
+
+
+def _address_hint(d: District, bases: dict[str, District], *texts: str) -> str | None:
+    """I: manzilda boshqa tuman nomi bo'lsa — o'sha tuman nomi (ogohlantirish, xato emas)."""
+    own = place_key(d.name)
+    txt = " " + name_key(" ".join(texts)).replace("'", "") + " "
+    for b, other in bases.items():
+        if other.id != d.id and b != own and own not in b and f" {b} " in txt:
+            return other.name
+    return None
+
+
+async def fix_districts(db: AsyncSession, actor: User, file_name: str, content: bytes, dry_run: bool, reason: str | None) -> dict:
+    """I: noto'g'ri tumanga tushgan import shartnomalari — to'g'rilangan o'sha Excel bilan: shartnoma raqami bo'yicha topiladi,
+    «Tuman / shahar» ustunidagi tumanga korxonasi bilan ko'chiriladi. Faqat Excel'dan / qo'lda kiritilgan, hali tasdiqlanmagan
+    (loyiha / buxgalter tasdig'ida / qaytarilgan) shartnomalar; korxonaning boshqa shartnomalari ham shu tumanga ko'chishi kerak."""
+    from app.services.table_readers import read_tables
+    if not dry_run and len((reason or "").strip()) < 10:
+        raise invalid("reason_required", "Izoh kamida 10 belgi")
+    _, tables = read_tables(file_name, content)
+    titles = {t.lower(): k for k, t, _ in COLUMNS} | {"stir (9 raqam)": "stir"}
+    districts = list((await db.execute(select(District).where(District.is_active.is_(True)))).scalars())
+    by_dname = {name_key(d.name): d for d in districts}
+    scope = access.scope(actor)
+    header, want, errors, lines = None, {}, [], {}
+    table = tables[0] if tables else []
+    for i, row in enumerate(table.rows if hasattr(table, "rows") else table):
+        cells = [str(x or "").strip() for x in row]
+        if header is None:
+            m = {titles[c.lower()]: j for j, c in enumerate(cells) if c.lower() in titles}
+            if {"district", "number"} <= set(m):
+                header = m
+            continue
+        if not any(cells):
+            continue
+        g = lambda k: row[header[k]] if k in header and header[k] < len(row) else None  # noqa: E731
+        line, number = i + 1, str(g("number") or "").strip()
+        if not number or (str(g("name") or "").startswith('"Namuna"') and number == "1234"):
+            continue
+        d = by_dname.get(name_key(str(g("district") or "")))
+        if not d:
+            errors.append({"line": line, "error": "district_not_found", "value": number})
+        elif scope is not None and d.id not in scope:
+            errors.append({"line": line, "error": "out_of_scope", "value": number})
+        else:
+            want[number], lines[number] = d, line
+    if header is None:
+        raise invalid("bad_template", "Ustunlar topilmadi — shablondan foydalaning")
+    cts = []
+    nums = list(want)
+    for i in range(0, len(nums), 500):
+        cts += list((await db.execute(select(Contract).where(Contract.number.in_(nums[i:i + 500])))).scalars())
+    found = {c.number: c for c in cts}
+    moves: dict[int, int] = {}          # korxona → yangi tuman
+    by_cust: dict[int, list[Contract]] = {}
+    for num, d in want.items():
+        c = found.get(num)
+        line = lines[num]
+        if not c:
+            errors.append({"line": line, "error": "contract_not_found", "value": num})
+            continue
+        cust = await db.get(Customer, c.customer_id)
+        if cust.district_id == d.id:
+            continue
+        if c.source not in ("import", "manual") or c.status not in ("draft", "signed", "returned"):
+            errors.append({"line": line, "error": "move_locked", "value": num})
+            continue
+        if scope is not None and cust.district_id not in scope:
+            errors.append({"line": line, "error": "out_of_scope", "value": num})
+            continue
+        if moves.get(cust.id, d.id) != d.id:
+            errors.append({"line": line, "error": "move_two_districts", "value": num})
+            continue
+        moves[cust.id] = d.id
+        by_cust.setdefault(cust.id, []).append(c)
+    plan, moved_ct = [], 0
+    for cid, did in moves.items():
+        cust = await db.get(Customer, cid)
+        mine = {c.id for c in by_cust[cid]}
+        others = (await db.execute(select(Contract.id).where(Contract.customer_id == cid, Contract.status != "deleted",
+                                                              Contract.id.not_in(mine)))).first()
+        line = lines[by_cust[cid][0].number]
+        if others:
+            errors.append({"line": line, "error": "move_customer_has_other", "value": by_cust[cid][0].number})
+            continue
+        if cust.parent_id or cust.site_id or (await db.execute(select(Customer.id).where(Customer.parent_id == cid))).first():
+            errors.append({"line": line, "error": "move_linked", "value": by_cust[cid][0].number})
+            continue
+        if (await db.execute(select(Customer.id).where(Customer.district_id == did, Customer.name_key == cust.name_key,
+                                                      Customer.id != cid))).first():
+            errors.append({"line": line, "error": "customer_exists_target", "value": by_cust[cid][0].number})
+            continue
+        plan.append((cust, did))
+        moved_ct += len(by_cust[cid])
+    dn = {d.id: d.name for d in districts}
+    summary: dict[tuple, int] = {}
+    for cust, did in plan:
+        k = (dn.get(cust.district_id, str(cust.district_id)), dn[did])
+        summary[k] = summary.get(k, 0) + len(by_cust[cust.id])
+    if not dry_run and plan:
+        for cust, did in plan:
+            cust.district_id = did
+            for c in by_cust[cust.id]:
+                db.add(ContractEvent(contract_id=c.id, actor_id=actor.id, action="district_moved", comment=(reason or "").strip()[:500]))
+        situation.activity(db, "act_contract_moved", f"Shartnomalar boshqa tumanga ko'chirildi: {moved_ct} ta ({file_name}) — {(reason or '').strip()}",
+                           params={"count": moved_ct, "file": file_name}, actor_id=actor.id)
+        await db.commit()
+    return {"dry_run": dry_run, "contracts": moved_ct, "customers": len(plan), "errors": errors[:500], "errors_total": len(errors),
+            "moves": [{"from": a, "to": b, "count": n} for (a, b), n in sorted(summary.items(), key=lambda kv: -kv[1])]}

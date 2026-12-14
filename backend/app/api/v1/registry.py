@@ -4,6 +4,7 @@ import json
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, require_roles
@@ -62,15 +63,22 @@ async def do_import(file: UploadFile = File(...), assign: str = Form(...), mappi
     content = await _read(file)
     sheets = {s.index: s for s in await run_in_threadpool(svc.parse, file.filename or "reestr.xlsx", content, _json(mapping, "mapping"),
                                                           {int(a["sheet"]) for a in items})}
-    out = []
+    picked = []
     for a in items:
         sh = sheets.get(int(a["sheet"]))
         if sh is None:
             raise invalid("bad_sheet", "Varaq topilmadi")
-        b = await svc.apply(db, user, file.filename or "reestr.xlsx", sh, a["district_id"], a.get("mode", "merge"))
+        if sh.layout is None:
+            raise invalid("sheet_not_recognized", f"«{sh.title}» varag'ida STIR ustuni topilmadi — ustunlarni qo'lda moslang")
+        picked.append((sh, a["district_id"], a.get("mode", "merge")))
+    # R4: har qator SOATO bo'yicha o'z tumaniga (aralash / viloyat fayli)
+    routed, skipped = svc.route(picked, await svc.districts(db))
+    out = []
+    for sh, did, mode in routed:
+        b = await svc.apply(db, user, file.filename or "reestr.xlsx", sh, did, mode)
         out.append(b.id)
     await db.commit()
-    return {"batches": [x for x in await svc.batches(db) if x["id"] in out]}
+    return {"batches": [x for x in await svc.batches(db) if x["id"] in out], "skipped_other": skipped}
 
 
 @router.get("/registry")
@@ -81,3 +89,26 @@ async def overview(_: User = Admin, db: AsyncSession = DB) -> dict:
 @router.get("/registry/batches")
 async def batches(district_id: int | None = None, _: User = Admin, db: AsyncSession = DB) -> list[dict]:
     return await svc.batches(db, district_id)
+
+
+@router.delete("/registry/batches/{batch_id}")
+async def delete_batch(batch_id: int, user: User = Admin, db: AsyncSession = DB) -> dict:
+    """R4: yuklamani o'chirish — shu yuklama yozgan reestr qatorlari bazadan olib tashlanadi."""
+    b = await svc.delete_batch(db, user, batch_id)
+    return {"id": b.id, "deleted_rows": b.deleted_rows}
+
+
+@router.post("/registry/districts/{district_id}/move-foreign")
+async def move_foreign(district_id: int, user: User = Admin, db: AsyncSession = DB) -> dict:
+    """R4: tumandagi boshqa tuman SOATO'li qatorlar — o'z tumaniga (tizimda yo'q tumanniki — o'chiriladi)."""
+    return await svc.move_foreign(db, user, district_id)
+
+
+class SoatoIn(BaseModel):
+    soato: str | None = Field(None, pattern=r"^\d{7}$")
+
+
+@router.put("/registry/districts/{district_id}/soato")
+async def put_soato(district_id: int, body: SoatoIn, user: User = Admin, db: AsyncSession = DB) -> dict:
+    d = await svc.set_soato(db, user, district_id, body.soato)
+    return {"district_id": d.id, "soato": d.soato}

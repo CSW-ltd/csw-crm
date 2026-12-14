@@ -61,3 +61,13 @@ async def test_request_by_pinfl(world, client_factory, sessionmaker):
     assert r.status_code in (200, 201), r.text
     async with sessionmaker() as db:
         assert (await db.execute(select(ContractRequest).where(ContractRequest.customer_id == c.id))).scalar_one().kind == "amendment"
+
+
+async def test_new_company_appeal_pinfl(world, client_factory):
+    op = await client_factory("operator")
+    body = {"phone": "94 512 11 17", "stir": PINFL, "contact_name": "Aliyev Vali", "district_id": world["districts"]["a"]}
+    r = await op.post("/api/v1/appeals/new-company", json=body)
+    assert r.status_code == 201, r.text
+    assert r.json()["stir"] == PINFL and "JSHSHIR" in r.json()["org_name"]
+    r = await op.post("/api/v1/appeals/new-company", json={**body, "stir": "3123456789012"})
+    assert r.status_code == 422 and r.json()["error"]["details"]["field"] == "stir"

@@ -282,8 +282,67 @@ def summary(sheets: Iterable[Sheet], file_name: str, districts: list[District]) 
                     "rows": s.total, "valid": len(s.rows), "errors": s.errors, "error_rows": s.error_rows, "duplicates": s.duplicates,
                     "liquidated": len(s.liquidated), "idle": sum(x["status"] == "idle" for x in s.rows),
                     "with_oked": sum(bool(x["oked"]) for x in s.rows), "with_sector": sum(bool(x["sector"]) for x in s.rows),
-                    "sectors": sectors, "suggested_district_id": _suggest(s.title, file_name, districts), "head": s.head})
-    return {"file_name": file_name, "sheets": out, "fields": list(FIELDS)}
+                    "sectors": sectors, "suggested_district_id": _suggest(s.title, file_name, districts), "head": s.head,
+                    "soato": soato_split(s, districts)})
+    return {"file_name": file_name, "sheets": out, "fields": list(FIELDS),
+            "district_soato": {d.id: d.soato for d in districts if d.soato}}
+
+
+# ---------- R4: SOATO bo'yicha tumanga yo'naltirish ----------
+def _prefix(x: dict) -> str:
+    p = (x.get("soato") or "")[:7]
+    return p if len(p) == 7 else ""
+
+
+def soato_split(sheet: "Sheet", districts: list[District]) -> dict:
+    """Varaq qatorlari SOATO boshi bo'yicha: tizimdagi tumanlarga (soni), SOATO'siz va noma'lum tuman (soni)."""
+    by = {d.soato: d.id for d in districts if d.soato}
+    out: dict[int, int] = {}
+    none = unknown = 0
+    for x in sheet.rows:
+        p = _prefix(x)
+        if not p:
+            none += 1
+        elif p in by:
+            out[by[p]] = out.get(by[p], 0) + 1
+        else:
+            unknown += 1
+    return {"by_district": [{"district_id": k, "count": v} for k, v in sorted(out.items(), key=lambda kv: -kv[1])],
+            "no_soato": none, "unknown": unknown}
+
+
+def route(items: list[tuple["Sheet", int, str]], districts: list[District]) -> tuple[list[tuple["Sheet", int, str]], int]:
+    """Varaq → tanlangan tuman o'rniga: har qator SOATO'si bo'yicha o'z tumaniga (qaror 2026-12-14 — avtomatik o'tkazish).
+    SOATO'siz qator — tanlangan tumanga; SOATO'si tizimdagi hech bir tumanga mos kelmasa — tanlangan tumanning SOATO'si bo'lsa
+    yozilmaydi (boshqa tuman), bo'lmasa tanlangan tumanga. O'z tumaniga o'tgan qatorlar — doim merge (o'sha tuman reestri almashtirilmaydi).
+    Natija: (tuman bo'yicha varaqlar, yozilmagan qatorlar soni)."""
+    by = {d.soato: d.id for d in districts if d.soato}
+    own_soato = {d.id: d.soato for d in districts}
+    buckets: dict[int, Sheet] = {}
+    modes: dict[int, str] = {}
+    skipped = 0
+    for sh, did, mode in items:
+        own = Sheet(sh.index, sh.title, sh.layout, total=sh.total, errors=sh.errors, duplicates=sh.duplicates,
+                    liquidated=list(sh.liquidated))
+        if did in buckets:  # boshqa varaqdan yo'naltirilganlar oldin kelgan bo'lsa — birlashtiriladi
+            own.rows, own.liquidated = buckets[did].rows, own.liquidated + buckets[did].liquidated
+        buckets[did], modes[did] = own, mode
+        for x in sh.rows:
+            p = _prefix(x)
+            tgt = by.get(p) if p else did
+            if tgt is None:
+                if own_soato.get(did):
+                    skipped += 1
+                    continue
+                tgt = did
+            if tgt not in buckets:
+                buckets[tgt] = Sheet(sh.index, f"{sh.title} (SOATO)"[:100], sh.layout, liquidated=list(sh.liquidated))
+                modes[tgt] = "merge"
+            buckets[tgt].rows.append(x)
+    for b in buckets.values():
+        if not b.total:
+            b.total = len(b.rows)
+    return [(b, d, modes[d]) for d, b in buckets.items()], skipped
 
 
 async def districts(db: AsyncSession) -> list[District]:
@@ -359,13 +418,118 @@ async def overview(db: AsyncSession) -> dict:
     from_ct = dict((await db.execute(select(RegistryEntity.district_id, func.count()).where(RegistryEntity.origin == CONTRACT)
                                      .group_by(RegistryEntity.district_id))).all())
     last: dict[int, RegistryBatch] = {}
-    for b in (await db.execute(select(RegistryBatch).order_by(RegistryBatch.id))).scalars():
+    for b in (await db.execute(select(RegistryBatch).where(RegistryBatch.deleted_at.is_(None)).order_by(RegistryBatch.id))).scalars():
         last[b.district_id] = b
     users = {u.id: u.full_name for u in (await db.execute(select(User).where(User.id.in_({b.created_by_id for b in last.values()} or {-1})))).scalars()}
-    return {"districts": [{"district_id": d.id, "name": d.name, "active": cnt.get((d.id, "active"), 0), "idle": cnt.get((d.id, "idle"), 0),
+    foreign = await foreign_counts(db)
+    return {"districts": [{"district_id": d.id, "name": d.name, "soato": d.soato, "foreign": foreign.get(d.id, 0),
+                           "active": cnt.get((d.id, "active"), 0), "idle": cnt.get((d.id, "idle"), 0),
                            "with_oked": oked_n.get(d.id, 0), "from_contracts": from_ct.get(d.id, 0),
                            "last": ({"at": last[d.id].created_at.isoformat(), "by": users.get(last[d.id].created_by_id), "file_name": last[d.id].file_name,
                                      "mode": last[d.id].mode} if d.id in last else None)} for d in ds]}
+
+
+async def delete_batch(db: AsyncSession, actor: User, batch_id: int) -> RegistryBatch:
+    """R4: yuklamani o'chirish — shu yuklama yozgan (yoki oxirgi marta yangilagan) reestr qatorlari bazadan olib tashlanadi;
+    shartnomadan kelgan yozuvlar (`contract`) shu tuman uchun qayta tiklanadi. Yuklama tarixda «o'chirilgan» bo'lib qoladi."""
+    from app.core.errors import conflict, not_found
+    from app.services import situation
+    from app.services.registry_sync import backfill
+    b = await db.get(RegistryBatch, batch_id)
+    if not b:
+        raise not_found("batch")
+    if b.deleted_at:
+        raise conflict("batch_deleted", "Yuklama allaqachon o'chirilgan")
+    res = await db.execute(delete(RegistryEntity).where(RegistryEntity.batch_id == b.id, RegistryEntity.origin == REGISTRY))
+    b.deleted_at, b.deleted_by_id, b.deleted_rows = utcnow(), actor.id, res.rowcount or 0
+    conn = await db.connection()
+    await conn.run_sync(lambda c: backfill(c, b.district_id))
+    d = await db.get(District, b.district_id)
+    situation.activity(db, "act_registry_batch_deleted", f"Reestr yuklamasi o'chirildi: {d.name if d else b.district_id} — {b.file_name} "
+                       f"«{b.sheet}», {b.deleted_rows} qator", params={"district": d.name if d else "", "file": b.file_name,
+                                                                       "rows": b.deleted_rows}, district_id=b.district_id, actor_id=actor.id)
+    await db.commit()
+    return b
+
+
+async def foreign_counts(db: AsyncSession) -> dict[int, int]:
+    """Tumanda o'z SOATO'siga mos kelmaydigan reestr qatorlari soni (tuman SOATO'si qo'yilgan bo'lsa)."""
+    own = {d.id: d.soato for d in await districts(db) if d.soato}
+    if not own:
+        return {}
+    E = RegistryEntity
+    q = (select(E.district_id, func.substr(E.soato, 1, 7), func.count()).where(E.origin == REGISTRY, E.soato.is_not(None),
+                                                                               E.district_id.in_(own))
+         .group_by(E.district_id, func.substr(E.soato, 1, 7)))
+    out: dict[int, int] = {}
+    for d, p, n in (await db.execute(q)).all():
+        if p and len(p) == 7 and p != own[d]:
+            out[d] = out.get(d, 0) + n
+    return out
+
+
+async def move_foreign(db: AsyncSession, actor: User, district_id: int) -> dict:
+    """R4: tumandagi boshqa tuman SOATO'li reestr qatorlari — o'z tumaniga ko'chiriladi (u yerda shu STIR bo'lsa — bu yerdagisi o'chadi);
+    SOATO'si tizimdagi hech bir tumanga mos kelmasa — o'chiriladi."""
+    from app.core.errors import not_found
+    from app.services import situation
+    ds = await districts(db)
+    d = next((x for x in ds if x.id == district_id), None)
+    if not d:
+        raise not_found("district")
+    if not d.soato:
+        raise invalid("soato_required", "Avval tumanning SOATO kodini kiriting")
+    by = {x.soato: x.id for x in ds if x.soato}
+    E = RegistryEntity
+    rows = (await db.execute(select(E.id, E.stir, func.substr(E.soato, 1, 7)).where(
+        E.district_id == d.id, E.origin == REGISTRY, E.soato.is_not(None), func.substr(E.soato, 1, 7) != d.soato))).all()
+    moved = dropped = 0
+    by_target: dict[int, list[tuple[int, str]]] = {}
+    gone: list[int] = []
+    for rid, stir, p in rows:
+        tgt = by.get(p) if p and len(p) == 7 else None
+        if tgt is None:
+            if p and len(p) == 7:
+                gone.append(rid)
+            continue
+        by_target.setdefault(tgt, []).append((rid, stir))
+    for tgt, items in by_target.items():
+        stirs = [s for _, s in items]
+        have: dict[str, str] = {}
+        for i in range(0, len(stirs), CHUNK):
+            have.update(dict((await db.execute(select(E.stir, E.origin).where(E.district_id == tgt, E.stir.in_(stirs[i:i + CHUNK])))).all()))
+        dup = [rid for rid, s in items if s in have and have[s] != CONTRACT]
+        # u yerda shartnomadan kelgan yozuv bo'lsa — reestr qatori ustun: contract yozuvi o'chadi, reestr qatori ko'chadi
+        ct = [s for s in stirs if have.get(s) == CONTRACT]
+        for i in range(0, len(ct), CHUNK):
+            await db.execute(delete(E).where(E.district_id == tgt, E.stir.in_(ct[i:i + CHUNK]), E.origin == CONTRACT))
+        mv = [rid for rid, s in items if not (s in have and have[s] != CONTRACT)]
+        gone.extend(dup)
+        for i in range(0, len(mv), CHUNK):
+            await db.execute(E.__table__.update().where(E.id.in_(mv[i:i + CHUNK])).values(district_id=tgt))
+        moved += len(mv)
+    for i in range(0, len(gone), CHUNK):
+        await db.execute(delete(E).where(E.id.in_(gone[i:i + CHUNK])))
+    dropped = len(gone)
+    from app.services.registry_sync import backfill
+    conn = await db.connection()
+    await conn.run_sync(lambda c: backfill(c, d.id))
+    situation.activity(db, "act_registry_moved", f"Reestr: {d.name} — boshqa tuman qatorlari: {moved} ko'chirildi, {dropped} o'chirildi",
+                       params={"district": d.name, "moved": moved, "dropped": dropped}, district_id=d.id, actor_id=actor.id)
+    await db.commit()
+    return {"moved": moved, "dropped": dropped}
+
+
+async def set_soato(db: AsyncSession, actor: User, district_id: int, soato: str | None) -> District:
+    from app.core.errors import conflict, not_found
+    d = await db.get(District, district_id)
+    if not d:
+        raise not_found("district")
+    if soato and (await db.execute(select(District.id).where(District.soato == soato, District.id != d.id))).first():
+        raise conflict("soato_taken", "Bu SOATO kodi boshqa tumanda")
+    d.soato = soato or None
+    await db.commit()
+    return d
 
 
 async def batches(db: AsyncSession, district_id: int | None = None, limit: int = 100) -> list[dict]:
@@ -374,6 +538,10 @@ async def batches(db: AsyncSession, district_id: int | None = None, limit: int =
         q = q.where(RegistryBatch.district_id == district_id)
     rows = list((await db.execute(q)).scalars())
     users = {u.id: u.full_name for u in (await db.execute(select(User).where(User.id.in_({b.created_by_id for b in rows} or {-1})))).scalars()}
+    live = dict((await db.execute(select(RegistryEntity.batch_id, func.count()).where(
+        RegistryEntity.batch_id.in_([b.id for b in rows] or [-1]), RegistryEntity.origin == REGISTRY).group_by(RegistryEntity.batch_id))).all())
     return [{"id": b.id, "district_id": b.district_id, "file_name": b.file_name, "sheet": b.sheet, "mode": b.mode, "rows": b.rows,
              "added": b.added, "updated": b.updated, "removed": b.removed, "liquidated": b.liquidated, "errors": b.errors,
-             "duplicates": b.duplicates, "by": users.get(b.created_by_id), "at": b.created_at.isoformat()} for b in rows]
+             "duplicates": b.duplicates, "by": users.get(b.created_by_id), "at": b.created_at.isoformat(),
+             "live": live.get(b.id, 0), "deleted_at": b.deleted_at.isoformat() if b.deleted_at else None, "deleted_rows": b.deleted_rows}
+            for b in rows]

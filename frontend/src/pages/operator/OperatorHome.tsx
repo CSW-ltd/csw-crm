@@ -133,7 +133,7 @@ export function OperatorHome() {
   };
 
   const dName = (id: number) => districts.find((d) => d.id === id)?.name ?? "";
-  const ncValid = phoneDigits(nc.phone).length === 9 && /^\d{9}$/.test(nc.stir) && nc.contact_name.trim().length >= 2
+  const ncValid = phoneDigits(nc.phone).length === 9 && /^(\d{9}|\d{14})$/.test(nc.stir) && nc.contact_name.trim().length >= 2
     && (myDistricts.length <= 1 || nc.district_id !== "");
 
   // Yagona sidebar (2026-12-09): admin'dagi kabi chap menyu — qo'ng'iroq, bugungi murojaatlar, yangi korxona arizalari
@@ -207,8 +207,9 @@ export function OperatorHome() {
             <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" } }}>
               <TextField id="nc-phone" size="small" label={t("phone")} value={nc.phone} onChange={(e) => setNc({ ...nc, phone: e.target.value })}
                 placeholder="94 512 11 16" />
-              <TextField id="nc-stir" size="small" label={t("stir")} value={nc.stir} onChange={(e) => { setNc({ ...nc, stir: e.target.value.replace(/\D/g, "").slice(0, 9) }); setTaken(null); }}
-                slotProps={{ htmlInput: { inputMode: "numeric", maxLength: 9 } }} error={!!taken} />
+              <TextField id="nc-stir" size="small" label={t("cp_stir_or_pinfl")} value={nc.stir} onChange={(e) => { setNc({ ...nc, stir: e.target.value.replace(/\D/g, "").slice(0, 14) }); setTaken(null); }}
+                slotProps={{ htmlInput: { inputMode: "numeric", maxLength: 14 } }} error={!!taken}
+                helperText={nc.stir.length === 14 ? t("cp_pinfl_detected") : nc.stir && nc.stir.length !== 9 ? t("cp_stir_pinfl_hint") : " "} />
               <TextField id="nc-contact" size="small" label={t("receiver_name")} value={nc.contact_name}
                 onChange={(e) => setNc({ ...nc, contact_name: e.target.value })} sx={{ gridColumn: { sm: "1 / -1" } }} />
               {myDistricts.length > 1 && <TextField id="nc-district" size="small" select label={t("district")} value={nc.district_id}

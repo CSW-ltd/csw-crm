@@ -64,30 +64,67 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
     if (!ok) return;
     setBusy("import");
     try {
-      const res = await registryApi.import(file, chosen.map((s) => ({ sheet: s.index, district_id: plans[s.index].district as number, mode: plans[s.index].mode })), mapping);
-      toast(t("reg_done", { added: n(res.reduce((a, b) => a + b.added, 0)), updated: n(res.reduce((a, b) => a + b.updated, 0)), removed: n(res.reduce((a, b) => a + b.removed, 0)) }));
+      const { batches: res, skipped_other } = await registryApi.import(file, chosen.map((s) => ({ sheet: s.index, district_id: plans[s.index].district as number, mode: plans[s.index].mode })), mapping);
+      toast(t("reg_done", { added: n(res.reduce((a, b) => a + b.added, 0)), updated: n(res.reduce((a, b) => a + b.updated, 0)), removed: n(res.reduce((a, b) => a + b.removed, 0)) }),
+        "success", { description: [new Set(res.map((b) => b.district_id)).size > 1 ? t("reg_routed", { n: new Set(res.map((b) => b.district_id)).size }) : "",
+          skipped_other ? t("reg_skipped_other", { n: n(skipped_other) }) : ""].filter(Boolean).join(" · ") || undefined });
       close(); load();
     } catch (e) { fail(e); } finally { setBusy(""); }
+  };
+
+  const openHistory = (d: RegDistrict | null) => registryApi.batches(d?.district_id).then((items) => setHistory({ d, items })).catch(fail);
+  const delBatch = async (b: RegBatch) => {
+    const dn = districts.find((d) => d.id === b.district_id)?.name ?? "";
+    if (!await confirmDialog(t("reg_del_title"), t("reg_del_btn"), t("cancel"), t("reg_del_text", { district: dn, file: `${b.file_name} / ${b.sheet}`, n: n(b.live ?? 0) }))) return;
+    try {
+      const r = await registryApi.deleteBatch(b.id);
+      toast(t("reg_del_done", { n: n(r.deleted_rows) }));
+      load(); void openHistory(history?.d ?? null);
+    } catch (e) { fail(e); }
+  };
+  const moveForeign = async (r: RegDistrict) => {
+    if (!await confirmDialog(t("reg_move_title", { district: r.name }), t("reg_move_btn"), t("cancel"), t("reg_move_text", { n: n(r.foreign ?? 0), soato: r.soato ?? "" }))) return;
+    try {
+      const x = await registryApi.moveForeign(r.district_id);
+      toast(t("reg_move_done", { moved: n(x.moved), dropped: n(x.dropped) }));
+      load();
+    } catch (e) { fail(e); }
+  };
+  const saveSoato = async (r: RegDistrict, v: string) => {
+    const val = v.replace(/\D/g, "");
+    if ((val || null) === (r.soato ?? null)) return;
+    if (val && val.length !== 7) { toast(t("reg_soato_bad"), "error"); return; }
+    try { await registryApi.setSoato(r.district_id, val || null); toast(t("saved")); load(); } catch (e) { fail(e); }
   };
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }} id="registry">
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
         <Typography variant="h6" sx={{ flex: 1 }}>{t("reg_title")}</Typography>
-        <Button startIcon={<HistoryIcon />} onClick={() => registryApi.batches().then((items) => setHistory({ d: null, items })).catch(fail)}>{t("reg_history")}</Button>
+        <Button startIcon={<HistoryIcon />} onClick={() => openHistory(null)}>{t("reg_history")}</Button>
         <Button variant="contained" startIcon={busy === "check" ? <CircularProgress size={16} color="inherit" /> : <UploadIcon />} disabled={!!busy}
           onClick={() => input.current?.click()} id="registry-upload">{t("reg_upload")}</Button>
         <input ref={input} type="file" hidden accept=".xlsx,.xls,.csv" onChange={(e) => pick(e.target.files?.[0])} />
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("reg_hint")}</Typography>
       {!rows ? <CircularProgress size={20} /> : <Table size="small" id="registry-districts" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
-        <TableHead><TableRow><TableCell>{t("st3_district")}</TableCell><TableCell align="right">{t("reg_active")}</TableCell>
+        <TableHead><TableRow><TableCell>{t("st3_district")}</TableCell>
+          <TableCell><Tooltip title={t("reg_soato_hint")}><span>SOATO</span></Tooltip></TableCell>
+          <TableCell><Tooltip title={t("reg_foreign_hint")}><span>{t("reg_foreign")}</span></Tooltip></TableCell>
+          <TableCell align="right">{t("reg_active")}</TableCell>
           <TableCell align="right">{t("reg_idle")}</TableCell><TableCell align="right">{t("reg_with_oked")}</TableCell>
           <TableCell align="right"><Tooltip title={t("reg_from_contracts_hint")}><span>{t("reg_from_contracts")}</span></Tooltip></TableCell>
           <TableCell>{t("reg_last")}</TableCell></TableRow></TableHead>
         <TableBody>{rows.map((r) => <TableRow key={r.district_id} hover sx={{ cursor: r.last ? "pointer" : undefined }} data-row={r.name}
-          onClick={() => r.last && registryApi.batches(r.district_id).then((items) => setHistory({ d: r, items })).catch(fail)}>
+          onClick={() => r.last && openHistory(r)}>
           <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
+          <TableCell onClick={(e) => e.stopPropagation()}>
+            <TextField key={`${r.district_id}-${r.soato ?? ""}`} size="small" defaultValue={r.soato ?? ""} placeholder="1722401" variant="standard"
+              slotProps={{ htmlInput: { inputMode: "numeric", maxLength: 7, "data-soato": r.name, style: { fontFamily: "monospace", width: 72 } } }}
+              onBlur={(e) => saveSoato(r, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+          </TableCell>
+          <TableCell onClick={(e) => e.stopPropagation()}>{r.foreign ? <Button size="small" color="warning" variant="outlined"
+            data-move={r.name} onClick={() => moveForeign(r)}>{t("reg_foreign_btn", { n: n(r.foreign) })}</Button> : "—"}</TableCell>
           <TableCell align="right" sx={{ fontFamily: "monospace" }}>{r.active ? n(r.active) : "—"}</TableCell>
           <TableCell align="right" sx={{ fontFamily: "monospace" }}>{r.idle ? n(r.idle) : "—"}</TableCell>
           <TableCell align="right" sx={{ fontFamily: "monospace" }}>{r.with_oked ? n(r.with_oked) : "—"}</TableCell>
@@ -103,7 +140,7 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
         <DialogContent dividers>
           {!prev ? <Stack direction="row" spacing={1.5} alignItems="center"><CircularProgress size={22} /><Typography>{t("reg_checking")}</Typography></Stack>
             : <Stack spacing={1.5}>
-              {prev.sheets.map((s) => <SheetCard key={s.index} s={s} plan={plans[s.index]} districts={districts} busy={!!busy}
+              {prev.sheets.map((s) => <SheetCard key={s.index} s={s} plan={plans[s.index]} districts={districts} busy={!!busy} soatoOf={prev.district_soato ?? {}}
                 setPlan={(p) => setPlans((o) => ({ ...o, [s.index]: { ...o[s.index], ...p } }))}
                 onMap={(m) => { const next = { ...mapping, [String(s.index)]: m }; setMapping(next); if (file) void check(file, next); }} />)}
               {twice && <Alert severity="error">{t("err_sheet_district_twice")}</Alert>}
@@ -124,14 +161,18 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
         <DialogContent dividers>
           {!history?.items.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
             <Table size="small" sx={{ "& th": { fontWeight: 700 } }}><TableHead><TableRow>
-              {["reg_h_at", "st3_district", "reg_h_file", "reg_h_mode", "reg_h_rows", "reg_h_added", "reg_h_updated", "reg_h_removed", "reg_h_liq", "reg_h_err", "reg_h_by"]
-                .map((k) => <TableCell key={k}>{t(k as MessageKey)}</TableCell>)}</TableRow></TableHead>
-              <TableBody>{pgH.rows.map((b) => <TableRow key={b.id}>
+              {["reg_h_at", "st3_district", "reg_h_file", "reg_h_mode", "reg_h_rows", "reg_h_added", "reg_h_updated", "reg_h_removed", "reg_h_liq", "reg_h_err", "reg_h_by", "reg_h_live", ""]
+                .map((k) => <TableCell key={k}>{k ? t(k as MessageKey) : ""}</TableCell>)}</TableRow></TableHead>
+              <TableBody>{pgH.rows.map((b) => <TableRow key={b.id} data-batch={b.id} sx={b.deleted_at ? { opacity: 0.55 } : undefined}>
                 <TableCell>{dt(b.at)}</TableCell><TableCell>{districts.find((d) => d.id === b.district_id)?.name ?? b.district_id}</TableCell>
                 <TableCell>{b.file_name}<Box component="span" sx={{ color: "text.secondary" }}> / {b.sheet}</Box></TableCell>
                 <TableCell>{t(`reg_mode_${b.mode}` as MessageKey)}</TableCell>
                 {[b.rows, b.added, b.updated, b.removed, b.liquidated, b.errors + b.duplicates].map((v, i) => <TableCell key={i} sx={{ fontFamily: "monospace" }}>{n(v)}</TableCell>)}
                 <TableCell>{b.by ?? "—"}</TableCell>
+                <TableCell sx={{ fontFamily: "monospace" }}>{b.deleted_at ? "—" : n(b.live ?? 0)}</TableCell>
+                <TableCell>{b.deleted_at
+                  ? <Chip size="small" label={t("reg_deleted", { n: n(b.deleted_rows ?? 0), at: dt(b.deleted_at) })} />
+                  : <Button size="small" color="error" onClick={() => delBatch(b)} data-del={b.id}>{t("reg_del_btn")}</Button>}</TableCell>
               </TableRow>)}</TableBody></Table>}{pgH.pager}
         </DialogContent>
         <DialogActions><Button onClick={() => setHistory(null)}>{t("close")}</Button></DialogActions>
@@ -140,8 +181,8 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
   );
 }
 
-function SheetCard({ s, plan, districts, busy, setPlan, onMap }: { s: RegSheet; plan?: Plan; districts: District[]; busy: boolean;
-  setPlan: (p: Partial<Plan>) => void; onMap: (m: RegMapping) => void }) {
+function SheetCard({ s, plan, districts, busy, setPlan, onMap, soatoOf }: { s: RegSheet; plan?: Plan; districts: District[]; busy: boolean;
+  setPlan: (p: Partial<Plan>) => void; onMap: (m: RegMapping) => void; soatoOf: Record<string, string> }) {
   const { t } = useI18n();
   const [mapOpen, setMapOpen] = useState(false);
   const [hr, setHr] = useState(1);
@@ -175,6 +216,14 @@ function SheetCard({ s, plan, districts, busy, setPlan, onMap }: { s: RegSheet; 
         {stat("reg_valid", s.valid, "success")}{stat("reg_errors", s.errors, "error")}{stat("reg_dups", s.duplicates, "warning")}
         {stat("reg_liq", s.liquidated)}{stat("reg_idle", s.idle)}{stat("reg_with_oked", s.with_oked)}{stat("reg_with_sector", s.with_sector)}
       </Stack>}
+      {s.recognized && s.soato && (s.soato.by_district.length > 1 || s.soato.unknown > 0
+        || (s.soato.by_district.length === 1 && plan.district !== "" && s.soato.by_district[0].district_id !== plan.district)) &&
+        <Alert severity="info" sx={{ mt: 1, py: 0 }} data-split={s.title}>
+          {t("reg_split", { list: s.soato.by_district.map((x) => `${districts.find((d) => d.id === x.district_id)?.name ?? x.district_id} — ${x.count.toLocaleString("ru-RU")}`).join(" · ") || "—" })}
+          {s.soato.no_soato > 0 && <> · {t("reg_split_none", { n: s.soato.no_soato.toLocaleString("ru-RU") })}</>}
+          {s.soato.unknown > 0 && <> · {t(plan.district !== "" && soatoOf[String(plan.district)] ? "reg_split_unknown_skip" : "reg_split_unknown_keep",
+            { n: s.soato.unknown.toLocaleString("ru-RU") })}</>}
+        </Alert>}
       {s.recognized && s.errors > 0 && <Typography variant="caption" color="text.secondary">{t("reg_error_rows", { rows: s.error_rows.join(", ") + (s.errors > s.error_rows.length ? "…" : "") })}</Typography>}
       {s.recognized && <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
         {t("reg_columns")}: {s.columns.filter((c) => c.field).map((c) => `${c.header} → ${t(`reg_f_${c.field}` as MessageKey)}`).join(" · ")}</Typography>}

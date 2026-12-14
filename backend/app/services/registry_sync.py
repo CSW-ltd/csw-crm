@@ -69,13 +69,13 @@ def _after_flush(session: Session, _ctx) -> None:
         upsert(conn, v, now)
 
 
-def backfill(conn: Connection) -> dict:
-    """Bir martalik: bazadagi STIR'li korxonalar → reestr (0059 va `app.registry_load --from-customers`)."""
+def backfill(conn: Connection, district_id: int | None = None) -> dict:
+    """Bazadagi STIR'li korxonalar → reestr (0059, `app.registry_load --from-customers`; R4: yuklama o'chirilgach — shu tuman)."""
     c = Customer.__table__.c
     out = {"added": 0, "updated": 0, "kept": 0}
     now = utcnow()
     rows = conn.execute(select(c.stir, c.name, c.oked, c.district_id, c.legal_address, c.address, c.phone, c.director)
-                        .where(c.stir.is_not(None))).all()
+                        .where(c.stir.is_not(None), *([c.district_id == district_id] if district_id else []))).all()
     for r in rows:
         v = values(r)
         if v:

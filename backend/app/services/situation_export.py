@@ -28,6 +28,8 @@ KIND_UZ = {
     "act_act_completed": "Dalolatnoma bilan yakunlandi", "act_contract_started": "Shartnoma boshlandi", "act_contract_request": "Kontragent so'rovi", "act_branch_created": "Yangi filial", "act_site_created": "Yangi bozor nuqtasi", "act_site_moved": "Bozor nuqtasi ko'chirildi",
     "act_contract_saved": "Shartnoma ma'lumotlari saqlandi", "act_contract_signed": "Shartnoma imzolandi",
     "act_contract_imported": "Mavjud shartnoma kiritildi", "act_contract_import": "Excel'dan shartnomalar kiritildi",
+    "act_registry_batch_deleted": "Reestr yuklamasi o'chirildi", "act_registry_moved": "Reestr qatorlari o'z tumaniga ko'chirildi",
+    "act_contract_moved": "Shartnomalar boshqa tumanga ko'chirildi",
     "act_contract_approved": "Shartnoma tasdiqlandi", "act_contract_returned": "Shartnoma qaytarildi",
     "act_tariff_set": "Ta'rif o'zgardi", "act_tariff_lock": "Ta'rif qulfi", "act_payment": "To'lov kiritildi",
     "act_payment_cancelled": "To'lov bekor qilindi", "act_payment_import": "To'lovlar importi",

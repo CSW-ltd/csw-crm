@@ -55,6 +55,7 @@ class District(Base):
     # Printer agentisiz rejim: GPS «Varaqa chiqdi»ni o'zi tasdiqlaydi (agent o'rnatilguncha). Admin o'chiradi.
     print_manual_confirm: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
     tariff_locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())  # manager o'zgartira olmaydi
+    soato: Mapped[str | None] = mapped_column(String(7))  # R4: SOATO boshi (viloyat + tuman, 7 raqam) — reestr qatorlarini yo'naltirish
     region: Mapped[Region] = relationship()
 
 
@@ -490,7 +491,7 @@ class Appeal(TimestampMixin, Base):
     status: Mapped[AppealStatus] = mapped_column(enum_col(AppealStatus), default=AppealStatus.new, index=True)
     district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
     org_name: Mapped[str] = mapped_column(String(200))
-    stir: Mapped[str | None] = mapped_column(String(9))
+    stir: Mapped[str | None] = mapped_column(String(14))  # STIR (9) yoki JSHSHIR (14) — 0060
     address: Mapped[str | None] = mapped_column(String(255))
     activity_type: Mapped[str | None] = mapped_column(String(100))
     caller_name: Mapped[str | None] = mapped_column(String(150))
@@ -1165,6 +1166,10 @@ class RegistryBatch(Base):
     duplicates: Mapped[int] = mapped_column(Integer, default=0)
     removed: Mapped[int] = mapped_column(Integer, default=0)     # replace: faylda yo'q bo'lib o'chirilganlar
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # R4: yuklama o'chirilgan (shu yuklama yozgan qatorlar bazadan olib tashlangan; tarix qoladi)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", name="fk_registry_batches_deleted_by"))
+    deleted_rows: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
