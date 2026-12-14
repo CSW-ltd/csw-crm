@@ -591,7 +591,7 @@ export type StatPeriod3 = "today" | "week" | "month" | "year" | "range";
 export type StatUnit = "cnt" | "pct" | "som" | "day" | "n1" | "km" | "l" | "dur" | "kmh";
 // --- Qamrov KPI (joriy hafta) ---
 export type WeekKpiKey = "mfy" | "time" | "kon" | "msp";
-export interface WeekKpiVals { mfy_pct: number | null; mfy_sticks: number; mfy_passed: number; t_in: number; t_out: number;
+export interface WeekKpiVals { mfy_pct: number | null; mfy_sticks: number; mfy_passed: number; mfy_mahallas?: number; mfy_visited?: number; t_in: number; t_out: number;
   kon_missed: number; kon_plan: number; msp_missed: number; msp_plan: number }
 export interface WeekKpi { from: string; to: string; total: WeekKpiVals; districts: (WeekKpiVals & { district_id: number; name: string })[] }
 export interface StatKpi { key: string; value: number | null; prev: number | null; unit: StatUnit; good_up: boolean }

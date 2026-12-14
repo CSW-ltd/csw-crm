@@ -41,7 +41,7 @@ export function WeekKpis({ district, region }: { district?: number; region?: num
   return <Stack spacing={0.75} id="week-kpis">
     <Typography variant="caption" color="text.secondary">{t("wk_title", { from: dmy(d.from), to: dmy(d.to) })}</Typography>
     <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
-      {card("mfy", t("wk_mfy"), v.mfy_pct == null ? "—" : <Pct v={v.mfy_pct / 100} />, t("wk_mfy_sub", { p: v.mfy_passed, n: v.mfy_sticks }))}
+      {card("mfy", t("wk_mfy"), v.mfy_pct == null ? "—" : <Pct v={v.mfy_pct / 100} />, t("wk_mfy_sub", { p: v.mfy_passed.toLocaleString("ru-RU"), n: v.mfy_sticks.toLocaleString("ru-RU"), v: v.mfy_visited ?? 0, m: v.mfy_mahallas ?? 0 }))}
       {card("time", t("wk_time"), <>{fmt(v.t_in, "dur")} <Box component="span" sx={{ color: "text.secondary", fontWeight: 400 }}>/</Box> {fmt(v.t_out, "dur")}</>,
         t("wk_time_sub"))}
       {card("kon", t("wk_kon"), v.kon_missed, t("wk_missed_sub", { n: v.kon_plan }))}

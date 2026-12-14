@@ -289,3 +289,22 @@ async def test_book_week_kpi(world, client_factory, sessionmaker, monkeypatch):
     assert (await gps.get("/api/v1/gps/book/week-kpi/mfy", params={"district_id": world["districts"]["b"]})).status_code == 403
     assert (await legal.get("/api/v1/gps/book/week-kpi")).status_code == 403
     assert (await admin.get("/api/v1/gps/book/week-kpi/xx", params={"district_id": a})).json()["error"]["code"] == "bad_kpi"
+    # 2026-12-14: maxraj — tumanning barcha faol mahallalari (grafikka biriktirilmagani ham, 0% bilan)
+    import json as _json
+
+    from sqlalchemy import select as _select
+
+    from app.models import Geozone, GpsSource, Mahalla, MahallaGeozone
+    async with sessionmaker() as db:
+        src = (await db.execute(_select(GpsSource).where(GpsSource.district_id == a))).scalars().first()
+        m2 = Mahalla(district_id=a, name="Test MFY-2", name_key="test mfy 2", is_active=True)
+        z = [Geozone(source_id=src.id, ext_resource_id=1, ext_id=9000 + i, kind="line", name=f"s{i}", width_m=30,
+                     coords=_json.dumps([[70.0, 40.0], [70.001, 40.001]]), min_lat=40, max_lat=40.001, min_lng=70, max_lng=70.001,
+                     hash=f"x{i}", is_active=True) for i in range(2)]
+        db.add_all([m2, *z]); await db.flush()
+        db.add_all([MahallaGeozone(mahalla_id=m2.id, geozone_id=g.id, role="stick") for g in z])
+        await db.commit()
+    t2 = (await admin.get("/api/v1/gps/book/week-kpi", params={"district_id": a})).json()["total"]
+    assert (t2["mfy_sticks"], t2["mfy_passed"], t2["mfy_pct"], t2["mfy_mahallas"], t2["mfy_visited"]) == (4, 2, 50.0, 2, 1)
+    m = (await admin.get("/api/v1/gps/book/week-kpi/mfy", params={"district_id": a})).json()["rows"]
+    assert [(x["name"], x["pct"], x["visited"]) for x in m] == [("Test MFY-2", 0.0, False), ("Test MFY-1", 100.0, True)]

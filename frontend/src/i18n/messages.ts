@@ -2632,7 +2632,7 @@ export const MESSAGES = {
   bk_m_wk_sum: ["{n} ta MFY", "{n} МФЙ", "{n} MFY"],
   wk_title: ["Qamrov KPI — joriy hafta ({from}–{to}), davr tanlovidan mustaqil · karta bosilsa — jadval", "KPI охвата — текущая неделя ({from}–{to}), не зависит от периода · нажмите карту — таблица", "Coverage KPIs — current week ({from}–{to}), independent of period · click a card for the table"],
   wk_mfy: ["MFY qamrovi (joriy hafta)", "Охват МФЙ (текущая неделя)", "MFY coverage (this week)"],
-  wk_mfy_sub: ["{p} / {n} tayoqcha o'tilgan", "пройдено {p} / {n} палочек", "{p} / {n} sticks passed"],
+  wk_mfy_sub: ["{p} / {n} tayoqcha · {v} / {m} mahallaga borildi (dushanbadan)", "пройдено {p} / {n} палочек · {v} / {m} МФЙ (с понедельника)", "{p} / {n} sticks · {v} / {m} MFY visited (since Monday)"],
   wk_time: ["Biriktirilgan mahalla: ichida / tashqarida", "Закреплённая махалля: внутри / вне", "Assigned mahalla: inside / outside"],
   wk_time_sub: ["soat:daqiqa, grafik bo'yicha mahalla biriktirilgan kunlar", "ч:мин, дни с закреплённой махаллёй по графику", "h:mm, days with an assigned mahalla in the schedule"],
   wk_kon: ["Borilmagan konteynerlar", "Непосещённые контейнеры", "Unvisited containers"],

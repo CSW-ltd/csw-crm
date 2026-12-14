@@ -1,6 +1,6 @@
 """Qamrov KPI (foydalanuvchi ro'yxati, 2026-12-09) — doim JORIY HAFTA (dushanba → bugun), davr tanlovi ta'sir qilmaydi.
 
-1. mfy  — joriy hafta MFY qamrovi % (agent haftalik varag'i «Жами» qatori: o'tilgan / jami tayoqcha) → mahallalar.
+1. mfy  — joriy hafta MFY qamrovi %: hafta boshidan o'tilgan tayoqchalar / tumanning barcha faol mahallalari tayoqchalari → mahallalar.
 2. time — grafikda mahalla biriktirilgan (jismoniy) kunlari mashinalarning biriktirilgan mahalla ichida / tashqarida vaqti
           (agent «Соатлик» «Ичида / Ташқарида», coverage_vehicles) → mashinalar.
 3. kon / msp — hafta davomida grafikda rejaga qo'yilgan, lekin birorta ham xizmat (≥ visit_min_s) bo'lmagan obyektlar → joylashuv bilan."""
@@ -28,15 +28,20 @@ def window() -> tuple[date, date]:
 
 
 async def _mfy(db: AsyncSession, did: int, d0: date, d1: date) -> list[dict]:
+    """Tumanning BARCHA faol mahallalari (tayoqchasi bor): hafta boshidan bugungacha o'tilgan tayoqchalar (2026-12-14 — maxraj
+    faqat grafikdagi mahallalar emas, butun tuman). Grafikka biriktirilmagan / borilmagan mahalla — 0, visited=False."""
+    from app.services.gps.coverage_view import _sticks
     from app.services.stats_cov import _week_vals, _weeks
-    names = {m.id: m.name for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == did))).scalars()}
+    names = {m.id: m.name for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == did,
+                                                                         Mahalla.is_active.is_(True)))).scalars()}
+    sticks = {mid: g for mid, g in (await _sticks(db, did)).items() if mid in names and g}
+    week = {mid: a for (mid, ws), a in (await _weeks(db, did, d0, d1 + timedelta(days=1))).items() if ws == d0}
     out = []
-    for (mid, ws), a in (await _weeks(db, did, d0, d1 + timedelta(days=1))).items():
-        if ws != d0:
-            continue
-        v = _week_vals(a)
-        out.append({"id": mid, "name": names.get(mid, f"#{mid}"), "sticks": v["sticks"], "passed": v["passed"], "left": v["left"],
-                    "pct": round(100 * v["passed"] / v["sticks"], 1) if v["sticks"] else None})
+    for mid, g in sticks.items():
+        a = week.get(mid)
+        v = _week_vals(a | {"jami": g}) if a else {"sticks": len(g), "passed": 0, "left": len(g)}
+        out.append({"id": mid, "name": names[mid], "sticks": v["sticks"], "passed": v["passed"], "left": v["left"],
+                    "visited": bool(a), "pct": round(100 * v["passed"] / v["sticks"], 1) if v["sticks"] else None})
     return sorted(out, key=lambda r: (r["pct"] is None, r["pct"] or 0, r["name"]))
 
 
@@ -100,6 +105,7 @@ async def summary(db: AsyncSession, did: int, d0: date, d1: date) -> dict:
     kon, kon_plan = await _missed(db, did, d0, d1, "kon")
     msp, msp_plan = await _missed(db, did, d0, d1, "msp")
     return {"mfy_sticks": sticks, "mfy_passed": passed, "mfy_pct": round(100 * passed / sticks, 1) if sticks else None,
+            "mfy_mahallas": len(m), "mfy_visited": sum(1 for r in m if r["passed"]),
             "t_in": sum(r["inside"] for r in t), "t_out": sum(r["outside"] for r in t),
             "kon_missed": len(kon), "kon_plan": kon_plan, "msp_missed": len(msp), "msp_plan": msp_plan}
 
@@ -107,7 +113,7 @@ async def summary(db: AsyncSession, did: int, d0: date, d1: date) -> dict:
 def total(rows: list[dict]) -> dict:
     s = defaultdict(int)
     for r in rows:
-        for k in ("mfy_sticks", "mfy_passed", "t_in", "t_out", "kon_missed", "kon_plan", "msp_missed", "msp_plan"):
+        for k in ("mfy_sticks", "mfy_passed", "mfy_mahallas", "mfy_visited", "t_in", "t_out", "kon_missed", "kon_plan", "msp_missed", "msp_plan"):
             s[k] += r[k] or 0
     return dict(s) | {"mfy_pct": round(100 * s["mfy_passed"] / s["mfy_sticks"], 1) if s["mfy_sticks"] else None}
 
