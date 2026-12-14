@@ -16,7 +16,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.gps import (alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, tex_kpi, texnika_view, today_view,
-                              vehicles_view, visits_view)
+                              recalc, repairs, vehicles_view, visits_view)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -153,10 +153,17 @@ class DayOffIn(BaseModel):
     reason: str = Field("", max_length=200)
 
 
+class RepairIn(BaseModel):
+    vehicle_id: int
+    reason: str = Field("", max_length=1000)
+
+
 class ScheduleIn(BaseModel):
     rows: list[ScheduleRowIn] = Field(max_length=200)
     off: list[DayOffIn] | None = Field(None, max_length=200)  # W3a «Chiqmaydi»; None — eski ro'yxat saqlanadi
     reason: str | None = Field(None, max_length=1000)  # G1: saqlangan bugungi / o'tgan kunni o'zgartirish izohi
+    repairs: list[RepairIn] | None = Field(None, max_length=200)  # G2: kunning «Nosoz» ro'yxati; None — o'zgarmaydi
+    repair_close: list[RepairIn] | None = Field(None, max_length=200)  # G2: nosozdan chiqarilganlar izohi
 
 
 @router.get("/schedule")
@@ -175,6 +182,9 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
             "can_edit": user.role == Role.gps and not closed_reason, "closed_reason": closed_reason,  # R2b: rahbar yopgan bo'lsa
             "locked": await schedule.is_locked(db, d, day), "changes": await schedule.changes(db, d, day),
             "off": [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await schedule.day_off(db, d, day)],
+            "repairs": [repairs.out(r) for r in (await repairs.active(db, d, day)).values()],  # G2 «Nosoz»
+            "too_old": repairs.too_old(day) and not await repairs.unlocked(db, d, day), "window_days": repairs.WINDOW_DAYS,
+            "can_unlock": user.role == Role.admin,
             "facts": {str(k): v for k, v in (await grafik.facts(db, d, day)).items()},
             "mahallas": [{"id": i, "name": n} for i, n in names.items()],
             "mahalla_groups": [mahalla_groups.out(g, names) for g in await mahalla_groups.list_(db, d)],
@@ -189,7 +199,9 @@ async def put_schedule(body: ScheduleIn, day: date | None = None, district_id: i
                        db: AsyncSession = DB) -> list[dict]:
     d = _district(user, district_id)
     rows = await schedule.save_day(db, user, d, day or schedule.today(), [r.model_dump() for r in body.rows],
-                                   None if body.off is None else [o.model_dump() for o in body.off], body.reason)
+                                   None if body.off is None else [o.model_dump() for o in body.off], body.reason,
+                                   None if body.repairs is None else [o.model_dump() for o in body.repairs],
+                                   [o.model_dump() for o in body.repair_close or []])
     names = await schedule.mahalla_map(db, d)
     return [schedule.row_out(r, names) for r in rows]
 
@@ -209,6 +221,27 @@ async def schedule_week(from_: date = Query(..., alias="from"), district_id: int
     """W3a: Grafik hafta lentasi (Du–Ya) — jadval / «Chiqmaydi» soni, kunlik MFY qamrovi %."""
     d = _district(user, district_id)
     return await grafik.week(db, d, from_ - timedelta(days=from_.weekday()))
+
+
+Admin = Depends(require_roles(Role.admin))
+
+
+@router.post("/schedule/unlock")
+async def schedule_unlock(day: date, district_id: int | None = Query(None), user: User = Admin, db: AsyncSession = DB) -> dict:
+    """G2: 15 kundan eski kun grafigini GPS xodimiga ochish (faqat admin)."""
+    await repairs.unlock(db, user, _district(user, district_id), day)
+    return {"ok": True}
+
+
+@router.get("/schedule/recalc")
+async def schedule_recalc_state(district_id: int | None = Query(None), user: User = Book, db: AsyncSession = DB) -> dict:
+    """G2: «15 kunni qayta hisoblash» — qayta hisoblanadigan kunlar va oxirgi navbat holati."""
+    return await recalc.state(db, _district(user, district_id))
+
+
+@router.post("/schedule/recalc")
+async def schedule_recalc(district_id: int | None = Query(None), user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await recalc.enqueue(db, user, _district(user, district_id))
 
 
 class UnmatchedLinkIn(BaseModel):

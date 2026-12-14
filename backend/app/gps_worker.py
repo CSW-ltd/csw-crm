@@ -156,6 +156,39 @@ async def texnika_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) ->
         await runner.poller.close()
 
 
+async def recalc_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
+    """G2: «15 kunni qayta hisoblash» navbati (har 30 s tekshiradi) va soatda bir marta — to'ldirilmagan grafik ogohlantirishi."""
+    from app.gps import recalc
+    from app.services.gps import repairs
+    runners = {"coverage": coverage.Runner(live.LivePoller()), "texnika": texnika.Runner(live.LivePoller()),
+               "visits": visits.Runner(live.LivePoller())}
+    last_missed = 0.0
+    try:
+        await recalc.reset_running(sessionmaker)
+        while not stop.is_set():
+            try:
+                n = await recalc.tick(sessionmaker, runners)
+                if n:
+                    log.info("qayta hisoblash: %s kun", n)
+            except Exception:
+                log.exception("qayta hisoblash xatosi")
+            if asyncio.get_running_loop().time() - last_missed >= 3600:
+                last_missed = asyncio.get_running_loop().time()
+                try:
+                    async with sessionmaker() as db:
+                        if m := await repairs.check_missed(db):
+                            log.info("to'ldirilmagan grafik: %s kun", m)
+                except Exception:
+                    log.exception("to'ldirilmagan grafik tekshiruvi xatosi")
+            try:
+                await asyncio.wait_for(stop.wait(), 30)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        for r in runners.values():
+            await r.poller.close()
+
+
 async def visits_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
     """МСП/konteyner tashriflari (H3): har 5 daqiqada tekshiradi, SmartGPS'dan esa har 30 daqiqada (agent msp_qamrov.py)."""
     runner = visits.Runner(live.LivePoller())
@@ -203,6 +236,7 @@ async def main() -> None:
     cov_task = asyncio.create_task(coverage_loop(SessionLocal, stop))
     tex_task = asyncio.create_task(texnika_loop(SessionLocal, stop))
     vis_task = asyncio.create_task(visits_loop(SessionLocal, stop))
+    rec_task = asyncio.create_task(recalc_loop(SessionLocal, stop))
     while not stop.is_set():
         try:
             await tick(SessionLocal)
@@ -212,7 +246,7 @@ async def main() -> None:
             await asyncio.wait_for(stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
-    await asyncio.gather(live_task, cov_task, tex_task, vis_task, return_exceptions=True)
+    await asyncio.gather(live_task, cov_task, tex_task, vis_task, rec_task, return_exceptions=True)
     # Baza ulanishlari sikl yopilishidan OLDIN yopiladi — aks holda to'xtashda «Event loop is closed» traceback chiqadi
     from app.db.session import engine
     await engine.dispose()

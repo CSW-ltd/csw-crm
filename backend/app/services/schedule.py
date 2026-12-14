@@ -173,7 +173,8 @@ def resolve_text(names: dict[int, str], text: str | None) -> tuple[list[int], st
 
 
 async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: date, rows: list[dict],
-                   off: list[dict] | None = None, change_reason: str | None = None) -> list[WorkSchedule]:
+                   off: list[dict] | None = None, change_reason: str | None = None,
+                   repairs: list[dict] | None = None, repair_close: list[dict] | None = None) -> list[WorkSchedule]:
     """Kunning jadvalini to'liq almashtiradi. Har mashina va har haydovchi kuniga bir marta.
     Qator: mahalla_ids (faqat jismoniy xizmatda, shu tumanning faol mahallalari) va mahallas (izoh). Tashqi integratsiya
     faqat matn yuborsa (mahalla_ids yo'q) — matn mahallalarga moslanadi, topilmagani izohda qoladi.
@@ -182,8 +183,23 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
     off (W3a Grafik) — «Chiqmaydi» mashinalar [{vehicle_id, reason}]; berilsa kunning ro'yxati to'liq almashtiriladi,
     berilmasa (ТЕХ СВОДКА, tashqi integratsiya) — ishga qo'yilgan mashina ro'yxatdan chiqadi, qolgani saqlanadi.
     G1: bugungi / o'tgan kunning saqlangan grafigi o'zgarsa — change_reason majburiy (xodim uchun; tashqi integratsiya — izohsiz),
-    o'zgarish schedule_changes'ga yoziladi, Vaziyat paneli (schedule_changed) va manager / GPS rahbari / admin'ga bildirishnoma."""
+    o'zgarish schedule_changes'ga yoziladi, Vaziyat paneli (schedule_changed) va manager / GPS rahbari / admin'ga bildirishnoma.
+    G2: repairs — kunning «Nosoz» ro'yxati [{vehicle_id, reason}] (berilsa; yangisi — izoh ≥10, chiqqani — repair_close izohi ≥10);
+    nosoz mashina ishga / «Chiqmaydi»ga qo'yilmaydi. Berilmasa (ТЕХ СВОДКА, nusxa, tashqi integratsiya) — nosoz mashinalar
+    qatorlari tashlanadi. Xodim (actor) 15 kundan eski kunni faqat admin ochgan bo'lsa o'zgartiradi."""
+    from app.services.gps import repairs as rp
+    if actor is not None and not await rp.editable(db, district_id, day):
+        raise invalid("schedule_too_old", f"{rp.WINDOW_DAYS} kundan eski grafik — admin ochishi kerak")
     vehicles = {v.id: v for v in (await db.execute(select(Vehicle).where(Vehicle.district_id == district_id))).scalars()}
+    broken = set((await rp.active(db, district_id, day)) if repairs is None else (o["vehicle_id"] for o in repairs))
+    if repairs is None:
+        rows = [r for r in rows if r["vehicle_id"] not in broken]
+        off = None if off is None else [o for o in off if o["vehicle_id"] not in broken]
+    else:
+        for r in [*rows, *(off or [])]:
+            if r["vehicle_id"] in broken:
+                v = vehicles.get(r["vehicle_id"])
+                raise conflict("vehicle_in_repair", f"{v.plate if v else r['vehicle_id']}: nosoz — avval «Nosozdan chiqarish»")
     drivers = {u.id: u for u in (await db.execute(select(User).where(User.role == Role.driver, User.district_id == district_id))).scalars()}
     seen_v, seen_d = set(), set()
     for r in rows:
@@ -273,6 +289,8 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
                             object_rows=[WorkScheduleObject(object_id=i) for i in oids]))
     if summary:
         await _record_change(db, actor, district_id, day, (change_reason or "").strip() or "tashqi integratsiya", summary)
+    if repairs is not None:
+        await rp.notify(db, actor, district_id, day, await rp.apply(db, actor, district_id, day, repairs, repair_close or [], vehicles))
     await situation.commit(db)
     await notifications.publish(db)
     return await day_rows(db, district_id, day)

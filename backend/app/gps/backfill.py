@@ -60,6 +60,12 @@ async def run(sessionmaker: async_sessionmaker, district: int | None = None, d_f
     """Qaytaradi: [{district_id, day, coverage, texnika, visits}] — har bo'lim: "ok" / "skip" (yakunlangan) / "xato: ..."."""
     today = coverage.local_now(utcnow()).date()
     jobs = await plan(sessionmaker, district, d_from, d_to, today)
+    return await run_jobs(sessionmaker, jobs, PARTS if force else (), only, runners)
+
+
+async def run_jobs(sessionmaker: async_sessionmaker, jobs: dict[int, list[date]], forced: tuple[str, ...] = (),
+                   only: tuple[str, ...] = PARTS, runners: dict | None = None) -> list[dict]:
+    """{tuman: [kun]} — eskidan yangiga; `forced` bo'limlari yakunlangan bo'lsa ham qayta hisoblanadi (G2 navbati ham shu)."""
     own = runners is None
     runners = runners or {"coverage": coverage.Runner(live.LivePoller()), "texnika": texnika.Runner(live.LivePoller()),
                           "visits": visits.Runner(live.LivePoller())}
@@ -67,14 +73,14 @@ async def run(sessionmaker: async_sessionmaker, district: int | None = None, d_f
     try:
         for did, days in jobs.items():
             log.info("tuman %s: %s kun", did, len(days))
-            for day in days:
+            for day in sorted(days):
                 res = {"district_id": did, "day": day.isoformat()}
                 for part in PARTS:
                     if part not in only:
                         continue
                     async with sessionmaker() as db:
                         try:
-                            if not force and await _done(db, part, did, day):
+                            if part not in forced and await _done(db, part, did, day):
                                 res[part] = "skip"
                                 continue
                             r = await runners[part].run_day(db, did, day, utcnow())

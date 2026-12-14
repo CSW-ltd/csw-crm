@@ -282,11 +282,18 @@ export interface ScheduleDay { day: string; district_id: number; rows: ScheduleR
   /** W3a Grafik: tahrir — faqat GPS xodimi; «Chiqmaydi» (sabab bilan); «Kecha fakt» — mashina id → kechagi ko'rsatkich */
   can_edit?: boolean; closed_reason?: string | null; off?: DayOff[]; facts?: Record<string, ScheduleFact>;
   /** G1: bugungi / o'tgan kun saqlangan — o'zgarish izoh bilan; shu kun o'zgarishlari tarixi */
-  locked?: boolean; changes?: ScheduleChangeItem[] }
+  locked?: boolean; changes?: ScheduleChangeItem[];
+  /** G2: «Nosoz» (davom etadi), 15 kundan eski kun — faqat ko'rish (admin ochadi) */
+  repairs?: RepairItem[]; too_old?: boolean; window_days?: number; can_unlock?: boolean }
+export interface RepairItem { vehicle_id: number; from_day: string; reason: string }
+export interface RecalcState { candidates: string[]; window_days: number;
+  job: { id: number; status: "queued" | "running" | "done" | "error"; days: string[]; created_at: string; finished_at: string | null;
+    result: { days: number; errors: number } | null } | null }
 export interface ScheduleChangeItem { at: string; by: string; reason: string; summary: string }
 export interface DayOff { vehicle_id: number; reason: string }
 export interface ScheduleFact { service: Service; mfy: number | null; obj: [number, number] | null; req: number | null; gps: boolean | null }
-export interface ScheduleWeekDay { day: string; rows: number; off: number; pct: number | null; today: boolean }
+export interface ScheduleWeekDay { day: string; rows: number; off: number; pct: number | null; today: boolean;
+  repair?: number; old?: boolean; missed?: boolean }
 export interface VehicleOption { vehicle_id: number; plate: string; model: string | null; service: Service | null; driver_id: number | null;
   driver_name: string | null; distance_m: number | null; position_at: string | null; position_source: string | null; available: boolean }
 
@@ -706,7 +713,9 @@ export interface TexValues { boshi?: number | null; oxiri?: number | null; umumi
 export interface TexRow { vehicle_id: number; plate: string; model: string | null; computed: boolean; went: boolean; has_gps: boolean | null;
   error: string | null; driver: string | null; mahallas: string[]; service: Service | null; task?: string | null;
   shift: { start: string | null; end: string | null; open: boolean } | null; v: TexValues; trip: { time: number; km: number; fuel: number } | null;
-  idle: { since: string | null; days: number | null; unknown: boolean; manual: boolean } | null }
+  idle: { since: string | null; days: number | null; unknown: boolean; manual: boolean } | null;
+  /** G2: grafikda holati yo'q, lekin yurgan (unplanned — qizil «!»); nosoz / «Chiqmaydi» bo'lib yurgan — to'q sariq */
+  repair?: boolean; flag?: "unplanned" | "repair_went" | "off_went" | null }
 export interface TexReport { day: string; district_id: number; rows: TexRow[]; final: boolean; computed_at: string | null;
   timeline: { vehicle_id: number; plate: string; segs: [number, number, "mv" | "st"][] }[];
   kpi: { out: number; all: number; idle: number; idle_max: number; km: number; fuel: number; poligon: number; stop10: number; stop10_s: number; speed: number } }

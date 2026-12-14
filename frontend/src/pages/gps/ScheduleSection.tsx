@@ -12,12 +12,13 @@ import GroupsIcon from "@mui/icons-material/Workspaces";
 import SearchIcon from "@mui/icons-material/Search";
 import UploadIcon from "@mui/icons-material/UploadFile";
 import FullIcon from "@mui/icons-material/OpenInFull";
+import RecalcIcon from "@mui/icons-material/Autorenew";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { GpsObjectKind, MahallaGroup, MapLayers, ScheduleDay, ScheduleFact, ScheduleRow, ScheduleWeekDay, Service, SvodkaPreview } from "@/types";
+import type { GpsObjectKind, MahallaGroup, MapLayers, RecalcState, ScheduleDay, ScheduleFact, ScheduleRow, ScheduleWeekDay, Service, SvodkaPreview } from "@/types";
 
 const localDay = (offset = 0, from?: string) => {
   const base = from ? Date.parse(from + "T12:00:00Z") : Date.now() + 5 * 3600_000;
@@ -26,11 +27,15 @@ const localDay = (offset = 0, from?: string) => {
 const dmy = (iso: string) => iso.split("-").reverse().join(".");
 
 /** Qator holati: jismoniy (mahallalar bilan) / yuridik (korxonalar) / chiqmaydi (sabab bilan, W3a) / belgilanmagan. */
-type Mode = Service | "off" | "none";
+type Mode = Service | "off" | "repair" | "none";
+/** G2: wasRepair — kun ochilganda nosoz edi (repairFrom dan); closeReason — «Nosozdan chiqarish» izohi. */
 interface Line { vehicle_id: number; plate: string; driver_id: number | null; mode: Mode; mahalla_ids: number[]; object_ids: number[];
-  note: string | null; reason: string; driver_text?: string | null; task?: string | null }
+  note: string | null; reason: string; driver_text?: string | null; task?: string | null;
+  wasRepair?: boolean; repairFrom?: string; closeReason?: string }
+const REASON_MIN = 10;
 const sorted = (a: number[]) => [...a].sort((x, y) => x - y);
-const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, sorted(l.mahalla_ids), sorted(l.object_ids), l.note, l.mode === "off" ? l.reason : ""]);
+const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, sorted(l.mahalla_ids), sorted(l.object_ids), l.note,
+  l.mode === "off" || (l.mode === "repair" && !l.wasRepair) ? l.reason : "", l.wasRepair && l.mode !== "repair" ? l.closeReason : ""]);
 const working = (l: Line) => l.mode === "individual" || l.mode === "legal";
 const WD = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"];
 const monday = (iso: string) => { const d = new Date(iso + "T12:00:00Z"); return localDay(-((d.getUTCDay() + 6) % 7), iso); };
@@ -41,20 +46,24 @@ const MANY = 6;
 function toLines(d: ScheduleDay): Line[] {
   const by = new Map(d.rows.map((r) => [r.vehicle_id, r]));
   const off = new Map((d.off ?? []).map((o) => [o.vehicle_id, o.reason]));
+  const rep = new Map((d.repairs ?? []).map((o) => [o.vehicle_id, o]));
   const ids = new Set(d.vehicles.map((v) => v.id));
   const on = d.rows.filter((r) => ids.has(r.vehicle_id)).map((r) => r.vehicle_id);
   const rest = d.vehicles.map((v) => v.id).filter((id) => !by.has(id));
-  const order = [...on, ...rest.filter((id) => off.has(id)), ...rest.filter((id) => !off.has(id))];
+  const order = [...on, ...rest.filter((id) => rep.has(id)), ...rest.filter((id) => !rep.has(id) && off.has(id)),
+    ...rest.filter((id) => !rep.has(id) && !off.has(id))];
   return order.map((id) => {
-    const r = by.get(id), v = d.vehicles.find((x) => x.id === id)!;
-    return { vehicle_id: id, plate: v.plate, driver_id: r?.driver_id ?? null, mode: r ? r.service : off.has(id) ? "off" : "none",
-      mahalla_ids: r?.mahalla_ids ?? [], object_ids: r?.object_ids ?? [], note: r?.mahallas ?? null, reason: off.get(id) ?? "",
-      driver_text: r?.driver_text ?? null, task: r?.task ?? null };
+    const r = by.get(id), v = d.vehicles.find((x) => x.id === id)!, rp = rep.get(id);
+    return { vehicle_id: id, plate: v.plate, driver_id: r?.driver_id ?? null,
+      mode: r ? r.service : rp ? "repair" : off.has(id) ? "off" : "none",
+      mahalla_ids: r?.mahalla_ids ?? [], object_ids: r?.object_ids ?? [], note: r?.mahallas ?? null, reason: rp ? rp.reason : off.get(id) ?? "",
+      driver_text: r?.driver_text ?? null, task: r?.task ?? null, wasRepair: !!rp, repairFrom: rp?.from_day, closeReason: "" };
   });
 }
 
 // mavzu ranglari — yorug' va qorong'i mavzuda ham o'qiladi
-const MODE_COLOR: Record<Mode, string> = { individual: "success.main", legal: "info.main", off: "text.secondary", none: "text.disabled" };
+const MODE_COLOR: Record<Mode, string> = { individual: "success.main", legal: "info.main", off: "text.secondary", repair: "warning.main",
+  none: "text.disabled" };
 const KIND_COLOR: Record<GpsObjectKind, "error" | "warning"> = { msp: "error", kon: "warning" };
 
 /** Chapda qotirilgan ustunlar (T/r, Davlat raqami): jadval yonga surilsa ham mashina raqami ko'rinadi. */
@@ -120,13 +129,17 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const unassigned = mahallas.filter((m) => !owners.has(m.id));
   const freeList = (k: GpsObjectKind) => objects.filter((o) => o.kind === k && !objOwners.has(o.id));
   const freeObj = (k: GpsObjectKind) => freeList(k).length;
-  const ro = !data?.can_edit;  // W3a: admin / manager — faqat ko'radi
+  const ro = !data?.can_edit || !!data?.too_old;  // W3a: admin / manager — faqat ko'radi; G2: 15 kundan eski — admin ochmaguncha
   const conflicts = useMemo(() => {
     const drv = new Map<number, string[]>();
     lines.filter((l) => working(l) && l.driver_id).forEach((l) => drv.set(l.driver_id!, [...(drv.get(l.driver_id!) ?? []), l.plate]));
     const errs = [...drv].filter(([, ps]) => ps.length > 1).map(([id, ps]) =>
       t("gr_c_driver", { name: (data?.drivers ?? []).find((d) => d.id === id)?.full_name ?? `#${id}`, plates: ps.join(", ") }));
     lines.filter((l) => l.mode === "off" && !l.reason.trim()).forEach((l) => errs.push(t("gr_c_reason", { plate: l.plate })));
+    lines.filter((l) => l.mode === "repair" && !l.wasRepair && l.reason.trim().length < REASON_MIN)
+      .forEach((l) => errs.push(t("gr_c_repair", { plate: l.plate })));
+    lines.filter((l) => l.wasRepair && l.mode !== "repair" && (l.closeReason ?? "").trim().length < REASON_MIN)
+      .forEach((l) => errs.push(t("gr_c_repair_close", { plate: l.plate })));
     const infos = [...owners].filter(([, ps]) => ps.length > 1).map(([id, ps]) => t("gr_c_mfy", { name: mName.get(id) ?? `#${id}`, plates: ps.join(", ") }));
     return { errs, infos };
   }, [lines, owners, mName, data, t]);
@@ -136,18 +149,23 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const nChanged = lines.filter(changed).length;
   const set = (vid: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.vehicle_id === vid ? { ...l, ...patch } : l)));
   const setMode = (vid: number, mode: Mode) => set(vid, mode === "individual" ? { mode }
-    : mode === "legal" ? { mode, mahalla_ids: [] } : { mode, mahalla_ids: [], object_ids: [], driver_id: null });
+    : mode === "legal" ? { mode, mahalla_ids: [] } : { mode, mahalla_ids: [], object_ids: [], driver_id: null,
+      ...(mode === "repair" ? { reason: lines.find((l) => l.vehicle_id === vid)?.wasRepair
+        ? (data?.repairs ?? []).find((r) => r.vehicle_id === vid)?.reason ?? "" : "" } : {}) });
   const drivers = data?.drivers ?? [];
   const phone = (id: number | null) => drivers.find((d) => d.id === id)?.phone ?? null;
 
   const save = async (reason?: string) => {
-    if (data?.locked && reason === undefined) { setWhy(""); return; }  // G1: avval izoh
+    const core = lines.some((l) => changed(l) && l.mode !== "repair" && !l.wasRepair);  // G2: faqat «Nosoz» o'zgarsa — o'z izohi yetarli
+    if (data?.locked && core && reason === undefined) { setWhy(""); return; }  // G1: avval izoh
     setBusy(true);
     try {
       const rows: ScheduleRow[] = lines.filter(working).map((l) => ({ vehicle_id: l.vehicle_id, driver_id: l.driver_id,
         service: l.mode as Service, mahalla_ids: l.mode === "individual" ? l.mahalla_ids : [], object_ids: l.object_ids, mahallas: l.note }));
       const off = lines.filter((l) => l.mode === "off").map((l) => ({ vehicle_id: l.vehicle_id, reason: l.reason }));
-      await gpsApi.saveSchedule(rows, day, district, off, reason);
+      const repairs = lines.filter((l) => l.mode === "repair").map((l) => ({ vehicle_id: l.vehicle_id, reason: l.reason }));
+      const closes = lines.filter((l) => l.wasRepair && l.mode !== "repair").map((l) => ({ vehicle_id: l.vehicle_id, reason: l.closeReason ?? "" }));
+      await gpsApi.saveSchedule(rows, day, district, off, reason, repairs, closes);
       setWhy(null); await load(); setWeekKey((k) => k + 1); toast(t("saved"));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
@@ -160,7 +178,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
       const prev = new Map(toLines(y).map((l) => [l.vehicle_id, l]));
       const ok = new Set(mahallas.map((m) => m.id));
       setLines((ls) => ls.map((l) => { const p = prev.get(l.vehicle_id);
-        return p ? { ...l, driver_id: p.driver_id, mode: p.mode, mahalla_ids: p.mahalla_ids.filter((id) => ok.has(id)),
+        return p && p.mode !== "repair" && l.mode !== "repair" ? { ...l, driver_id: p.driver_id, mode: p.mode, mahalla_ids: p.mahalla_ids.filter((id) => ok.has(id)),
           object_ids: p.object_ids.filter((id) => oById.has(id)), note: p.note, reason: p.reason } : l; }));
       toast(t("sch_copied_unsaved", { d: dmy(localDay(-1, day)) }));
     } catch (e) { fail(e); } finally { setBusy(false); }
@@ -168,6 +186,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
 
   const status = (l: Line) => l.mode === "none" ? { label: t("gr_st_none"), color: MODE_COLOR.none }
     : l.mode === "off" ? { label: t("sch_st_off"), color: MODE_COLOR.off }
+    : l.mode === "repair" ? { label: t("gr_st_repair"), color: MODE_COLOR.repair }
     : l.mode === "legal" ? { label: t("sch_st_legal"), color: MODE_COLOR.legal }
     : l.mahalla_ids.length ? { label: t("sch_st_assigned"), color: MODE_COLOR.individual } : { label: t("sch_st_unassigned"), color: "error.main" };
   const popLine = lines.find((l) => l.vehicle_id === pop?.vid) ?? null;
@@ -276,6 +295,10 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         {kpi(t("gr_k_conf"), String(conflicts.errs.length), conflicts.errs.length > 0)}
       </Stack>}
       {!ro && data?.locked && <Alert severity="warning" sx={{ mb: 1.5 }} id="grafik-locked">{t("gr_locked")}</Alert>}
+      {data?.too_old && <Alert severity="info" sx={{ mb: 1.5 }} id="grafik-too-old" action={data.can_unlock ? <Button size="small" color="inherit"
+        id="grafik-unlock" onClick={() => gpsApi.scheduleUnlock(day, district).then(() => { toast(t("gr_unlocked")); load(); }).catch(fail)}>
+        {t("gr_unlock")}</Button> : undefined}>{t("gr_too_old", { n: data.window_days ?? 15 })}</Alert>}
+      {data?.can_edit && <RecalcBox district={district} refresh={weekKey} />}
       {!ro && <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_e1")}</Typography>}
       {data && mahallas.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>{t("sch_no_mahalla_list")}</Alert>}
       {data && objects.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }} data-no-objects>{t("sch_no_objects")}</Alert>}
@@ -314,11 +337,21 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                         <MenuItem value="individual">{t("sch_mode_individual")}</MenuItem>
                         <MenuItem value="legal">{t("sch_mode_legal")}</MenuItem>
                         <MenuItem value="off">{t("sch_mode_off")}</MenuItem>
+                        <MenuItem value="repair" data-mode-repair>{t("gr_st_repair")}</MenuItem>
                         <MenuItem value="none">{t("gr_st_none")}</MenuItem>
                       </Select>
                       {l.mode === "off" && <TextField size="small" fullWidth placeholder={t("gr_reason")} value={l.reason} disabled={ro}
                         onChange={(e) => set(l.vehicle_id, { reason: e.target.value })} inputProps={{ maxLength: 200, "data-reason": l.plate }}
                         error={!l.reason.trim()} sx={{ mt: 0.5 }} />}
+                      {l.mode === "repair" && (l.wasRepair
+                        ? <Typography variant="caption" color="warning.main" component="div" sx={{ mt: 0.5 }} data-repair-since={l.plate}>
+                          {t("gr_repair_since", { d: dmy(l.repairFrom ?? day), reason: l.reason })}</Typography>
+                        : <TextField size="small" fullWidth placeholder={t("gr_repair_reason")} value={l.reason} disabled={ro}
+                          onChange={(e) => set(l.vehicle_id, { reason: e.target.value })} inputProps={{ maxLength: 1000, "data-repair-reason": l.plate }}
+                          error={l.reason.trim().length < REASON_MIN} sx={{ mt: 0.5 }} />)}
+                      {l.wasRepair && l.mode !== "repair" && <TextField size="small" fullWidth placeholder={t("gr_repair_close")} value={l.closeReason ?? ""}
+                        disabled={ro} onChange={(e) => set(l.vehicle_id, { closeReason: e.target.value })}
+                        inputProps={{ maxLength: 1000, "data-repair-close": l.plate }} error={(l.closeReason ?? "").trim().length < REASON_MIN} sx={{ mt: 0.5 }} />}
                     </TableCell>
                     <TableCell>
                       <Select size="small" fullWidth displayEmpty value={l.driver_id ?? ""} disabled={ro || !working(l)}
@@ -477,6 +510,33 @@ function FactCell({ f }: { f?: ScheduleFact }) {
   return <Stack spacing={0.25} sx={{ fontSize: 13 }} data-fact>{parts.length ? parts : "—"}</Stack>;
 }
 
+/** G2: «15 kunni qayta hisoblash» — kech to'ldirilgan / o'zgargan grafik kunlari uchun qamrov (worker navbati). */
+function RecalcBox({ district, refresh }: { district: number; refresh: number }) {
+  const { t, tErr } = useI18n();
+  const [st, setSt] = useState<RecalcState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => gpsApi.recalcState(district).then(setSt).catch(() => setSt(null)), [district]);
+  useEffect(() => { load(); }, [load, refresh]);
+  const open = st?.job && (st.job.status === "queued" || st.job.status === "running");
+  useEffect(() => { if (!open) return; const id = window.setInterval(load, 20_000); return () => window.clearInterval(id); }, [open, load]);
+  if (!st) return null;
+  const n = st.candidates.length;
+  const run = async () => {
+    setBusy(true);
+    try { setSt(await gpsApi.recalc(district)); toast(t("gr_recalc_queued")); }
+    catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); } finally { setBusy(false); }
+  };
+  return <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 1.5 }} id="grafik-recalc">
+    <Button variant="outlined" size="small" startIcon={<RecalcIcon />} disabled={busy || !n || !!open} onClick={run} id="grafik-recalc-btn">
+      {t("gr_recalc", { n: st.window_days })}{n ? ` (${t("gr_recalc_days", { n })})` : ""}</Button>
+    {open && <Chip size="small" color="info" icon={<CircularProgress size={12} />} label={t("gr_recalc_running", { n: st.job!.days.length })} />}
+    {st.job?.status === "done" && !open && <Typography variant="caption" color="text.secondary">
+      {t("gr_recalc_done", { n: st.job.result?.days ?? 0, e: st.job.result?.errors ?? 0, at: (st.job.finished_at ?? "").replace("T", " ").slice(0, 16) })}</Typography>}
+    {st.job?.status === "error" && !open && <Typography variant="caption" color="error.main">{t("gr_recalc_error")}</Typography>}
+    {!n && !open && <Typography variant="caption" color="text.secondary">{t("gr_recalc_none")}</Typography>}
+  </Stack>;
+}
+
 /** Hafta lentasi (Du–Ya): saqlangan / bo'sh, «Chiqmaydi» soni, kunlik MFY qamrovi %; bosilgan kun ochiladi. */
 function WeekStrip({ district, day, setDay, refresh }: { district: number; day: string; setDay: (d: string) => void; refresh: number }) {
   const { t } = useI18n();
@@ -485,14 +545,17 @@ function WeekStrip({ district, day, setDay, refresh }: { district: number; day: 
   useEffect(() => { gpsApi.scheduleWeek(w0, district).then(setW).catch(() => setW(null)); }, [w0, district, refresh]);
   return <Stack direction="row" spacing={0.75} alignItems="stretch" id="grafik-week" sx={{ overflowX: "auto", pb: 0.5 }}>
     <IconButton size="small" onClick={() => setDay(localDay(-7, day))} aria-label="prev"><PrevIcon /></IconButton>
-    {(w ?? WD.map((_, i) => ({ day: localDay(i, w0), rows: 0, off: 0, pct: null, today: false }))).map((x, i) => {
+    {(w ?? WD.map((_, i): ScheduleWeekDay => ({ day: localDay(i, w0), rows: 0, off: 0, pct: null, today: false }))).map((x, i) => {
       const on = x.day === day;
-      return <ButtonBase key={x.day} onClick={() => setDay(x.day)} data-wd={x.day} sx={{ display: "block", textAlign: "left", minWidth: 104, px: 1.25, py: 0.75,
-        borderRadius: 1, border: 1, borderColor: on ? "primary.main" : "divider", bgcolor: on ? (th) => alpha(th.palette.primary.main, 0.08) : undefined }}>
+      return <ButtonBase key={x.day} onClick={() => setDay(x.day)} data-wd={x.day} data-missed={x.missed || undefined}
+        sx={{ display: "block", textAlign: "left", minWidth: 104, px: 1.25, py: 0.75, opacity: x.old && !x.missed && !on ? 0.6 : 1,
+        borderRadius: 1, border: 1, borderColor: on ? "primary.main" : "divider", color: x.missed ? "common.white" : undefined,
+        bgcolor: x.missed ? "grey.800" : on ? (th) => alpha(th.palette.primary.main, 0.08) : undefined }}>
         <Typography variant="body2" sx={{ fontWeight: 700 }}>{WD[i]} {dmy(x.day).slice(0, 5)}{x.today && <Box component="span"
           sx={{ ml: 0.5, color: "primary.main", fontWeight: 600, fontSize: 11 }}>· {t("gr_today")}</Box>}</Typography>
-        <Typography variant="caption" color={x.rows ? "success.main" : "text.secondary"} component="div">
-          {x.rows ? `✓ ${t("gr_saved", { n: x.rows })}` : t("gr_empty")}{x.off ? ` · ${t("gr_off_n", { n: x.off })}` : ""}</Typography>
+        <Typography variant="caption" color={x.missed ? "inherit" : x.rows ? "success.main" : "text.secondary"} component="div">
+          {x.missed ? t("gr_missed") : x.rows ? `✓ ${t("gr_saved", { n: x.rows })}` : t("gr_empty")}{x.off ? ` · ${t("gr_off_n", { n: x.off })}` : ""}
+          {x.repair ? ` · ${t("gr_repair_n", { n: x.repair })}` : ""}</Typography>
         {x.pct != null && <Typography variant="caption" sx={{ fontWeight: 700 }} component="div">{x.pct}%</Typography>}
       </ButtonBase>;
     })}

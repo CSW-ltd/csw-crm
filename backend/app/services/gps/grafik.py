@@ -32,10 +32,14 @@ async def week(db: AsyncSession, district_id: int, monday: date, now: datetime |
     computed = {d for (d,) in (await db.execute(select(CoverageDay.day).where(
         CoverageDay.district_id == district_id, CoverageDay.day >= monday, CoverageDay.day < end).distinct())).all()}
     today = schedule.today()
+    from app.services.gps import repairs
+    broken = await repairs.active_days(db, district_id, monday, end)
+    missed = await repairs.missed_days(db, district_id, monday, end, today)
     out = []
     for d in days:
         pct = (await coverage_view.hourly(db, district_id, d, now))["kpi"]["pct"] if d in computed and d <= today else None
-        out.append({"day": d, "rows": rows.get(d, 0), "off": off.get(d, 0), "pct": pct, "today": d == today})
+        out.append({"day": d, "rows": rows.get(d, 0), "off": off.get(d, 0), "pct": pct, "today": d == today,
+                    "repair": len(broken.get(d, ())), "old": repairs.too_old(d, today), "missed": d in missed})
     return out
 
 

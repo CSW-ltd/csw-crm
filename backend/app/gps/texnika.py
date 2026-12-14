@@ -16,7 +16,7 @@ import math
 import re
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.base import utcnow
@@ -400,6 +400,7 @@ class Runner:
     def __init__(self, poller):
         self.poller = poller
         self.ran: dict[tuple[int, date], int] = {}  # (tuman, kun) → oxirgi hisob soati (-1 — yakunlangan)
+        self.tried: set[tuple[int, date]] = set()  # G2: avtomatik to'ldirishda olingan o'tgan kunlar
 
     async def run_day(self, db: AsyncSession, district_id: int, day: date, now: datetime | None = None) -> dict:
         now = now or utcnow()
@@ -516,6 +517,29 @@ async def _stale_day(sessionmaker: async_sessionmaker, district_id: int, today: 
     return next((d for d, rep in rows if '"tezlik_oraliq"' not in (rep or "")), None)
 
 
+CATCHUP_DAYS = 45  # G2: texnika grafikdan mustaqil — shu kun orqagacha hisoblanmagan kunlar avtomatik to'ldiriladi
+
+
+async def _missing_day(sessionmaker: async_sessionmaker, district_id: int, today: date, tried: set) -> date | None:
+    """Hisoblanmagan eng eski o'tgan kun (kecha — oddiy yakunlashda): GPS ulanishi yaratilgandan keyin, oxirgi 45 kun."""
+    async with sessionmaker() as db:
+        made = (await db.execute(select(func.min(GpsSource.created_at)).where(GpsSource.district_id == district_id))).scalar()
+        lo = today - timedelta(days=CATCHUP_DAYS)
+        if made is not None:
+            lo = max(lo, made.date())
+        hi = today - timedelta(days=1)
+        if lo >= hi:
+            return None
+        has = set((await db.execute(select(VehicleDay.day).where(VehicleDay.district_id == district_id, VehicleDay.day >= lo,
+                                                                 VehicleDay.day < hi).distinct())).scalars())
+    d = lo
+    while d < hi:
+        if d not in has and (district_id, d) not in tried:
+            return d
+        d += timedelta(days=1)
+    return None
+
+
 async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime | None = None) -> int:
     """Bugun — soatda bir marta (oyna ichida); kecha — yakun vaqtidan keyin bir marta (final). Qaytaradi: hisoblangan tuman-kunlar."""
     now = now or utcnow()
@@ -546,6 +570,9 @@ async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime |
             jobs.append((today, h))
         if not jobs and (old := await _stale_day(sessionmaker, did, today)) is not None:
             jobs.append((old, runner.ran.get((did, old))))
+        if not jobs and (miss := await _missing_day(sessionmaker, did, today, runner.tried)) is not None:
+            runner.tried.add((did, miss))  # mashinasi yo'q / xato kun qayta-qayta olinmasin
+            jobs.append((miss, -1))
         for day, mark in jobs:
             async with sessionmaker() as db:
                 try:

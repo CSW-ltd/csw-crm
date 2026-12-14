@@ -2,7 +2,7 @@ import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
 import type { CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
-  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus } from "@/types";
+  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus , RecalcState} from "@/types";
 
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
 /** D3b: bozor nuqtalari — ko'rish (legal tanlaydi), yaratish / ko'chirish — GPS */
@@ -32,10 +32,15 @@ export const gpsApi = {
   schedule: (day?: string, district_id?: number) => api.get<ScheduleDay>("/gps/schedule", { params: { day, district_id } }).then((r) => r.data),
   scheduleWeek: (from: string, district_id?: number) =>
     api.get<ScheduleWeekDay[]>("/gps/schedule/week", { params: { from, district_id } }).then((r) => r.data),
-  saveSchedule: (rows: ScheduleRow[], day?: string, district_id?: number, off?: DayOff[], reason?: string) => api.put<ScheduleRow[]>("/gps/schedule", {
+  saveSchedule: (rows: ScheduleRow[], day?: string, district_id?: number, off?: DayOff[], reason?: string,
+    repairs?: DayOff[], repair_close?: DayOff[]) => api.put<ScheduleRow[]>("/gps/schedule", {
     rows: rows.map(({ vehicle_id, driver_id, service, mahallas, mahalla_ids, object_ids }) => ({ vehicle_id, driver_id, service, mahallas,
-      mahalla_ids: service === "individual" ? mahalla_ids : [], object_ids })), off, reason }, { params: { day, district_id } })
+      mahalla_ids: service === "individual" ? mahalla_ids : [], object_ids })), off, reason, repairs, repair_close }, { params: { day, district_id } })
     .then((r) => r.data),
+  // G2: 15 kundan eski kunni ochish (admin), «15 kunni qayta hisoblash»
+  scheduleUnlock: (day: string, district_id?: number) => api.post("/gps/schedule/unlock", null, { params: { day, district_id } }).then((r) => r.data),
+  recalcState: (district_id?: number) => api.get<RecalcState>("/gps/schedule/recalc", { params: { district_id } }).then((r) => r.data),
+  recalc: (district_id?: number) => api.post<RecalcState>("/gps/schedule/recalc", null, { params: { district_id } }).then((r) => r.data),
   // W1: qamrov matritsasi (admin Statistika va dispatch — bir xil)
   bookMatrix: (q: Record<string, string | number | undefined>) => api.get<BookMatrix>("/gps/book/matrix", { params: q }).then((r) => r.data),
   bookWeekKpi: (q: { district_id?: number; region_id?: number }) =>

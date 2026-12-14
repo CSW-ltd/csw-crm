@@ -623,6 +623,61 @@ class VehicleDayOff(Base):
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
+class VehicleRepair(Base):
+    """G2: «Nosoz» — from_day dan to_day gacha (None — hali nosoz); har kun grafikda avtomatik «Nosoz», biriktirib bo'lmaydi.
+    Qo'yish va chiqarish izohi majburiy. to_day < from_day — o'sha kuni bekor qilingan (hech bir kunni qoplamaydi)."""
+    __tablename__ = "vehicle_repairs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    from_day: Mapped[date] = mapped_column(Date)
+    to_day: Mapped[date | None] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String(1000))
+    close_reason: Mapped[str | None] = mapped_column(String(1000))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    closed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    __table_args__ = (Index("ix_vehicle_repairs_vehicle", "vehicle_id", "from_day"), Index("ix_vehicle_repairs_district", "district_id", "from_day"))
+
+
+class ScheduleUnlock(Base):
+    """G2: 15 kundan eski kun grafigini admin GPS xodimiga ochdi."""
+    __tablename__ = "schedule_unlocks"
+    __table_args__ = (UniqueConstraint("district_id", "day", name="uq_schedule_unlocks"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    day: Mapped[date] = mapped_column(Date)
+    by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ScheduleMissed(Base):
+    """G2: ish kuni (GPS bo'yicha mashina chiqqan) grafigi 15 kun ichida to'ldirilmadi — bir marta xabar berilgan."""
+    __tablename__ = "schedule_missed"
+    __table_args__ = (UniqueConstraint("district_id", "day", name="uq_schedule_missed"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    day: Mapped[date] = mapped_column(Date)
+    staff: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GpsRecalcJob(Base):
+    """G2: «15 kunni qayta hisoblash» — GPS xodimi navbatga qo'yadi, gps-worker bajaradi (queued → running → done / error)."""
+    __tablename__ = "gps_recalc_jobs"
+    __table_args__ = (Index("ix_gps_recalc_jobs_status", "status", "id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    days: Mapped[str] = mapped_column(Text)  # JSON ["2026-12-03", ...]
+    status: Mapped[str] = mapped_column(String(10), default="queued", server_default="queued")
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    result: Mapped[str | None] = mapped_column(Text)
+
+
 class ScheduleChange(Base):
     """G1: saqlangan bugungi / o'tgan kun grafigi o'zgartirildi — izoh (majburiy) va avtomatik xulosa; manager, rahbar, admin ogohlantiriladi."""
     __tablename__ = "schedule_changes"
@@ -1220,7 +1275,7 @@ class BusinessType(TimestampMixin, Base):
 __all__ = [
     "Base", "BusinessType", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "ContractTemplate", "DidoxAccount", "ContractTemplateVersion", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "WorkScheduleUnmatched", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehicleDayOff", "ScheduleChange", "RoleJournal", "RoleClosure", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "WorkScheduleUnmatched", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehicleDayOff", "VehicleRepair", "ScheduleUnlock", "ScheduleMissed", "GpsRecalcJob", "ScheduleChange", "RoleJournal", "RoleClosure", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
     "RegistryBatch", "RegistryEntity",
 ]
 

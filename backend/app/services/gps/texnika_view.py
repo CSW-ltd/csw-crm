@@ -66,6 +66,18 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
     drivers = {u.id: u.full_name for u in (await db.execute(select(User).where(
         User.id.in_([s.driver_id for s in sched.values() if s.driver_id] or [-1])))).scalars()}
     idle = await _idle_since(db, [v.id for v in vehicles], day)
+    from app.models import VehicleDayOff
+    from app.services.gps import repairs
+    broken = await repairs.active(db, district_id, day)
+    offs = set((await db.execute(select(VehicleDayOff.vehicle_id).where(VehicleDayOff.district_id == district_id,
+                                                                        VehicleDayOff.day == day))).scalars())
+
+    def flag(vid: int, went: bool) -> str | None:
+        """G2: GPS bo'yicha ishlagan, lekin grafikda holati yo'q — «unplanned» (qizil «!»); nosoz / «Chiqmaydi» bo'lib yurgan —
+        «repair_went» / «off_went» (to'q sariq «!»)."""
+        if not went or vid in sched:
+            return None
+        return "repair_went" if vid in broken else "off_went" if vid in offs else "unplanned"
     out, segs = [], []
     for v in vehicles:
         r, s = rows.get(v.id), sched.get(v.id)
@@ -77,7 +89,8 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
                         "driver": drivers.get(s.driver_id) if s and s.driver_id else (s.driver_text if s else None),
                         "mahallas": [names[i] for i in s.mahalla_ids if i in names] if s else [],
                         "service": s.service if s else None, "task": s.task if s else None,
-                        "shift": None, "shift_ts": (None, None, False), "v": {}, "trip": None, "idle": None})
+                        "shift": None, "shift_ts": (None, None, False), "v": {}, "trip": None, "idle": None,
+                        "repair": v.id in broken, "flag": None})
             continue
         it = None
         if r is not None and not went:
@@ -91,7 +104,8 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
                     "shift": {"start": _clock(r.shift_start, day), "end": None if r.shift_open else _clock(r.shift_end, day),
                               "open": r.shift_open} if r and r.shift_start else None,
                     "shift_ts": (_epoch(r.shift_start), _epoch(r.shift_end), r.shift_open) if r and r.shift_start else (None, None, False),
-                    "v": vals, "trip": _trip(vals) if went else None, "idle": it})
+                    "v": vals, "trip": _trip(vals) if went else None, "idle": it,
+                    "repair": v.id in broken, "flag": flag(v.id, went)})
         if r and r.shift_start:
             segs.append({"vehicle_id": v.id, "plate": v.plate, "segs": json.loads(r.timeline or "[]")})
     out.sort(key=lambda x: (x["went"] or x["idle"] is None, -(x["idle"]["days"] or 10 ** 6) if x["idle"] else 0, x["plate"]))

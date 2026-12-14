@@ -98,7 +98,9 @@ export function TexDaySheet({ rep, sel, onSel }: { rep: TexReport; sel: number |
     const place = x.mahallas.join(", ") || (x.service === "legal" ? t("tx_legal") : "") || (x.task ?? "");
     const note = x.has_gps === false ? t("tex_no_gps") : x.error ? t("tx_error") : "";
     return <tr key={x.vehicle_id} data-veh={x.plate} onClick={() => onSel(x.vehicle_id)} style={{ cursor: "pointer" }}>
-      <XTd num sx={sel === x.vehicle_id ? { bgcolor: "action.selected" } : undefined}>{n}</XTd>
+      <XTd num sx={sel === x.vehicle_id ? { bgcolor: "action.selected" } : undefined}>{n}{x.flag && <Tooltip title={t(`tx_flag_${x.flag}` as MessageKey)}>
+        <Box component="span" data-flag={x.flag} sx={{ ml: 0.5, fontWeight: 800, color: x.flag === "unplanned" ? "error.main" : "warning.main" }}>!</Box>
+      </Tooltip>}</XTd>
       <XTd sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap" }}>{x.plate}</XTd>
       <XTd sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap", color: MV }}>{x.went ? x.plate : ""}</XTd>
       <XTd sx={{ fontSize: 13 }}>{x.driver ?? ""}</XTd>
