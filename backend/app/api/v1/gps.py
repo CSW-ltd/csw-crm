@@ -4,7 +4,7 @@ import hashlib
 import json
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Path, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +16,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.gps import (alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, tex_kpi, texnika_view, today_view,
-                              recalc, repairs, vehicles_view, visits_view)
+                              recalc, repairs, vehicles_view, visits_view, waybills)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -224,6 +224,27 @@ async def schedule_week(from_: date = Query(..., alias="from"), district_id: int
 
 
 Admin = Depends(require_roles(Role.admin))
+
+
+def _base(request: Request) -> str:
+    """QR havolasi — so'rov kelgan portal (edge nginx Host'ni uzatadi); prod / test — https."""
+    host = request.headers.get("host") or request.url.netloc
+    scheme = "http" if host.startswith(("localhost", "127.0.0.1")) or ":" in host else "https"
+    return f"{scheme}://{host}"
+
+
+@router.get("/waybills/verify/{token}")
+async def waybill_verify(token: str = Path(..., min_length=10, max_length=32, pattern=r"^[A-Za-z0-9_-]+$"),
+                         db: AsyncSession = DB) -> dict:
+    """W (3a): QR orqali ochiq tekshiruv — kirishsiz; faqat raqam, sana, mashina raqami, tuman va holat."""
+    return await waybills.verify(db, token)
+
+
+@router.get("/waybills")
+async def waybills_day(request: Request, day: date | None = None, district_id: int | None = Query(None), user: User = Book,
+                       db: AsyncSession = DB) -> list[dict]:
+    """W: kunning amaldagi yo'l varaqalari (grafik saqlanganda shakllanadi) — chop etish uchun, QR bilan."""
+    return await waybills.list_day(db, _district(user, district_id), day or schedule.today(), _base(request))
 
 
 @router.post("/schedule/unlock")

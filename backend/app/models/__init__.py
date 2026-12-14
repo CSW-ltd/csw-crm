@@ -678,6 +678,27 @@ class GpsRecalcJob(Base):
     result: Mapped[str | None] = mapped_column(Text)
 
 
+class Waybill(Base):
+    """W: yo'l varaqasi (Путевой лист, 4-c) — grafik saqlanganda (tuman, kun, mashina) uchun; raqam tumanda yil bo'yicha.
+    data — chop etish uchun nusxa (JSON); o'zgarsa eskisi «annulled», yangi raqam. token — QR orqali ochiq tekshiruv."""
+    __tablename__ = "waybills"
+    __table_args__ = (UniqueConstraint("district_id", "year", "number", name="uq_waybills_number"),
+                      UniqueConstraint("token", name="uq_waybills_token"), Index("ix_waybills_district_day", "district_id", "day"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    day: Mapped[date] = mapped_column(Date)
+    year: Mapped[int] = mapped_column(Integer)
+    number: Mapped[int] = mapped_column(Integer)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    data: Mapped[str] = mapped_column(Text)
+    data_hash: Mapped[str] = mapped_column(String(64))
+    token: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(10), default="active", server_default="active")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    annulled_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class ScheduleChange(Base):
     """G1: saqlangan bugungi / o'tgan kun grafigi o'zgartirildi — izoh (majburiy) va avtomatik xulosa; manager, rahbar, admin ogohlantiriladi."""
     __tablename__ = "schedule_changes"
@@ -1275,7 +1296,7 @@ class BusinessType(TimestampMixin, Base):
 __all__ = [
     "Base", "BusinessType", "Region", "Provider", "District", "User", "Vehicle", "Shift", "Customer", "CustomerContact", "ImportBatch", "Contract",
     "ContractEvent", "ContractTemplate", "DidoxAccount", "ContractTemplateVersion", "Tariff", "Request", "NaryadCounter", "Act", "ActFile", "RequestEvent", "AppSetting", "SituationEvent", "SituationRead",
-    "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "WorkScheduleUnmatched", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehicleDayOff", "VehicleRepair", "ScheduleUnlock", "ScheduleMissed", "GpsRecalcJob", "ScheduleChange", "RoleJournal", "RoleClosure", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
+    "UserDistrict", "UserPermission", "UserBackupCode", "UserLogin", "Appeal", "RequestSeen", "WorkSchedule", "WorkScheduleMahalla", "WorkScheduleObject", "WorkScheduleUnmatched", "GpsObject", "MahallaGroup", "MahallaGroupItem", "CoverageDay", "CoverageVehicle", "GpsAlert", "GpsVisit", "GpsVisitDay", "VehicleDay", "VehicleIdle", "VehicleDayOff", "VehicleRepair", "ScheduleUnlock", "ScheduleMissed", "GpsRecalcJob", "Waybill", "ScheduleChange", "RoleJournal", "RoleClosure", "VehiclePosition", "VehicleTrack", "OrderForm", "Payment", "Invoice", "InvoiceLine",
     "RegistryBatch", "RegistryEntity",
 ]
 

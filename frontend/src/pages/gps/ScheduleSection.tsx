@@ -14,6 +14,7 @@ import UploadIcon from "@mui/icons-material/UploadFile";
 import FullIcon from "@mui/icons-material/OpenInFull";
 import RecalcIcon from "@mui/icons-material/Autorenew";
 import { gpsApi } from "@/api/endpoints";
+import { WaybillPile } from "@/components/gps/Waybills";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
@@ -299,6 +300,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
         id="grafik-unlock" onClick={() => gpsApi.scheduleUnlock(day, district).then(() => { toast(t("gr_unlocked")); load(); }).catch(fail)}>
         {t("gr_unlock")}</Button> : undefined}>{t("gr_too_old", { n: data.window_days ?? 15 })}</Alert>}
       {data?.can_edit && <RecalcBox district={district} refresh={weekKey} />}
+      <WaybillPile district={district} day={day} refresh={weekKey} />
       {!ro && <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_e1")}</Typography>}
       {data && mahallas.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>{t("sch_no_mahalla_list")}</Alert>}
       {data && objects.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }} data-no-objects>{t("sch_no_objects")}</Alert>}

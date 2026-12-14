@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Alert, Box, CircularProgress } from "@mui/material";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { rememberPath } from "@/hooks/usePersisted";
@@ -23,6 +23,8 @@ import { loadMe, sessionExpired } from "@/store/authSlice";
 import { portalRole } from "@/lib/session";
 import { refreshDriver } from "@/store/driverSlice";
 import type { Role } from "@/types";
+
+const WaybillVerify = lazy(() => import("@/pages/WaybillVerify"));
 
 function RequireRole({ roles, children }: { roles: Role[]; children: ReactNode }) {
   const { user, status } = useAppSelector((s) => s.auth);
@@ -88,6 +90,7 @@ export function App() {
       <PathMemory />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/w/:token" element={<Suspense fallback={null}><WaybillVerify /></Suspense>} />
         <Route path="/driver" element={<RequireRole roles={["driver"]}><DriverSection><DriverHome /></DriverSection></RequireRole>} />
         <Route path="/driver/requests/:id" element={<RequireRole roles={["driver"]}><DriverSection><ActPage /></DriverSection></RequireRole>} />
         <Route path="/gps" element={<RequireRole roles={["gps"]}><DriverLayout full><GpsHome /></DriverLayout></RequireRole>} />

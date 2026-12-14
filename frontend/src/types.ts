@@ -285,6 +285,12 @@ export interface ScheduleDay { day: string; district_id: number; rows: ScheduleR
   locked?: boolean; changes?: ScheduleChangeItem[];
   /** G2: «Nosoz» (davom etadi), 15 kundan eski kun — faqat ko'rish (admin ochadi) */
   repairs?: RepairItem[]; too_old?: boolean; window_days?: number; can_unlock?: boolean }
+/** W: yo'l varaqasi (Путевой лист 4-c) */
+export interface Waybill { id: number; number: number; day: string; vehicle_id: number; status: "active" | "annulled"; url: string; qr: string;
+  provider: string; region: string; district: string; poligon: string[]; plate: string; model: string; driver: string;
+  service: Service; task: string; note: string; mahallas: string[]; msp: string[]; kon: string[]; cargo: string }
+export interface WaybillCheck { number: number; year: number; day: string; plate: string | null; district: string | null; region: string | null;
+  status: "active" | "annulled"; annulled_at: string | null }
 export interface RepairItem { vehicle_id: number; from_day: string; reason: string }
 export interface RecalcState { candidates: string[]; window_days: number;
   job: { id: number; status: "queued" | "running" | "done" | "error"; days: string[]; created_at: string; finished_at: string | null;

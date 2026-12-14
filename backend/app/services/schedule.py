@@ -291,6 +291,8 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
         await _record_change(db, actor, district_id, day, (change_reason or "").strip() or "tashqi integratsiya", summary)
     if repairs is not None:
         await rp.notify(db, actor, district_id, day, await rp.apply(db, actor, district_id, day, repairs, repair_close or [], vehicles))
+    from app.services.gps import waybills
+    await waybills.sync(db, actor, district_id, day)  # W: yo'l varaqalari (o'zgarganlari qayta, eskisi bekor)
     await situation.commit(db)
     await notifications.publish(db)
     return await day_rows(db, district_id, day)
