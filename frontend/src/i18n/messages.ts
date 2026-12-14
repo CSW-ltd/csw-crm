@@ -3149,6 +3149,13 @@ export const MESSAGES = {
   n_head_cleanup: ["{head} tumanni tozaladi: {districts} — {contracts} ta shartnoma, {customers} ta korxona o'chirildi. Izoh: {reason}", "{head} очистил(а) район: {districts} — удалено договоров {contracts}, предприятий {customers}. Причина: {reason}", "{head} cleaned {districts}: {contracts} contracts, {customers} companies deleted. Reason: {reason}"],
   n_contract_deleted: ["{who} shartnomani o'chirdi: {contract} «{customer}» ({district}) — {comment}", "{who} удалил(а) договор: {contract} «{customer}» ({district}) — {comment}", "{who} deleted contract {contract} «{customer}» ({district}) — {comment}"],
   err_confirm_mismatch: ["Tasdiqlash uchun tuman nomini aynan yozing", "Для подтверждения введите название района точно", "Type the district name exactly to confirm"],
+  // J2: o'zini o'zi band qilganlar — alohida Excel shablon
+  ex_kind_legal: ["Yuridik shaxslar / YaTT", "Юрлица / ИП", "Legal entities"],
+  ex_kind_se: ["O'zini o'zi band qilganlar", "Самозанятые", "Self-employed"],
+  ex_template_se: ["Shablon (o'zini o'zi band)", "Шаблон (самозанятые)", "Template (self-employed)"],
+  ex_import_hint_se: ["O'zini o'zi band qilganlar uchun alohida shablon: F.I.Sh., JSHSHIR (14 raqam), telefon, manzil va shartnoma ma'lumotlari. Direktor va bank rekvizitlari yo'q — to'lov karta orqali. JSHSHIR ustuni matn formatida — raqamni to'liq kiriting (yoki nusxalang). Avval sinov, keyin import; har shartnoma PDF'ini kutadi.", "Отдельный шаблон для самозанятых: ФИО, ПИНФЛ (14 цифр), телефон, адрес и данные договора. Без директора и банковских реквизитов — оплата картой. Столбец ПИНФЛ — текстовый. Сначала проверка, затем импорт.", "Separate template for self-employed: full name, PINFL (14 digits), phone, address and contract data. No director or bank details — card payment. The PINFL column is text. Dry run first, then import."],
+  exe_pinfl: ["JSHSHIR 14 ta raqam bo'lsin", "ПИНФЛ — 14 цифр", "PINFL must be 14 digits"],
+  exe_pinfl_is_stir: ["Bu STIR (9 raqam) — yuridik shaxslar shablonidan kiriting", "Это ИНН (9 цифр) — используйте шаблон для юрлиц", "This is a TIN (9 digits) — use the legal entities template"],
   // backend xato kodlari
   err_soato_required: ["Avval tumanning SOATO kodini kiriting", "Сначала укажите код СОАТО района", "Set the district SOATO code first"],
   err_soato_taken: ["Bu SOATO kodi boshqa tumanda", "Этот код СОАТО у другого района", "This SOATO code belongs to another district"],

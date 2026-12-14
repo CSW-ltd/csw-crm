@@ -71,3 +71,45 @@ async def test_new_company_appeal_pinfl(world, client_factory):
     assert r.json()["stir"] == PINFL and "JSHSHIR" in r.json()["org_name"]
     r = await op.post("/api/v1/appeals/new-company", json={**body, "stir": "3123456789012"})
     assert r.status_code == 422 and r.json()["error"]["details"]["field"] == "stir"
+
+
+async def _import_se(client, rows):
+    import io
+
+    from openpyxl import load_workbook
+    tpl = await client.get("/api/v1/contracts/existing/template", params={"kind": "self_employed"})
+    assert tpl.status_code == 200
+    wb = load_workbook(io.BytesIO(tpl.content))
+    ws = wb.active
+    heads = [c.value for c in ws[1]]
+    assert "JSHSHIR (14 raqam)" in heads and not any("Bank" in (h or "") or "Direktor" in (h or "") for h in heads)
+    from openpyxl.utils import get_column_letter
+    assert ws.column_dimensions[get_column_letter(heads.index("JSHSHIR (14 raqam)") + 1)].number_format == "@"
+    for r in rows:
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    up = lambda dry: client.post("/api/v1/contracts/existing/import", params={"dry_run": dry, "kind": "self_employed"},  # noqa: E731
+                                 files={"file": ("se.xlsx", buf.getvalue(), "application/octet-stream")})
+    r = await up(True)
+    assert r.status_code == 200, r.text
+    return r.json(), up
+
+
+def _se(name, pinfl, num, vf="01.02.2026", vt="31.12.2026"):
+    # Tuman, F.I.Sh., JSHSHIR, Telefon, Yashash manzili, Obyekt manzili, OKED, Raqam, Platforma ID, Turi, Narx, Narx sababi, Hajm, Imzo, Bosh., Tug., lat, lng
+    return ["Asaka tumani", name, pinfl, "90 111 22 33", "A", "A", "", num, "", "kub", "84000", "Eski tarif", "5", vf, vf, vt, "", ""]
+
+
+async def test_self_employed_template_import(world, client_factory, sessionmaker):
+    legal = await client_factory("legal")
+    dry, up = await _import_se(legal, [_se("Aliyev Vali", PINFL, "SE-11"),
+                                       _se("Karimov Ali", "301112223", "SE-12"),                 # 9 raqam — STIR
+                                       _se("Sobirov Anvar", 31234567890124, "SE-13")])           # Excel son sifatida
+    errs = {e["line"]: e["error"] for e in dry["errors"]}
+    assert dry["ok"] == 2 and errs == {4: "pinfl_is_stir"}, dry
+    r = await up(False)
+    assert r.status_code == 200 and r.json()["created"] == 2, r.text
+    async with sessionmaker() as db:
+        rows = list((await db.execute(select(Customer).where(Customer.pinfl.in_([PINFL, "31234567890124"])))).scalars())
+    assert len(rows) == 2 and all(c.kind == "self_employed" and c.stir is None and c.director is None for c in rows)

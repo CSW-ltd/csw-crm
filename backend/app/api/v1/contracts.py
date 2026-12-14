@@ -49,16 +49,19 @@ async def create_existing(body: svc.ContractDraftIn, user: User = Legal, db: Asy
     return svc.out(await svc.create_existing(db, storage, user, body), with_events=True)
 
 
+KIND = Query("legal", pattern="^(legal|self_employed)$")  # J2: yuridik shaxslar / o'zini o'zi band qilganlar shabloni
+
+
 @router.get("/existing/template")
-async def existing_template(user: User = Legal) -> Response:
-    return _file(imp.template_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "mavjud_shartnomalar_shablon.xlsx",
-                 inline=False)
+async def existing_template(kind: str = KIND, user: User = Legal) -> Response:
+    name = "ozini_ozi_band_shablon.xlsx" if kind == "self_employed" else "mavjud_shartnomalar_shablon.xlsx"
+    return _file(imp.template_xlsx(kind), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name, inline=False)
 
 
 @router.post("/existing/import")
-async def existing_import(dry_run: bool = True, file: UploadFile = File(...), user: User = Legal, db: AsyncSession = DB) -> dict:
+async def existing_import(dry_run: bool = True, kind: str = KIND, file: UploadFile = File(...), user: User = Legal, db: AsyncSession = DB) -> dict:
     """Excel: avval dry_run=true (xatolar ro'yxati), keyin dry_run=false."""
-    return await imp.import_file(db, user, file.filename or "shartnomalar.xlsx", await file.read(), dry_run)
+    return await imp.import_file(db, user, file.filename or "shartnomalar.xlsx", await file.read(), dry_run, kind)
 
 
 @router.post("/existing/fix-districts")

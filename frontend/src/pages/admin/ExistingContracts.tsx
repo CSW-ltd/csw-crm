@@ -1,8 +1,11 @@
 import { useRef, useState } from "react";
-import { Alert, Box, Button, Chip, Divider, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Divider, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup,
+  Typography } from "@mui/material";
+import BusinessIcon from "@mui/icons-material/Business";
+import PersonIcon from "@mui/icons-material/Person";
 import UploadIcon from "@mui/icons-material/UploadFile";
 import DownloadIcon from "@mui/icons-material/Download";
-import { contractsApi } from "@/api/endpoints";
+import { contractsApi, type ImportKind } from "@/api/endpoints";
 import { STAGE } from "@/components/Stage";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
@@ -19,7 +22,9 @@ export function ExistingImport({ fail, onDone }: { fail: (e: unknown) => void; o
   const [file, setFile] = useState<File | null>(null);
   const [res, setRes] = useState<ExistingImportResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState<ImportKind>("legal");
   const ref = useRef<HTMLInputElement>(null);
+  const se = kind === "self_employed";
   const run = async (dry: boolean) => {
     if (!file) return;
     if (!dry && res) {
@@ -29,17 +34,23 @@ export function ExistingImport({ fail, onDone }: { fail: (e: unknown) => void; o
     }
     setBusy(true);
     try {
-      const r = await contractsApi.importExisting(file, dry);
+      const r = await contractsApi.importExisting(file, dry, kind);
       setRes(r);
       if (!dry) { toast(t("ex_imported", { n: r.created }), "success"); onDone(); }
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
   return (
     <Stack spacing={2} id="ex-import">
-      <Alert severity="info" variant="outlined">{t("ex_import_hint")}</Alert>
+      <ToggleButtonGroup exclusive size="small" color="primary" value={kind} id="ex-kind"
+        onChange={(_, v: ImportKind | null) => { if (v) { setKind(v); setFile(null); setRes(null); if (ref.current) ref.current.value = ""; } }}>
+        <ToggleButton value="legal" id="ex-kind-legal"><BusinessIcon fontSize="small" sx={{ mr: 0.75 }} />{t("ex_kind_legal")}</ToggleButton>
+        <ToggleButton value="self_employed" id="ex-kind-se"><PersonIcon fontSize="small" sx={{ mr: 0.75 }} />{t("ex_kind_se")}</ToggleButton>
+      </ToggleButtonGroup>
+      <Alert severity="info" variant="outlined">{t(se ? "ex_import_hint_se" : "ex_import_hint")}</Alert>
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
         <Button variant="outlined" startIcon={<DownloadIcon />} id="ex-template"
-          onClick={() => contractsApi.existingTemplate().then((b) => saveBlob(b, "mavjud_shartnomalar_shablon.xlsx")).catch(fail)}>{t("ex_template")}</Button>
+          onClick={() => contractsApi.existingTemplate(kind).then((b) => saveBlob(b, se ? "ozini_ozi_band_shablon.xlsx" : "mavjud_shartnomalar_shablon.xlsx")).catch(fail)}>
+          {t(se ? "ex_template_se" : "ex_template")}</Button>
         <input ref={ref} type="file" hidden accept=".xlsx,.xls,.csv" id="ex-file" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRes(null); }} />
         <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => ref.current?.click()}>{file ? file.name : t("ex_choose_file")}</Button>
         <Button id="ex-dry" variant="contained" disableElevation disabled={!file || busy} onClick={() => run(true)}>{t("ex_dry")}</Button>

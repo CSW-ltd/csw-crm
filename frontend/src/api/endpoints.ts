@@ -487,6 +487,9 @@ export const providersApi = {
   save: (id: number, body: Partial<ProviderReq>) => api.put<ProviderReq>(`/admin/providers/${id}`, body).then((r) => r.data),
 };
 
+/** J2: Excel import shabloni — yuridik shaxslar yoki o'zini o'zi band qilganlar. */
+export type ImportKind = "legal" | "self_employed";
+
 export const contractsApi = {
   check: (body: ContractDraft, id?: number) => api.post<ContractCheck>(id ? `/contracts/${id}/check` : "/contracts/check", body).then((r) => r.data),
   create: (body: ContractDraft) => api.post<ContractItem>("/contracts", body).then((r) => r.data),
@@ -503,7 +506,7 @@ export const contractsApi = {
     api.post<{ id: number; name: string; district_id: number; code: string }>("/contracts/counterparty", body).then((r) => r.data),
   saveDraft: (id: number, body: ContractDraft) => api.put<ContractItem>(`/contracts/${id}/draft`, body).then((r) => r.data),
   createExisting: (body: ContractDraft) => api.post<ContractItem>("/contracts/existing", body).then((r) => r.data),
-  existingTemplate: () => api.get<Blob>("/contracts/existing/template", { responseType: "blob" }).then((r) => r.data),
+  existingTemplate: (kind: ImportKind = "legal") => api.get<Blob>("/contracts/existing/template", { params: { kind }, responseType: "blob" }).then((r) => r.data),
   /** I: noto'g'ri tumanga tushgan import shartnomalari — to'g'rilangan Excel bo'yicha ko'chirish. */
   fixDistricts: (file: File, dry_run: boolean, reason?: string) => {
     const fd = new FormData();
@@ -511,10 +514,10 @@ export const contractsApi = {
     if (reason) fd.append("reason", reason);
     return api.post<FixDistrictsResult>("/contracts/existing/fix-districts", fd, { params: { dry_run }, timeout: 180_000 }).then((r) => r.data);
   },
-  importExisting: (file: File, dry_run: boolean) => {
+  importExisting: (file: File, dry_run: boolean, kind: ImportKind = "legal") => {
     const fd = new FormData();
     fd.append("file", file, file.name);
-    return api.post<ExistingImportResult>("/contracts/existing/import", fd, { params: { dry_run }, timeout: 180_000 }).then((r) => r.data);
+    return api.post<ExistingImportResult>("/contracts/existing/import", fd, { params: { dry_run, kind }, timeout: 180_000 }).then((r) => r.data);
   },
   uploadScan: (id: number, file: File) => {
     const fd = new FormData();

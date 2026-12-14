@@ -77,17 +77,36 @@ COLUMNS = [("district", "Tuman / shahar", 22), ("name", "Korxona nomi", 32), ("s
            ("lat", "Kenglik (ixtiyoriy)", 13), ("lng", "Uzunlik (ixtiyoriy)", 13)]
 
 
-def template_xlsx() -> bytes:
+# J2 (2026-12-14): o'zini o'zi band qilganlar — alohida shablon (direktor va bank rekvizitlarisiz, JSHSHIR — matn)
+COLUMNS_SE = [("district", "Tuman / shahar", 22), ("name", "F.I.Sh. (o'zini o'zi band qilgan)", 32), ("stir", "JSHSHIR (14 raqam)", 18),
+              ("phone", "Telefon", 16), ("legal_address", "Yashash (yuridik) manzili", 30), ("address", "Obyekt manzili", 30),
+              ("oked", "OKED", 9), ("number", "Shartnoma raqami", 18), ("platform_id", "Platforma ID (Didox / hujjat.uz)", 22),
+              ("type", "Turi (kub / reys / oylik)", 14), ("price", "Narx, QQS bilan (shartnomadagi)", 16),
+              ("price_reason", "Narx sababi (ta'rifdan farq qilsa)", 30), ("annual_volume", "Yillik hajm, m³", 12),
+              ("signed_on", "Imzolangan sana", 14), ("valid_from", "Boshlanish", 13), ("valid_to", "Tugash", 13),
+              ("lat", "Kenglik (ixtiyoriy)", 13), ("lng", "Uzunlik (ixtiyoriy)", 13)]
+SELF_EMPLOYED = "self_employed"
+
+
+def template_xlsx(kind: str = "legal") -> bytes:
+    se = kind == SELF_EMPLOYED
+    cols = COLUMNS_SE if se else COLUMNS
     wb = Workbook()
     ws = wb.active
-    ws.title = "Shartnomalar"
-    for i, (_, title, width) in enumerate(COLUMNS, start=1):
+    ws.title = "O'zini o'zi band" if se else "Shartnomalar"
+    for i, (k, title, width) in enumerate(cols, start=1):
         c = ws.cell(row=1, column=i, value=title)
-        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="00A651")
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0277BD" if se else "00A651")
         ws.column_dimensions[c.column_letter].width = width
-    sample = ["Asaka tumani", "\"Namuna\" MChJ", "300000000", "Namuna Direktor", "90 123 45 67", "Asaka, Namuna ko'chasi 1",
-              "Asaka, Namuna ko'chasi 1", "DEMO bank", "00000", "20208000000000000000", "56290", "1234", "", "kub", "75000", "2025 yilgi shartnoma, eski ta'rif", "120",
-              "01.03.2026", "01.03.2026", "31.12.2026", "40.6415", "72.2390"]
+        if se and k == "stir":  # 14 raqam Excel'da son bo'lib buzilmasin (3,12E+13) — matn formati
+            ws.column_dimensions[c.column_letter].number_format = "@"
+    if se:
+        sample = ["Asaka tumani", "\"Namuna\" Shaxs", "30000000000000", "90 123 45 67", "Asaka, Namuna ko'chasi 1", "Asaka, Namuna ko'chasi 1",
+                  "", "1234", "", "kub", "75000", "2025 yilgi shartnoma, eski ta'rif", "12", "01.03.2026", "01.03.2026", "31.12.2026", "", ""]
+    else:
+        sample = ["Asaka tumani", "\"Namuna\" MChJ", "300000000", "Namuna Direktor", "90 123 45 67", "Asaka, Namuna ko'chasi 1",
+                  "Asaka, Namuna ko'chasi 1", "DEMO bank", "00000", "20208000000000000000", "56290", "1234", "", "kub", "75000", "2025 yilgi shartnoma, eski ta'rif", "120",
+                  "01.03.2026", "01.03.2026", "31.12.2026", "40.6415", "72.2390"]
     for i, v in enumerate(sample, start=1):
         ws.cell(row=2, column=i, value=v).font = Font(italic=True, color="888888")
     ws.freeze_panes = "A2"
@@ -127,10 +146,15 @@ def _digits(v) -> str:
     return re.sub(r"\D", "", s)
 
 
-async def import_file(db: AsyncSession, actor: User, file_name: str, content: bytes, dry_run: bool) -> dict:
+async def import_file(db: AsyncSession, actor: User, file_name: str, content: bytes, dry_run: bool, kind: str = "legal") -> dict:
     from app.services.table_readers import read_tables
     _, tables = read_tables(file_name, content)
-    titles = {t.lower(): k for k, t, _ in COLUMNS} | {"narx (reys/oylik uchun, qqs bilan)": "price", "stir (9 raqam)": "stir"}  # eski shablon ham  # PR #20 shabloni ham o'qiladi
+    only_se = kind == SELF_EMPLOYED
+    if only_se:  # J2: o'zini o'zi band qilganlar shabloni (+ «JSHSHIR», «ПИНФЛ» kabi sarlavhalar)
+        titles = {t.lower(): k for k, t, _ in COLUMNS_SE} | {a: "stir" for a in ("jshshir", "jshshir (14)", "пинфл", "pinfl", "stir (9) / jshshir (14)")} \
+            | {a: "name" for a in ("f.i.sh.", "fish", "korxona nomi")}
+    else:  # eski shablonlar ham o'qiladi (PR #20, «STIR (9 raqam)»)
+        titles = {t.lower(): k for k, t, _ in COLUMNS} | {"narx (reys/oylik uchun, qqs bilan)": "price", "stir (9 raqam)": "stir"}
     manual = actor.can("customers.existing_price")
     districts = list((await db.execute(select(District).where(District.is_active.is_(True)))).scalars())
     by_dname = {name_key(d.name): d for d in districts}
@@ -175,6 +199,10 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             err = "out_of_scope"
         elif len(name) < 2:
             err = "name_required"
+        elif only_se and len(stir) == 9:
+            err = "pinfl_is_stir"  # J2: STIR — yuridik shaxslar shablonidan
+        elif only_se and len(stir) != 14:
+            err = "pinfl"
         elif len(stir) not in (9, 14):
             err = "stir"
         elif not se and not str(g("director") or "").strip():
@@ -362,7 +390,7 @@ async def fix_districts(db: AsyncSession, actor: User, file_name: str, content: 
     if not dry_run and len((reason or "").strip()) < 10:
         raise invalid("reason_required", "Izoh kamida 10 belgi")
     _, tables = read_tables(file_name, content)
-    titles = {t.lower(): k for k, t, _ in COLUMNS} | {"stir (9 raqam)": "stir"}
+    titles = {t.lower(): k for k, t, _ in COLUMNS + COLUMNS_SE} | {"stir (9 raqam)": "stir"}  # ikkala shablon
     districts = list((await db.execute(select(District).where(District.is_active.is_(True)))).scalars())
     by_dname = {name_key(d.name): d for d in districts}
     scope = access.scope(actor)
