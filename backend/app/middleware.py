@@ -9,6 +9,12 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 log = logging.getLogger("csw.http")
+MESSAGES_UZ = {"db_busy": "Baza band — bir necha soniyadan keyin qayta urinib ko'ring",
+               "db_unavailable": "Baza bilan aloqa uzildi — qayta urinib ko'ring",
+               "storage_unavailable": "Fayl omboriga ulanib bo'lmadi — fayl saqlanmadi",
+               "file_unreadable": "Fayl o'qilmadi: buzilgan yoki kutilgan formatda emas",
+               "external_unavailable": "Tashqi xizmat (Didox / SmartGPS / SMS) javob bermadi — keyinroq urinib ko'ring",
+               "server_bug": "Dastur xatosi — amal bajarilmadi, xato avtomatik qayd etildi"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
 ERROR_SITUATION_EVERY_S = 600  # bir xil xato Vaziyat paneliga 10 daqiqada ko'pi bilan bir marta
 _said: dict[tuple, float] = {}
@@ -47,6 +53,35 @@ def db_error(exc: BaseException) -> tuple[int, str, dict] | None:
     col = m.group(1) if m else ""
     code = "value_too_long" if "too long" in msg else "value_out_of_range" if "Out of range" in msg else "value_invalid"
     return 422, code, {"field": col}
+
+
+# E2: kutilmagan xato turi → (status, kod). Foydalanuvchi «administratorga yuboring» emas, aniq sababni ko'radi.
+_DB_BUSY = ("lock wait timeout", "deadlock", "database is locked", "1205", "1213")
+_DB_DOWN = ("lost connection", "can't connect", "gone away", "connection refused", "2003", "2006", "2013", "queuepool limit")
+
+
+def classify(exc: BaseException) -> tuple[int, str]:
+    """Baza cheklovidan boshqa kutilmagan xato: db_busy / db_unavailable / storage_unavailable / bad_file / external_unavailable / server_bug."""
+    import zipfile
+
+    from sqlalchemy.exc import DBAPIError, OperationalError
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+    name = type(exc).__module__ + "." + type(exc).__name__
+    msg = str(getattr(exc, "orig", exc)).lower()
+    if isinstance(exc, PoolTimeout):
+        return 503, "db_unavailable"
+    if isinstance(exc, (OperationalError, DBAPIError)):
+        if any(k in msg for k in _DB_BUSY):
+            return 503, "db_busy"
+        if any(k in msg for k in _DB_DOWN):
+            return 503, "db_unavailable"
+    if name.startswith(("minio.", "urllib3.")):
+        return 503, "storage_unavailable"
+    if name.startswith("httpx."):
+        return 503, "external_unavailable"
+    if isinstance(exc, (zipfile.BadZipFile, UnicodeDecodeError)) or name.startswith("openpyxl.") or "invalidfileexception" in name.lower():
+        return 422, "file_unreadable"
+    return 500, "server_bug"
 
 
 def _field(cols: list[str]) -> str:
@@ -106,11 +141,15 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(status_code=status, headers={"X-Request-ID": rid},
                                     content={"error": {"code": code, "message": f"{code}: {det.get('field', '')} (kod: {rid})",
                                                        "details": {**det, "rid": rid}}})
-            log.error("500 %s %s user=%s rid=%s %s: %s (%s)", request.method, request.url.path, getattr(request.state, "user_id", None),
-                      rid, type(exc).__name__, str(exc)[:300], where, exc_info=exc)
+            status, code = classify(exc)
+            log.error("%s %s %s user=%s rid=%s %s %s: %s (%s)", status, request.method, request.url.path, getattr(request.state, "user_id", None),
+                      rid, code, type(exc).__name__, str(exc)[:300], where, exc_info=exc)
             await _situation(request, rid, path, exc, where)
-            return JSONResponse(status_code=500, headers={"X-Request-ID": rid},
-                                content={"error": {"code": "internal", "message": f"Kutilmagan xato (kod: {rid})", "details": {"rid": rid}}})
+            det: dict = {"rid": rid}
+            if getattr(request.state, "tech", False):  # E2 (a): texnik tafsilot faqat admin / rol rahbariga
+                det["tech"] = {"type": type(exc).__name__, "text": str(getattr(exc, "orig", exc))[:300], "where": where}
+            return JSONResponse(status_code=status, headers={"X-Request-ID": rid},
+                                content={"error": {"code": code, "message": f"{MESSAGES_UZ[code]} (kod: {rid})", "details": det}})
         ms = (time.perf_counter() - start) * 1000
         response.headers["X-Request-ID"] = rid
         log.info("%s %s %s %.1fms rid=%s", request.method, request.url.path, response.status_code, ms, rid)

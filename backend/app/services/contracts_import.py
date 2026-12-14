@@ -138,6 +138,7 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
     rows, errors, seen_numbers = [], [], set()
     pending: dict[tuple, tuple] = {}       # ("stir"|"name", tuman, kalit) → faylda yaratiladigan korxona guruhi
     pending_stir: dict[tuple, str] = {}    # guruh → STIR
+    file_stirs: dict[str, tuple[int, int]] = {}  # E2: faylda korxonaga beriladigan STIR → (tuman, qator); boshqa tumanda takror — sinovda xato
     periods: dict[tuple, list] = {}        # guruh → [(boshlanish, tugash, qator)] — faylning o'zida ustma-ust davr
     header = None
     table = tables[0] if tables else []
@@ -231,8 +232,13 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
                     err = "stir_mismatch"  # shu nomli korxona bazada boshqa STIR bilan
                 elif stir and not cust.stir and any(c.stir == stir for c in customers):
                     err = "stir_taken"
+                elif stir and not cust.stir and stir in file_stirs and file_stirs[stir][0] != d.id:
+                    err, extra = "stir_other_district_in_file", {"other_line": file_stirs[stir][1]}
             elif stir and any(c.stir == stir for c in customers):
                 err = "stir_taken"
+            elif stir and stir in file_stirs and file_stirs[stir][0] != d.id:
+                # bitta yangi STIR faylda ikki tumanda — haqiqiy importda baza rad etardi (butun fayl kiritilmasdi)
+                err, extra = "stir_other_district_in_file", {"other_line": file_stirs[stir][1]}
             else:
                 # Faylning o'zida bitta yangi korxona bir necha qatorda — bitta korxona yaratiladi (oldin: ikkinchisi 500 berardi)
                 by_stir = pending.get(("stir", d.id, stir)) if stir else None
@@ -253,6 +259,8 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
             continue
         seen_numbers.add(number)
         periods.setdefault(gkey, []).append((vf, vt, line))
+        if stir and (gkey[0] == "new" or (cust is not None and not cust.stir)):
+            file_stirs.setdefault(stir, (d.id, line))
         if gkey[0] == "new":
             if stir:
                 pending[("stir", d.id, stir)] = gkey

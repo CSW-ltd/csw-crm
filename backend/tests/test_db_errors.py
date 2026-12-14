@@ -86,3 +86,16 @@ async def test_import_same_company_twice(world, client_factory, sessionmaker):
     assert (errs[7]["error"], errs[7]["field"], errs[7]["max"]) == ("too_long", "bank", 150)
     assert (errs[8]["error"], errs[8]["field"], errs[8]["max"]) == ("too_long", "number", 40)
     assert errs[9]["error"] == "stir_mismatch"
+
+
+async def test_import_stir_in_two_districts(world, client_factory):
+    """E2: bitta yangi STIR faylda ikki tumanda — sinovda xato (oldin sinov o'tib, haqiqiy import baza xatosi bilan to'xtardi)."""
+    admin = await client_factory("admin")
+    a1 = "20208000900123456001"
+    other = _row("Ikki tuman MChJ", "301113330", "T-2", a1, "01.01.2027", "31.12.2027")
+    other[0] = "Termiz shahri"
+    dry, up = await _import(admin, [_row("Ikki tuman MChJ", "301113330", "T-1", a1), other])
+    assert dry["ok"] == 1, dry
+    assert dry["errors"][0]["error"] == "stir_other_district_in_file" and dry["errors"][0]["other_line"] == 3
+    r = await up(False)
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text

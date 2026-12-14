@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 import socketio
 from fastapi import Depends, FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import accounting, admin, auth, callcenter, contract_templates, contracts, customers, dispatch, driver, gps, integrations, orders, registry, situation, stats_topics, tariffs, notifications, sites, head, business_types
 from app.core.config import get_settings
-from app.core.errors import AppError, app_error_handler
+from app.core.errors import AppError, app_error_handler, validation_error_handler
 from app.db.session import get_session
 from app.middleware import CsrfHeaderMiddleware, RequestContextMiddleware
 from app.realtime import sio
@@ -113,6 +114,7 @@ def create_app(storage=None) -> FastAPI:
 
     app = FastAPI(title="CSW Chiqindi CRM API", version="0.1.0", lifespan=lifespan)
     app.add_exception_handler(AppError, app_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)  # E2
     app.add_middleware(CsrfHeaderMiddleware)
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(CORSMiddleware, allow_origins=s.cors_list, allow_credentials=True,

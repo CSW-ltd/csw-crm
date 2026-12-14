@@ -37,3 +37,21 @@ async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:
     if exc.details:
         err["details"] = exc.details
     return JSONResponse(status_code=exc.status, content={"error": err})
+
+
+# E2: pydantic tekshiruvi (422) — umumiy «Kutilmagan xato» emas, maydon va sabab: value_required / value_too_long / value_invalid
+_VALIDATION = {"missing": "value_required", "string_too_long": "value_too_long", "too_long": "value_too_long",
+               "less_than": "value_out_of_range", "less_than_equal": "value_out_of_range",
+               "greater_than": "value_out_of_range", "greater_than_equal": "value_out_of_range"}
+
+
+async def validation_error_handler(_: Request, exc) -> JSONResponse:
+    errs = exc.errors()
+    fields = []
+    for e in errs:
+        loc = [str(x) for x in e.get("loc", ()) if not isinstance(x, int) and x not in ("body", "query", "path")]
+        fields.append({"field": loc[-1] if loc else "", "type": e.get("type", "")})
+    first = fields[0] if fields else {"field": "", "type": ""}
+    code = _VALIDATION.get(first["type"], "value_invalid")
+    return JSONResponse(status_code=422, content={"error": {"code": code, "message": f"{code}: {first['field']}",
+                                                            "details": {"field": first["field"], "fields": fields[:10]}}})
