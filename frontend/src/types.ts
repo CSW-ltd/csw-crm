@@ -501,6 +501,9 @@ export interface ExistingImportResult { dry_run: boolean; ok: number; total: num
   by_district?: { district_id: number; district: string; count: number }[];
   warnings?: { line: number; warning: string; district: string; other: string; value: string }[]; warnings_total?: number;
   one_district_warn?: boolean }
+export interface HeadCleanup { dry_run: boolean; contracts: number; customers: number; kept_customers: number;
+  kept: { approved: number; other_source: number; in_process: number; linked: number };
+  by_district: { district_id: number; name: string; contracts: number }[] }
 export interface FixDistrictsResult { dry_run: boolean; contracts: number; customers: number; errors_total: number;
   errors: { line: number; error: string; value: string }[]; moves: { from: string; to: string; count: number }[] }
 export interface TariffHist { id: number; price: number; valid_from: string; order_no: string | null; order_date: string | null; note: string | null; created_at: string; by: string | null }

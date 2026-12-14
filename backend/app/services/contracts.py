@@ -680,7 +680,14 @@ async def delete_draft(db: AsyncSession, actor: User, contract_id: int, reason: 
                   params={"contract": label, "customer": cust.name, "district": district.name if district else None, "comment": reason,
                           "contract_id": ct.id},
                   district_id=cust.district_id, actor_id=actor.id, ref=("customer", cust.id))
+    # T: shartnoma o'chirilishidan admin doim xabardor — har adminga bildirishnoma
+    from app.services.contract_cleanup import notify_admins
+    await notify_admins(db, "contract_deleted", f"Shartnoma o'chirildi: {label} «{cust.name}» ({district.name if district else '—'}) — {reason}",
+                        {"contract": label, "customer": cust.name, "district": district.name if district else "", "comment": reason,
+                         "who": actor.full_name}, actor.id)
     await situation.commit(db)
+    from app.services import notifications
+    await notifications.publish(db)
 
 
 async def sign(db: AsyncSession, storage: Storage, actor: User, contract_id: int, signed_on: date | None, method: str,

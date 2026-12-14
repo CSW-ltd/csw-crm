@@ -1,5 +1,6 @@
 """R2a: rol rahbari «Boshqaruv» — o'z roli xodimlari va o'zgarishlar jurnali. Faqat rahbar (`users.is_head`, HEAD_ROLES)."""
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, current_user
@@ -73,3 +74,18 @@ async def close_fn(key: str, body: HeadCloseIn, user: User = Head, db: AsyncSess
 @router.post("/functions/{key}/open")
 async def open_fn(key: str, body: HeadOpenIn, user: User = Head, db: AsyncSession = DB) -> list[dict]:
     return await svc.open_fn(db, user, key, body.reason)
+
+
+class CleanupIn(BaseModel):
+    district_ids: list[int] = Field(min_length=1, max_length=20)
+    dry_run: bool = True
+    reason: str | None = Field(None, max_length=500)
+    confirm: str | None = Field(None, max_length=500)  # tuman nomi(lar)i — aynan, vergul bilan
+
+
+@router.post("/cleanup")
+async def cleanup(body: CleanupIn, user: User = Head, db: AsyncSession = DB) -> dict:
+    """T: yuridik bo'lim rahbari — tanlangan tumanlarda Excel'dan kiritilgan tasdiqlanmagan shartnomalar va shu import yaratgan
+    korxonalarni bazadan o'chirish (avval dry_run). Admin — Vaziyat paneli va bildirishnoma."""
+    from app.services import contract_cleanup
+    return await contract_cleanup.cleanup(db, user, body.district_ids, body.dry_run, body.reason, body.confirm)

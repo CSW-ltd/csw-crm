@@ -11,7 +11,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { MESSAGES, type MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import { useAppSelector } from "@/store";
-import type { AdminUser, HeadFunction, HeadJournal } from "@/types";
+import type { AdminUser, HeadCleanup, HeadFunction, HeadJournal } from "@/types";
 
 const SINGLE = new Set(["gps"]);  // GPS xodimi — asosiy tuman + qo'shimcha; qolganlari — bir nechta tuman
 const dt = (iso: string) => new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit",
@@ -272,6 +272,57 @@ export function HeadFunctions() {
             disabled={busy || dlg.reason.trim().length < 10 || (dlg.mode === "close" && !dlg.all && !dlg.ids.length)}>
             {t(dlg.mode === "open" ? "fn_do_open" : "fn_do_close")}</Button></DialogActions>
       </Dialog>}
+    </Paper>
+  );
+}
+
+/** T: yuridik bo'lim rahbari — «Tozalash»: tanlangan tumanlarda Excel'dan kiritilgan tasdiqlanmagan shartnomalar va shu import
+ * yaratgan korxonalar bazadan o'chiriladi (STIR bo'shaydi, qayta import). Avval sinov; izoh va tuman nomi bilan tasdiq. Admin xabardor. */
+export function HeadCleanupView() {
+  const { t, tErr } = useI18n();
+  const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
+  const [districts, setDistricts] = useState<{ id: number; name: string }[]>([]);
+  const [sel, setSel] = useState<number[]>([]);
+  const [res, setRes] = useState<HeadCleanup | null>(null);
+  const [reason, setReason] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { headApi.districts().then(setDistricts).catch(fail); }, [fail]);
+  const want = districts.filter((d) => sel.includes(d.id)).sort((a, b) => a.id - b.id).map((d) => d.name).join(", ");
+  const run = async (dry: boolean) => {
+    setBusy(true);
+    try {
+      const r = await headApi.cleanup({ district_ids: sel, dry_run: dry, ...(dry ? {} : { reason: reason.trim(), confirm: confirm.trim() }) });
+      setRes(r);
+      if (!dry) { toast(t("hc_done", { n: r.contracts, c: r.customers }), "success"); setReason(""); setConfirm(""); setRes(null); }
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const n = (v: number) => v.toLocaleString("ru-RU");
+  return (
+    <Paper variant="outlined" sx={{ p: 2 }} id="head-cleanup">
+      <Typography variant="h6" sx={{ mb: 0.5 }}>{t("hc_title")}</Typography>
+      <Alert severity="warning" sx={{ mb: 1.5 }}>{t("hc_hint")}</Alert>
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }}>
+        <TextField select size="small" label={t("district")} sx={{ minWidth: 320 }} id="hc-districts"
+          SelectProps={{ multiple: true, renderValue: () => want || "—" }} value={sel}
+          onChange={(e) => { setSel((e.target.value as unknown as number[]).map(Number)); setRes(null); }}>
+          {districts.map((d) => <MenuItem key={d.id} value={d.id}><Checkbox size="small" checked={sel.includes(d.id)} />{d.name}</MenuItem>)}
+        </TextField>
+        <Button variant="contained" disableElevation disabled={!sel.length || busy} onClick={() => run(true)} id="hc-dry">{t("ex_dry")}</Button>
+      </Stack>
+      {res && <Box sx={{ mt: 2 }}>
+        <Typography sx={{ fontWeight: 700 }} data-hc-summary>{t("hc_summary", { n: n(res.contracts), c: n(res.customers) })}</Typography>
+        {res.by_district.map((d) => <Typography key={d.district_id} variant="body2">• {d.name}: {n(d.contracts)}</Typography>)}
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          {t("hc_kept", { a: n(res.kept.approved), o: n(res.kept.other_source), p: n(res.kept.in_process), l: n(res.kept.linked), c: n(res.kept_customers) })}</Typography>
+        {res.contracts > 0 && <Stack spacing={1} sx={{ mt: 2, maxWidth: 560 }}>
+          <TextField size="small" label={t("fx_reason")} value={reason} onChange={(e) => setReason(e.target.value)} helperText={t("fx_reason_hint")} id="hc-reason" />
+          <TextField size="small" label={t("hc_confirm", { name: want })} value={confirm} onChange={(e) => setConfirm(e.target.value)} id="hc-confirm" />
+          <Box><Button variant="contained" color="error" disableElevation id="hc-run"
+            disabled={busy || reason.trim().length < 10 || confirm.trim().toLowerCase() !== want.toLowerCase()}
+            onClick={() => run(false)}>{t("hc_run", { n: n(res.contracts) })}</Button></Box>
+        </Stack>}
+      </Box>}
     </Paper>
   );
 }
