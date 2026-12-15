@@ -7,6 +7,7 @@ import { accountingApi, customersApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
 import { Pager, usePageSize } from "@/components/Pager";
+import { SortLabel, sortQuery, useSort } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { CustomerListItem, PaymentImportResult, PaymentItem } from "@/types";
@@ -27,6 +28,8 @@ export function PaymentsTab(_: RefData) {
   const [to, setTo] = useState("");
   const [page, setPage] = useState(0);
   const size = usePageSize();
+  const srt = useSort();
+  useEffect(() => setPage(0), [srt.sort]);
   const [data, setData] = useState<{ items: PaymentItem[]; total: number; sum: number } | null>(null);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -35,7 +38,7 @@ export function PaymentsTab(_: RefData) {
 
   useEffect(() => { const h = window.setTimeout(() => { setQuery(q.trim()); setPage(0); }, 300); return () => window.clearTimeout(h); }, [q]);
   const load = useCallback(() => accountingApi.payments({ q: query || undefined, date_from: from || undefined, date_to: to || undefined,
-    limit: size, offset: page * size }).then(setData).catch(fail), [query, from, to, page, size, fail]);
+    limit: size, offset: page * size, ...sortQuery(srt.sort) }).then(setData).catch(fail), [query, from, to, page, size, srt.sort, fail]);
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -55,8 +58,8 @@ export function PaymentsTab(_: RefData) {
       <TableContainer>
         <Table size="small" id="payments-table">
           <TableHead><TableRow>
-            <TableCell>{t("date")}</TableCell><TableCell>{t("cmp_name")}</TableCell><TableCell>{t("cust_code")}</TableCell>
-            <TableCell align="right">{t("pay_amount")}</TableCell><TableCell>{t("pay_doc")}</TableCell><TableCell>{t("pay_source")}</TableCell><TableCell />
+            <TableCell><SortLabel s={srt} k="date">{t("date")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="customer">{t("cmp_name")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="code">{t("cust_code")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={srt} k="amount">{t("pay_amount")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="doc">{t("pay_doc")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="source">{t("pay_source")}</SortLabel></TableCell><TableCell />
           </TableRow></TableHead>
           <TableBody>
             {data?.items.map((p) => (

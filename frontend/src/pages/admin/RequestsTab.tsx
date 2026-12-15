@@ -5,6 +5,7 @@ import { requestsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
 import { Pager, usePageSize } from "@/components/Pager";
+import { SortLabel, sortQuery, useSort } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import { StageChip } from "@/components/Stage";
 import type { MessageKey } from "@/i18n/messages";
@@ -34,6 +35,8 @@ export function RequestsTab({ districts }: RefData) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const rows = usePageSize();
+  const srt = useSort();
+  useEffect(() => setPage(0), [srt.sort]);
   const [items, setItems] = useState<RequestItem[]>([]);
   const [total, setTotal] = useState(0);
   const [openId, setOpenId] = useState<number | null>(null);
@@ -45,10 +48,10 @@ export function RequestsTab({ districts }: RefData) {
     try {
       const r = await requestsApi.list({ status: status || undefined, district_id: district || undefined, waste_type: waste || undefined,
         date_from: from || undefined, date_to: to || undefined, repeat: repeat || undefined, overdue: overdue || undefined,
-        q: query || undefined, limit: rows, offset: page * rows });
+        q: query || undefined, limit: rows, offset: page * rows, ...sortQuery(srt.sort) });
       setItems(r.items); setTotal(r.total);
     } catch (e) { fail(e); }
-  }, [status, district, waste, from, to, repeat, overdue, query, page, rows, fail]);
+  }, [status, district, waste, from, to, repeat, overdue, query, page, rows, srt.sort, fail]);
   useEffect(() => {
     load();
     const s = getSocket();
@@ -90,8 +93,8 @@ export function RequestsTab({ districts }: RefData) {
       <TableContainer>
         <Table size="small" id="rq-table">
           <TableHead><TableRow>
-            <TableCell>{t("rq_number")}</TableCell><TableCell>{t("rq_customer")}</TableCell><TableCell>{t("district")}</TableCell>
-            <TableCell>{t("status")}</TableCell><TableCell sx={{ whiteSpace: "nowrap" }}>{t("created")}</TableCell><TableCell>{t("due_at")}</TableCell>
+            <TableCell><SortLabel s={srt} k="number">{t("rq_number")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="customer">{t("rq_customer")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="district">{t("district")}</SortLabel></TableCell>
+            <TableCell><SortLabel s={srt} k="status">{t("status")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="created">{t("created")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="due">{t("due_at")}</SortLabel></TableCell>
           </TableRow></TableHead>
           <TableBody>
             {items.map((r) => {

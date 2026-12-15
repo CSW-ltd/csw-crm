@@ -17,7 +17,7 @@ from app.models.enums import OPEN_STATUSES, AppealStatus, RequestStatus, Situati
 from app.repositories import customers as customers_repo
 from app.repositories import requests as req_repo
 from app.schemas import AppealAcceptIn, AppealIn, ContractIn, RequestCreateIn
-from app.services import access, customer_service, events, situation
+from app.services import access, customer_service, events, listing, situation
 from app.services.normalize import format_phone
 
 NORM_HOURS = 72
@@ -91,7 +91,8 @@ async def cancel_request(db: AsyncSession, actor: User, request_id: int, reason:
 async def list_requests(db: AsyncSession, actor: User, *, district_id: int | None, status: RequestStatus | None, mine: bool,
                         overdue: bool, q: str | None, limit: int, offset: int, date_from: datetime | None = None,
                         date_to: datetime | None = None, waste_type: WasteType | None = None,
-                        repeat: bool = False, stage: str | None = None, hours: int | None = None) -> tuple[list[Request], int]:
+                        repeat: bool = False, stage: str | None = None, hours: int | None = None,
+                        sort: str | None = None, desc: bool = False) -> tuple[list[Request], int]:
     cond = []
     if hours:
         cond.append(Request.created_at >= utcnow() - timedelta(hours=hours))
@@ -126,14 +127,14 @@ async def list_requests(db: AsyncSession, actor: User, *, district_id: int | Non
         cond += [Request.status.in_([RequestStatus(x) for x in OPEN_STATUSES]), Request.due_at < utcnow()]
     if q and q.strip():
         like = f"%{q.strip()}%"
-        up = q.strip().upper()
         cond.append(Request.number.ilike(like)
-                    | Request.customer_id.in_(select(Customer.id).where(Customer.name.ilike(like) | (Customer.code == up)
-                                                                        | (Customer.stir == q.strip())))
+                    | Request.customer_id.in_(select(Customer.id).where(listing.customer_match(q)))
                     | Request.id.in_(select(OrderForm.request_id).where(OrderForm.number == q.strip())))
     total = (await db.execute(select(func.count()).select_from(Request).where(*cond))).scalar_one()
     order = (Request.finished_at.desc(),) if stage == "green" else (Request.assigned_at.asc(),) if stage == "yellow" else ()
-    rows = (await db.execute(req_repo._with_details(select(Request).where(*cond).order_by(*order, Request.created_at.desc())
+    cols = {"number": Request.number, "customer": select(Customer.name_key).where(Customer.id == Request.customer_id).scalar_subquery(),
+            "district": listing.district_name(Request.district_id), "status": Request.status, "created": Request.created_at, "due": Request.due_at}
+    rows = (await db.execute(req_repo._with_details(select(Request).where(*cond).order_by(*listing.order(sort, desc, cols, (*order, Request.created_at.desc())))
                                                     .limit(limit).offset(offset)))).scalars()
     return list(rows), total
 

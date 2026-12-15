@@ -5,7 +5,7 @@ import { adminApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { PasswordField } from "@/components/PasswordField";
 import { useCan } from "@/hooks/useCan";
-import { usePaged } from "@/components/Pager";
+import { SortLabel, useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { confirmDialog, toast } from "@/lib/alerts";
@@ -35,7 +35,6 @@ export function UsersTab({ districts }: RefData) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [role, setRole] = useState<Role | "">("");
   const [district, setDistrict] = useState<number | "">("");
-  const [q, setQ] = useState("");
   const [form, setForm] = useState<Form | null>(null);
   const [reset, setReset] = useState<{ user: AdminUser; password: string } | null>(null);
   const [accessFor, setAccessFor] = useState<AdminUser | null>(null);
@@ -48,10 +47,12 @@ export function UsersTab({ districts }: RefData) {
   useEffect(() => { load().catch(() => undefined); }, [load]);
 
   const shown = useMemo(() => users.filter((u) =>
-    (!role || u.role === role) && (!district || u.district_ids.includes(district)) &&
-    (!q || `${u.username} ${u.full_name} ${u.phone ?? ""}`.toLowerCase().includes(q.toLowerCase()))), [users, role, district, q]);
-
-  const pg = usePaged(shown);
+    (!role || u.role === role) && (!district || u.district_ids.includes(district))), [users, role, district]);
+  const dNames = (u: AdminUser) => u.district_ids.map(dName).join(", ");
+  const pg = useList(shown, { cols: { username: (u) => u.username, name: (u) => u.full_name, role: (u) => roleLabel(u.role), district: dNames,
+    status: (u) => (u.approval_status === "pending" ? 0 : u.is_active ? 1 : 2) }, text: (u) => [u.username, u.full_name, u.phone, dNames(u)],
+    reset: `${role}|${district}`, searchId: "user-search" });
+  const srt = pg.s;
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
     try { await fn(); if (ok) toast(ok); await load(); return true; }
@@ -94,7 +95,7 @@ export function UsersTab({ districts }: RefData) {
     <Paper variant="outlined" sx={{ p: 2 }}>
       {isAdmin && users.length > 0 && activeAdmins === 1 && <Alert severity="warning" sx={{ mb: 2 }} id="single-admin-warning">{t("single_admin_warning")}</Alert>}
       <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ mb: 2 }}>
-        <TextField id="user-search" size="small" label={t("search")} value={q} onChange={(e) => setQ(e.target.value)} sx={{ flex: 1 }} />
+        {pg.search}
         <TextField id="user-role" size="small" select label={t("role")} value={role} onChange={(e) => setRole(e.target.value as Role | "")} sx={{ minWidth: 190 }}>
           <MenuItem value="">{t("all")}</MenuItem>
           {roles.map((r) => <MenuItem key={r} value={r}>{roleLabel(r)}</MenuItem>)}
@@ -109,8 +110,8 @@ export function UsersTab({ districts }: RefData) {
       <TableContainer>
         <Table size="small">
           <TableHead><TableRow>
-            <TableCell>{t("username")}</TableCell><TableCell>{t("full_name")}</TableCell><TableCell>{t("role")}</TableCell>
-            <TableCell>{t("district")}</TableCell><TableCell>{t("status")}</TableCell><TableCell />
+            <TableCell><SortLabel s={srt} k="username">{t("username")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="name">{t("full_name")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="role">{t("role")}</SortLabel></TableCell>
+            <TableCell><SortLabel s={srt} k="district">{t("district")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="status">{t("status")}</SortLabel></TableCell><TableCell />
           </TableRow></TableHead>
           <TableBody>
             {pg.rows.map((u) => (

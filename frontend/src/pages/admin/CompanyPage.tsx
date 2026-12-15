@@ -6,7 +6,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { accountingApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { usePaged } from "@/components/Pager";
+import { SortLabel, useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -75,7 +75,9 @@ export function CompanyPage() {
   const [b, setB] = useState<Range>(preset("this_month"));
   const [cmp, setCmp] = useState<CompanyCompare | null>(null);
   const [green, setGreen] = useState<{ items: GreenItem[]; total_m3: number; count: number; customer: CompanyCompare["customer"] } | null>(null);
-  const pgG = usePaged(green?.items);
+  const pgG = useList(green?.items, { cols: { date: (g) => g.day, number: (g) => g.number, volume: (g) => g.volume_m3, waste: (g) => g.waste_type, plate: (g) => g.plate,
+    driver: (g) => g.driver_name, closed: (g) => g.closed_via, amount: (g) => g.amount }, text: (g) => [g.number, g.plate, g.driver_name, g.day] });
+  const srt = pgG.s;
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
 
   useEffect(() => {
@@ -170,12 +172,13 @@ export function CompanyPage() {
           <Typography variant="subtitle1" fontWeight={600}>{t("cp_green_title", { n: green.count })}</Typography>
           <Typography sx={{ fontWeight: 700, fontSize: 20 }} data-total>{fmtM3(green.total_m3)}</Typography>
         </Stack>
+        {green.items.length > 0 && <Box sx={{ mb: 1 }}>{pgG.search}</Box>}
         {!green.items.length ? <Alert severity="info">{t("ord_no_green")}</Alert> : <TableContainer>
           <Table size="small" id="green-table">
             <TableHead><TableRow>
-              <TableCell>{t("date")}</TableCell><TableCell>{t("rq_number")}</TableCell><TableCell align="right">{t("cp_m3")}</TableCell>
-              <TableCell>{t("waste_type")}</TableCell><TableCell>{t("vehicle")}</TableCell><TableCell>{t("rq_driver")}</TableCell>
-              <TableCell>{t("cp_closed")}</TableCell><TableCell align="right">{t("cp_amount")}</TableCell>
+              <TableCell><SortLabel s={srt} k="date">{t("date")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="number">{t("rq_number")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="volume">{t("cp_m3")}</SortLabel></TableCell>
+              <TableCell><SortLabel s={srt} k="waste">{t("waste_type")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="plate">{t("vehicle")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="driver">{t("rq_driver")}</SortLabel></TableCell>
+              <TableCell><SortLabel s={srt} k="closed">{t("cp_closed")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="amount">{t("cp_amount")}</SortLabel></TableCell>
             </TableRow></TableHead>
             <TableBody>{pgG.rows.map((g) => (
               <TableRow key={g.id} data-green={g.number}>

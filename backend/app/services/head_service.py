@@ -7,7 +7,7 @@ Qoidalar (wireframe v2.1, qaror 2026-12-10):
 - har amal `role_journal`ga (kim, qachon, nima)."""
 import json
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict, forbidden, invalid, not_found
@@ -19,7 +19,7 @@ from app.models.enums import SituationLevel
 from app.repositories import catalog
 from app.repositories import users as users_repo
 from app.schemas import HeadStaffIn, HeadStaffUpdateIn
-from app.services import access, situation
+from app.services import access, listing, situation
 from app.services.admin_service import _district_names, _resolve_districts, _set_districts, _set_permissions
 from app.services.auth_service import check_password_strength
 
@@ -137,10 +137,15 @@ async def set_access(db: AsyncSession, actor: User, user_id: int, permissions: l
     return await get_access(db, actor, user.id)
 
 
-async def journal(db: AsyncSession, actor: User, offset: int = 0, limit: int = 10) -> dict:
+async def journal(db: AsyncSession, actor: User, offset: int = 0, limit: int = 10, text: str | None = None, sort: str | None = None,
+                  desc: bool = False) -> dict:
     q = select(RoleJournal).where(RoleJournal.role == actor.role.value)
+    who = select(User.full_name).where(User.id == RoleJournal.actor_id).scalar_subquery()
+    if text and text.strip():
+        t = text.strip().lower()
+        q = q.where(or_(func.lower(RoleJournal.text).contains(t, autoescape=True), func.lower(who).contains(t, autoescape=True)))
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
-    rows = list((await db.execute(q.order_by(RoleJournal.id.desc()).offset(offset).limit(limit))).scalars())
+    rows = list((await db.execute(q.order_by(*listing.order(sort, desc, {"at": RoleJournal.created_at, "who": who}, (RoleJournal.id.desc(),))).offset(offset).limit(limit))).scalars())
     names = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_({r.actor_id for r in rows} or {-1})))).all())
     return {"total": total, "items": [{"id": r.id, "at": r.created_at.isoformat(timespec="seconds"), "who": names.get(r.actor_id, "—"),
                                        "kind": r.kind, "text": r.text} for r in rows]}

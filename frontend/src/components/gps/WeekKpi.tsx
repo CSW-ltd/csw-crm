@@ -6,7 +6,8 @@ import { Box, ButtonBase, CircularProgress, Dialog, DialogContent, DialogTitle, 
 import CloseIcon from "@mui/icons-material/Close";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { usePaged } from "@/components/Pager";
+import { SortLabel, useList } from "@/components/ListTools";
+import { usePageSize } from "@/components/Pager";
 import { Pct, XTable, XTd, XTh } from "@/components/XTable";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
@@ -55,6 +56,8 @@ const val = (k: WeekKpiKey, v: WeekKpiVals, fmt: ReturnType<typeof useStatFmt>):
   k === "mfy" ? (v.mfy_pct == null ? "—" : <Pct v={v.mfy_pct / 100} />)
     : k === "time" ? `${fmt(v.t_in, "dur")} / ${fmt(v.t_out, "dur")}` : k === "kon" ? v.kon_missed : v.msp_missed;
 
+const sortVal = (k: WeekKpiKey, v: WeekKpiVals) => (k === "mfy" ? v.mfy_pct : k === "time" ? v.t_out : k === "kon" ? v.kon_missed : v.msp_missed);
+
 function KpiDialog({ k, d, district, onClose }: { k: WeekKpiKey; d: WeekKpi; district?: number; onClose: () => void }) {
   const { t, tErr } = useI18n();
   const fmt = useStatFmt();
@@ -67,8 +70,6 @@ function KpiDialog({ k, d, district, onClose }: { k: WeekKpiKey; d: WeekKpi; dis
   }, [k, dist, tErr]);
   const title = t(`wk_${k}`);
   const dname = d.districts.find((x) => x.district_id === dist)?.name;
-  const pgD = usePaged(d.districts, "d");
-  const pg = usePaged(rows ?? [], `${dist}`);
   const cols: { key: string; label: string; num?: boolean; cell?: (r: Row) => ReactNode }[] =
     k === "mfy" ? [{ key: "name", label: t("wk_c_mahalla") }, { key: "sticks", label: t("wk_c_sticks"), num: true },
       { key: "passed", label: t("wk_c_passed"), num: true }, { key: "left", label: t("wk_c_left"), num: true },
@@ -82,6 +83,10 @@ function KpiDialog({ k, d, district, onClose }: { k: WeekKpiKey; d: WeekKpi; dis
       { key: "mahalla", label: t("wk_c_mahalla") },
       { key: "loc", label: t("wk_c_loc"), cell: (r) => <Link href={`https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lng}#map=18/${r.lat}/${r.lng}`}
         target="_blank" rel="noopener noreferrer" sx={{ fontFamily: "monospace", fontSize: 12 }}>{r.lat}, {r.lng}</Link> }];
+  const size = usePageSize();
+  const pgD = useList(d.districts, { cols: { name: (r) => r.name, value: (r) => sortVal(k, r) }, text: (r) => [r.name], reset: "d" });
+  const pg = useList(rows, { cols: Object.fromEntries(cols.map((c) => [c.key, (r: Row) => r[c.key] as string | number | null])), reset: dist,
+    text: (r) => [r.name, r.mahalla, r.mahallas, r.group] as (string | null)[] });
   return <Dialog open onClose={onClose} fullWidth maxWidth={k === "time" || k === "mfy" ? "md" : "md"}>
     <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>
       <Box sx={{ flex: 1 }}>{title} · {dmy(d.from)}–{dmy(d.to)}{dname ? ` · ${dname}` : ""}</Box>
@@ -89,23 +94,25 @@ function KpiDialog({ k, d, district, onClose }: { k: WeekKpiKey; d: WeekKpi; dis
     </DialogTitle>
     <DialogContent>
       {!dist ? <>
+        <Box sx={{ mb: 1 }}>{pgD.search}</Box>
         <XTable id="wk-districts">
-          <thead><tr><XTh w={40}>№</XTh><XTh>{t("district")}</XTh><XTh num w={160}>{title}</XTh></tr></thead>
+          <thead><tr><XTh w={40}>№</XTh><XTh><SortLabel s={pgD.s} k="name">{t("district")}</SortLabel></XTh><XTh num w={160}><SortLabel s={pgD.s} k="value">{title}</SortLabel></XTh></tr></thead>
           <tbody>{pgD.rows.map((r, i) => <tr key={r.district_id} data-district={r.district_id}>
-            <XTd num>{pgD.page * 10 + i + 1}</XTd>
+            <XTd num>{pgD.page * size + i + 1}</XTd>
             <XTd><Link component="button" underline="hover" sx={{ fontWeight: 600 }} onClick={() => setDist(r.district_id)}>{r.name}</Link></XTd>
             <XTd num>{val(k, r, fmt)}</XTd></tr>)}</tbody>
         </XTable>{pgD.pager}</>
         : <>
           {!single && <Link component="button" onClick={() => setDist(undefined)} sx={{ mb: 1, display: "block" }} id="wk-back">← {t("wk_back")}</Link>}
           {!rows ? <CircularProgress size={22} /> : <>
+            <Box sx={{ mb: 1 }}>{pg.search}</Box>
             <XTable id="wk-detail">
-              <thead><tr><XTh w={40}>№</XTh>{cols.map((c) => <XTh key={c.key} num={c.num}>{c.label}</XTh>)}</tr></thead>
+              <thead><tr><XTh w={40}>№</XTh>{cols.map((c) => <XTh key={c.key} num={c.num}>{c.key === "loc" ? c.label : <SortLabel s={pg.s} k={c.key}>{c.label}</SortLabel>}</XTh>)}</tr></thead>
               <tbody>
                 {pg.rows.map((r, i) => <tr key={String(r.id)} data-row={String(r.id)}>
-                  <XTd num>{pg.page * 10 + i + 1}</XTd>
+                  <XTd num>{pg.page * size + i + 1}</XTd>
                   {cols.map((c) => <XTd key={c.key} num={c.num}>{c.cell ? c.cell(r) : (r[c.key] ?? "—")}</XTd>)}</tr>)}
-                {!rows.length && <tr><XTd cs={cols.length + 1} sx={{ color: "text.secondary", textAlign: "center" }}>{t("wk_empty")}</XTd></tr>}
+                {!pg.shown.length && <tr><XTd cs={cols.length + 1} sx={{ color: "text.secondary", textAlign: "center" }}>{t("wk_empty")}</XTd></tr>}
               </tbody>
             </XTable>{pg.pager}</>}
         </>}

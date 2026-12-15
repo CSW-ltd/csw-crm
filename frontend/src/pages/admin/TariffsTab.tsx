@@ -8,7 +8,9 @@ import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import { tariffsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { STAGE } from "@/components/Stage";
+import { SearchBox, SortLabel, sortRows, useSort } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
+import { searchKey } from "@/lib/searchKey";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import { useAppSelector } from "@/store";
@@ -30,6 +32,10 @@ export function TariffsTab(_: RefData) {
   const [data, setData] = useState<TariffOverview | null>(null);
   const [edit, setEdit] = useState<Target | null>(null);
   const [hist, setHist] = useState<string | null>(null);
+  const srt = useSort();
+  const [q, setQ] = useState("");
+  const found = (ds: TariffOverview["regions"][number]["districts"]) => sortRows(ds.filter((d) => searchKey(d.name).includes(searchKey(q))), srt.sort,
+    { name: (d) => d.name, price: (d) => d.price, source: (d) => (d.own_price != null ? 0 : 1), next: (d) => d.upcoming?.valid_from });
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const load = useCallback(() => tariffsApi.overview(type).then(setData).catch(fail), [fail, type]);
   useEffect(() => { load(); }, [load]);
@@ -64,7 +70,8 @@ export function TariffsTab(_: RefData) {
         {TARIFF_TYPES.map((x) => <ToggleButton key={x} value={x} data-type={x} sx={{ px: 2 }}>
           {t(`ct_${x}` as MessageKey)} · {t(`tf_unit_${x}` as MessageKey)}</ToggleButton>)}
       </ToggleButtonGroup>
-      {data?.regions.map((r) => (
+      <SearchBox id="tariff-search" value={q} onChange={setQ} sx={{ alignSelf: "flex-start" }} />
+      {data?.regions.filter((r) => !q.trim() || found(r.districts).length > 0).map((r) => (
         <Paper key={r.region_id} variant="outlined" sx={{ p: 2 }} data-region={r.name}>
           <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems={{ md: "center" }}>
             <Box sx={{ flex: 1 }}>
@@ -81,10 +88,10 @@ export function TariffsTab(_: RefData) {
           </Stack>
           <History id={`r${r.region_id}`} rows={r.history} />
           <Table size="small" sx={{ mt: 1 }}>
-            <TableHead><TableRow><TableCell>{t("district")}</TableCell><TableCell align="right">{t("tf_current")}</TableCell>
-              <TableCell>{t("tf_source")}</TableCell><TableCell>{t("tf_next")}</TableCell>{isAdmin && <TableCell>{t("tf_manager_lock")}</TableCell>}<TableCell /></TableRow></TableHead>
+            <TableHead><TableRow><TableCell><SortLabel s={srt} k="name">{t("district")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="price">{t("tf_current")}</SortLabel></TableCell>
+              <TableCell><SortLabel s={srt} k="source">{t("tf_source")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="next">{t("tf_next")}</SortLabel></TableCell>{isAdmin && <TableCell>{t("tf_manager_lock")}</TableCell>}<TableCell /></TableRow></TableHead>
             <TableBody>
-              {r.districts.map((d) => <Fragment key={d.district_id}>
+              {found(r.districts).map((d) => <Fragment key={d.district_id}>
                 <TableRow hover data-district={d.name}>
                   <TableCell>{d.name}</TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700, whiteSpace: "nowrap" }} data-price>{d.price != null ? fmtMoney(d.price) : "—"}</TableCell>

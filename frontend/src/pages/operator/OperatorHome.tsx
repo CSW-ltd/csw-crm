@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, Chip, List, ListItemButton, ListItemText, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { adminApi, appealsApi, customersApi, requestsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { usePaged } from "@/components/Pager";
+import { useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import { StageChip } from "@/components/Stage";
 import type { MessageKey } from "@/i18n/messages";
@@ -60,8 +60,8 @@ export function OperatorHome() {
   const [districts, setDistricts] = useState<District[]>([]);
   const [mine, setMine] = useState<RequestItem[]>([]);
   const [appeals, setAppeals] = useState<Appeal[]>([]);
-  const pgM = usePaged(mine);
-  const pgA = usePaged(appeals);
+  const pgM = useList(mine, { cols: {}, text: (r) => [r.number, r.customer.name], searchId: "op-req-search" });
+  const pgA = useList(appeals, { cols: {}, text: (a) => [a.number, a.org_name], searchId: "op-ap-search" });
   const [busy, setBusy] = useState(false);
   const [sec, setSec] = usePersisted<OpSection>("op.section", "call");
   const myDistricts = districts.filter((d) => d.is_active && (me?.district_ids ?? []).includes(d.id));
@@ -231,7 +231,8 @@ export function OperatorHome() {
       {sec === "requests" && <Stack spacing={2}>
         <Typography variant="h5">{t("my_requests_today")}</Typography>
         <Paper variant="outlined" sx={{ p: 2 }}>
-          {!mine.length && <Typography color="text.secondary">—</Typography>}
+          {mine.length > 0 && <Box sx={{ mb: 1 }}>{pgM.search}</Box>}
+          {!pgM.shown.length && <Typography color="text.secondary">—</Typography>}
           <Stack spacing={1} id="op-my-requests">
             {pgM.rows.map((r) => (
               <Box key={r.id} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.25 }}>
@@ -256,7 +257,8 @@ export function OperatorHome() {
       {sec === "appeals" && <Stack spacing={2}>
         <Typography variant="h5">{t("my_appeals")}</Typography>
         <Paper variant="outlined" sx={{ p: 2 }}>
-          {!appeals.length && <Typography color="text.secondary">—</Typography>}
+          {appeals.length > 0 && <Box sx={{ mb: 1 }}>{pgA.search}</Box>}
+          {!pgA.shown.length && <Typography color="text.secondary">—</Typography>}
           <Stack spacing={1} id="op-my-appeals">
             {pgA.rows.map((a) => (
               <Box key={a.id} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.25 }}>

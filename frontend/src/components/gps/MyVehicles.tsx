@@ -5,6 +5,7 @@ import { toast } from "@/lib/alerts";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { Pager, usePageSize } from "@/components/Pager";
+import { SortLabel, sortQuery, useSort } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { formatDateTime } from "@/lib/format";
@@ -30,6 +31,7 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
   const [status, setStatus] = useState<FleetStatus | "">("");
   const [page, setPage] = useState(0);
   const size = usePageSize();
+  const srt = useSort();
   const [bump, setBump] = useState(0);
   const [add, setAdd] = useState<{ plate: string; model: string; district_id: number | "" } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,10 +39,10 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
   const load = useCallback(async () => {
     try {
       setData(await gpsApi.vehicles({ region_id: region || undefined, district_id: dist || undefined, q: q.trim() || undefined,
-        status: status || undefined, page: page + 1, page_size: size }));
+        status: status || undefined, page: page + 1, page_size: size, ...sortQuery(srt.sort) }));
       setErr(null);
     } catch (e) { setErr(tErr(errorCode(e), errorMessage(e))); }
-  }, [region, dist, q, status, page, size, tErr]);
+  }, [region, dist, q, status, page, size, srt.sort, tErr]);
   useEffect(() => { const h = setTimeout(() => { load(); }, q ? 300 : 0); return () => clearTimeout(h); }, [load, q, reload, bump]);
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -52,7 +54,7 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
     if (!add || add.district_id === "") return;
     if (await run(() => gpsApi.addNoGps({ plate: add.plate.trim(), district_id: add.district_id as number, model: add.model.trim() || null }))) setAdd(null);
   };
-  useEffect(() => setPage(0), [region, dist, q, status]);
+  useEffect(() => setPage(0), [region, dist, q, status, srt.sort]);
 
   const districts = (data?.districts ?? []).filter((d) => !region || d.region_id === region);
   const many = (data?.districts.length ?? 0) > 1;
@@ -89,10 +91,10 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
       {data && data.counts.all === 0 && !q ? <Alert severity="info">{t("mv_empty")}</Alert> : <TableContainer>
         <Table size="small">
           <TableHead><TableRow>
-            <TableCell>{t("plate")}</TableCell><TableCell>{t("mv_gps_name")}</TableCell>
-            {many && <TableCell>{t("district")}</TableCell>}
-            <TableCell>{t("status")}</TableCell><TableCell>{t("mv_last")}</TableCell><TableCell>{t("mv_today")}</TableCell>
-            <TableCell>{t("mv_source")}</TableCell><TableCell />
+            <TableCell><SortLabel s={srt} k="plate">{t("plate")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="gps_name">{t("mv_gps_name")}</SortLabel></TableCell>
+            {many && <TableCell><SortLabel s={srt} k="district">{t("district")}</SortLabel></TableCell>}
+            <TableCell><SortLabel s={srt} k="status">{t("status")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="last_at">{t("mv_last")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="in_schedule">{t("mv_today")}</SortLabel></TableCell>
+            <TableCell><SortLabel s={srt} k="origin">{t("mv_source")}</SortLabel></TableCell><TableCell />
           </TableRow></TableHead>
           <TableBody>
             {(data?.items ?? []).map((v) => (

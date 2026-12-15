@@ -4,14 +4,15 @@ from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.api.deps import DB, require_roles
 from app.models import SituationEvent, SituationRead, User
 from app.models.enums import Role, SituationLevel
 from app.schemas import SituationOut, SituationPage, SituationReadIn
-from app.services import access
+from app.services import access, listing
 
 router = APIRouter(prefix="/situation", tags=["situation"])
 # Admin — hammasi; manager va buxgalter — faqat o'z tumanlari hodisalari (tumansiz hodisalar ko'rinmaydi)
@@ -35,6 +36,7 @@ async def _unread(db: AsyncSession, last_read: int, user: User) -> int:
 @router.get("", response_model=SituationPage)
 async def events(level: SituationLevel | None = None, kind: str | None = Query(None, max_length=40), district_id: int | None = None,
                  date_from: date | None = None, date_to: date | None = None, unread: bool = False,
+                 q: str | None = Query(None, max_length=100), sort: str | None = Query(None, max_length=20), desc: bool = False,
                  limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB):
     last = await _last_read(db, user.id)
     cond = _scope(user)
@@ -51,9 +53,15 @@ async def events(level: SituationLevel | None = None, kind: str | None = Query(N
         cond.append(SituationEvent.created_at < datetime.combine(date_to + timedelta(days=1), time.min) - timedelta(hours=5))
     if unread:
         cond += [SituationEvent.id > last, SituationEvent.level != SituationLevel.activity]
+    who = aliased(User)  # asosiy so'rovda User allaqachon ulangan
+    actor = select(who.full_name).where(who.id == SituationEvent.actor_id).scalar_subquery()
+    if q and q.strip():
+        t = q.strip().lower()
+        cond.append(or_(func.lower(SituationEvent.message).contains(t, autoescape=True), func.lower(actor).contains(t, autoescape=True)))
     total = (await db.execute(select(func.count()).select_from(SituationEvent).where(*cond))).scalar_one()
+    cols = {"date": SituationEvent.created_at, "event": SituationEvent.kind, "district": listing.district_name(SituationEvent.district_id), "actor": actor}
     rows = (await db.execute(select(SituationEvent, User.full_name).outerjoin(User, User.id == SituationEvent.actor_id)
-                             .where(*cond).order_by(SituationEvent.id.desc()).limit(limit).offset(offset))).all()
+                             .where(*cond).order_by(*listing.order(sort, desc, cols, (SituationEvent.id.desc(),))).limit(limit).offset(offset))).all()
     pending_refs = [e.ref_id for e, _ in rows if e.kind == "staff_pending" and e.ref_id]
     still_pending = set((await db.execute(select(User.id).where(User.id.in_(pending_refs), User.approval_status == "pending"))).scalars()) \
         if pending_refs else set()

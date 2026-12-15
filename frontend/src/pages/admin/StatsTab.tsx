@@ -10,8 +10,9 @@ import { Link as RouterLink } from "react-router-dom";
 import { topicsApi, type StatQuery } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
+import { searchKey } from "@/lib/searchKey";
 import { getSocket } from "@/lib/socket";
-import { Paged } from "@/components/Pager";
+import { SearchBox, SortLabel, useList, type SortState } from "@/components/ListTools";
 import { VehiclesTab } from "./VehiclesTab";
 import { ContractsPanel } from "./ContractsTab";
 import { DragRow } from "@/components/DragRow";
@@ -462,12 +463,21 @@ function TexDays({ recs, fmt }: { recs: StatRecord[]; fmt: Fmt }) {
   </>;
 }
 
+/** Yozuvlar ro'yxati: qidiruv + ustun bo'yicha tartib (kalit — yozuv maydoni) + sahifalash; plain — kunlar jadvali (qidiruvsiz). */
+const REC_KEYS = ["at", "m", "src", "action", "ref", "customer", "number", "loc", "as", "platform_id", "created_at", "kind", "finished_at", "doc_no", "paid_on", "amount",
+  "source", "cancelled"];
+const REC_COLS = Object.fromEntries(REC_KEYS.map((k) => [k, (r: StatRecord) => r[k] as string | number | boolean | null | undefined]));
+function RecList({ items, plain, children }: { items: StatRecord[]; plain?: boolean; children: (rows: StatRecord[], s: SortState) => ReactNode }) {
+  const l = useList(items, { cols: REC_COLS, text: (r) => [r.number, r.doc_no, r.ref, r.customer, r.platform_id] as (string | null)[], searchId: "stats-rec-search" });
+  return <>{!plain && <Box sx={{ mb: 1 }}>{l.search}</Box>}{children(l.rows, l.s)}{l.pager}</>;
+}
+
 /** S5: xodim yozuvlari — vaqt, ko'rsatkich, hujjat raqami, korxona. */
-function RoleRecs({ recs, company }: { recs: StatRecord[]; company: (r: StatRecord) => ReactNode }) {
+function RoleRecs({ rs, recs, company }: { rs: SortState; recs: StatRecord[]; company: (r: StatRecord) => ReactNode }) {
   const { t } = useI18n();
   return <>
-    <TableHead><TableRow>{["at", "action", "ref"].map((c) => <TableCell key={c}>{t(`st3_w_${c}` as MessageKey)}</TableCell>)}
-      <TableCell>{t("st3_i_customer")}</TableCell></TableRow></TableHead>
+    <TableHead><TableRow>{["at", "action", "ref"].map((c) => <TableCell key={c}><SortLabel s={rs} k={c === "action" ? "m" : c}>{t(`st3_w_${c}` as MessageKey)}</SortLabel></TableCell>)}
+      <TableCell><SortLabel s={rs} k="customer">{t("st3_i_customer")}</SortLabel></TableCell></TableRow></TableHead>
     <TableBody>{recs.map((r) => <TableRow key={String(r.id)} data-m={String(r.m)}>
       <TableCell sx={{ whiteSpace: "nowrap" }}>{dt(String(r.at))}</TableCell>
       <TableCell>{t(`st3_k_${r.m}` as MessageKey)}</TableCell>
@@ -478,12 +488,12 @@ function RoleRecs({ recs, company }: { recs: StatRecord[]; company: (r: StatReco
 }
 
 /** Xodim → amallar: shartnoma tarixi, murojaat holatlari, Vaziyat hodisalari va smenalar. */
-function WrkRecs({ recs, company }: { recs: StatRecord[]; company: (r: StatRecord) => ReactNode }) {
+function WrkRecs({ rs, recs, company }: { rs: SortState; recs: StatRecord[]; company: (r: StatRecord) => ReactNode }) {
   const { t } = useI18n();
   const act = (r: StatRecord) => r.src === "contract" ? t(`ce_ev_${r.action}` as MessageKey) : r.src === "request" ? t(`s_${r.action}` as MessageKey)
     : r.src === "situation" ? t(`k_${r.action}` as MessageKey) : t(`st3_w_${r.action}` as MessageKey);
   return <>
-    <TableHead><TableRow>{["at", "src", "action", "ref"].map((c) => <TableCell key={c}>{t(`st3_w_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+    <TableHead><TableRow>{["at", "src", "action", "ref"].map((c) => <TableCell key={c}><SortLabel s={rs} k={c}>{t(`st3_w_${c}` as MessageKey)}</SortLabel></TableCell>)}</TableRow></TableHead>
     <TableBody>{recs.map((r) => <TableRow key={String(r.id)} data-src={String(r.src)}>
       <TableCell sx={{ whiteSpace: "nowrap" }}>{dt(String(r.at))}</TableCell>
       <TableCell><Chip size="small" variant="outlined" color={r.action === "late" ? "error" : "default"} label={t(`st3_w_${r.src}` as MessageKey)} /></TableCell>
@@ -494,12 +504,12 @@ function WrkRecs({ recs, company }: { recs: StatRecord[]; company: (r: StatRecor
 }
 
 /** Xodim → korxonalar: joylashuvni tasdiqlagani / o'zgartirgani, Platforma ID bilan tuzgani. */
-function IdentRecs({ recs, company }: { recs: StatRecord[]; company: (r: StatRecord) => ReactNode }) {
+function IdentRecs({ rs, recs, company }: { rs: SortState; recs: StatRecord[]; company: (r: StatRecord) => ReactNode }) {
   const { t } = useI18n();
   const LOC: Record<string, "success" | "warning" | "default"> = { confirmed: "success", pending: "warning", none: "default" };
   return <>
-    <TableHead><TableRow>{["customer", "number", "loc", "as"].map((c) => <TableCell key={c}>{t(`st3_i_${c}` as MessageKey)}</TableCell>)}
-      <TableCell>Platforma ID</TableCell><TableCell>{t("st3_w_at")}</TableCell></TableRow></TableHead>
+    <TableHead><TableRow>{["customer", "number", "loc", "as"].map((c) => <TableCell key={c}><SortLabel s={rs} k={c}>{t(`st3_i_${c}` as MessageKey)}</SortLabel></TableCell>)}
+      <TableCell><SortLabel s={rs} k="platform_id">Platforma ID</SortLabel></TableCell><TableCell><SortLabel s={rs} k="at">{t("st3_w_at")}</SortLabel></TableCell></TableRow></TableHead>
     <TableBody>{recs.map((r) => <TableRow key={String(r.id)} data-as={String(r.as)}>
       <TableCell>{company(r)}</TableCell><TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? "—")}</TableCell>
       <TableCell><Chip size="small" color={LOC[String(r.loc)] ?? "default"} label={t(`st3_i_loc_${r.loc}` as MessageKey)} /></TableCell>
@@ -562,6 +572,8 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   pinned?: string[]; onPin?: (k: string) => void; body?: ReactNode }) {
   const { t } = useI18n();
   const [sort, setSort] = useState<{ key: string; asc: boolean } | null>(null);
+  const [dq, setDq] = useState("");  // tuman / xodim nomi bo'yicha qidiruv (pog'ona almashsa tozalanadi)
+  useEffect(() => setDq(""), [drill.r, drill.d, drill.s]);
   useEffect(() => { if (sortKey) setSort({ key: sortKey, asc: !BAD_UP.has(sortKey) }); }, [sortKey]);
   const cov = topic === "cov";
   // Qamrov: har tab faqat o'z ustunlari (MFY / МСП / konteyner)
@@ -605,8 +617,10 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const head = (key: string, label: string) => <TableCell align="right" sortDirection={sort?.key === key ? (sort.asc ? "asc" : "desc") : false}>
     <TableSortLabel active={sort?.key === key} direction={sort?.key === key && !sort.asc ? "desc" : "asc"}
       onClick={() => setSort((s) => ({ key, asc: s?.key === key ? !s.asc : true }))}>{label}</TableSortLabel>{pin(key)}</TableCell>;
-  const order = <T,>(rows: T[], val: (r: T) => number | string | null) => !sort ? rows : [...rows].sort((a, b) => {
-    const p = val(a), q = val(b); const c = p == null ? 1 : q == null ? -1 : p < q ? -1 : p > q ? 1 : 0; return sort.asc ? c : -c; });
+  const nameBox = !cov && topic !== "tex" && <Box sx={{ mb: 1 }}><SearchBox id="stats-name-search" value={dq} onChange={setDq} /></Box>;
+  const order = <T extends { name: string }>(all: T[], val: (r: T) => number | string | null) => { const rows = dq.trim() ? all.filter((r) => searchKey(r.name).includes(searchKey(dq))) : all;
+    return !sort ? rows : [...rows].sort((a, b) => {
+    const p = val(a), q = val(b); const c = p == null ? 1 : q == null ? -1 : p < q ? -1 : p > q ? 1 : 0; return sort.asc ? c : -c; }); };
   const sx = { "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" },
     "& th .pin:not(.on)": { opacity: 0 }, "& th:hover .pin": { opacity: 1 } };
   const colLabel = (k: string) => cov && sub !== "mfy" ? t(OBJ_LABEL[k.replace(/^(msp|kon)_/, "") as (typeof OBJ_K)[number]]) : kLabel(t, k, data.checkpoints);
@@ -619,7 +633,7 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
       : data.districts.filter((d) => !region || d.region_id == null || d.region_id === region.region_id)
         .map((d) => ({ key: d.district_id, name: d.name, values: d.values, trend: d.trend, go: () => setDrill({ r: region, d, s: null }) }));
     const rows = order(units, (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
-    return <>{crumbs}<TableContainer><Table size="small" sx={sx} id={atRegions ? "stats-regions" : "stats-districts"}>
+    return <>{crumbs}{nameBox}<TableContainer><Table size="small" sx={sx} id={atRegions ? "stats-regions" : "stats-districts"}>
       <TableHead><TableRow><TableCell><TableSortLabel active={sort?.key === "name"} direction={sort?.key === "name" && !sort.asc ? "desc" : "asc"}
         onClick={() => setSort((s) => ({ key: "name", asc: s?.key === "name" ? !s.asc : true }))}>{t(atRegions ? "st3_region" : "st3_district")}</TableSortLabel></TableCell>
         {dcols.map(([k]) => head(k, colLabel(k)))}<TableCell>{t("st3_trend8")}</TableCell></TableRow></TableHead>
@@ -659,8 +673,9 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   }
   if (drillData.level === "staff") {
     const rows = order(drillData.rows as StatStaffRow[], (r) => sort?.key === "name" ? r.name : r.values[sort?.key ?? ""] ?? null);
-    return <>{crumbs}{!rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
-      <TableContainer><Table size="small" sx={sx} id="stats-staff"><TableHead><TableRow><TableCell>{t(topic === "tex" ? "st3_vehicle" : "st3_staff")}</TableCell><TableCell>{t(topic === "tex" ? "st3_model" : "st3_role")}</TableCell>
+    return <>{crumbs}{nameBox}{!rows.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
+      <TableContainer><Table size="small" sx={sx} id="stats-staff"><TableHead><TableRow><TableCell><TableSortLabel active={sort?.key === "name"} direction={sort?.key === "name" && !sort.asc ? "desc" : "asc"}
+        onClick={() => setSort((s) => ({ key: "name", asc: s?.key === "name" ? !s.asc : true }))}>{t(topic === "tex" ? "st3_vehicle" : "st3_staff")}</TableSortLabel></TableCell><TableCell>{t(topic === "tex" ? "st3_model" : "st3_role")}</TableCell>
         {scols.map(([k]) => head(k, role ? kLabel(t, k) : t(`${topic === "tex" ? (k === "stuck" ? "st3_j_" : "st3_k_") : "st3_sc_"}${k}` as MessageKey)))}
         {topic === "wrk" && <TableCell>{t("st3_sc_last")}</TableCell>}</TableRow></TableHead>
         <TableBody>{rows.map((r) => <TableRow key={r.user_id} hover sx={{ cursor: "pointer" }} onClick={() => setDrill({ r: drill.r, d: drill.d, s: r })} data-row={r.name}>
@@ -676,9 +691,9 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
   const CT_COLOR: Record<string, "success" | "warning" | "error" | "info" | "primary" | "secondary" | "default"> = { approved: "success", signed: "warning",
     returned: "error", review: "info", ready: "primary", sent: "secondary" };
   return <>{crumbs}{!allRecs.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
-    <Paged items={allRecs} off={cov && sub === "mfy"}>{(recs) => <TableContainer><Table size="small" sx={sx} id="stats-records">
-      {topic === "tex" ? <TexDays recs={recs} fmt={fmt} /> : role ? <RoleRecs recs={recs} company={company} /> : cov ? (sub === "mfy" ? <CovDays recs={recs} fmt={fmt} cps={data.checkpoints ?? []} />
-        : <ObjDays recs={recs} />) : topic === "wrk" ? <WrkRecs recs={recs} company={company} /> : topic === "ident" ? <IdentRecs recs={recs} company={company} /> : topic === "ctr" ? <>
+    <RecList items={allRecs} plain={cov || topic === "tex"}>{(recs, rs) => <TableContainer><Table size="small" sx={sx} id="stats-records">
+      {topic === "tex" ? <TexDays recs={recs} fmt={fmt} /> : role ? <RoleRecs rs={rs} recs={recs} company={company} /> : cov ? (sub === "mfy" ? <CovDays recs={recs} fmt={fmt} cps={data.checkpoints ?? []} />
+        : <ObjDays recs={recs} />) : topic === "wrk" ? <WrkRecs rs={rs} recs={recs} company={company} /> : topic === "ident" ? <IdentRecs rs={rs} recs={recs} company={company} /> : topic === "ctr" ? <>
         <TableHead><TableRow>{["ctr_number", "customer", "day", "type", "status", "stages", "days", "valid_to"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
         <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
           <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>
@@ -689,21 +704,21 @@ function DrillTable({ topic, data, drill, setDrill, drillData, sortKey, fmt, onA
           <TableCell>{r.days != null ? fmt(Number(r.days), "day") : "—"}</TableCell>
           <TableCell>{dmy(String(r.valid_to))}</TableCell>
         </TableRow>)}</TableBody></> : topic === "req" ? <>
-        <TableHead><TableRow>{["number", "customer", "created", "status", "finished", "as"].map((c) => <TableCell key={c}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{([["number", "number"], ["customer", "customer"], ["created", "created_at"], ["status", "kind"], ["finished", "finished_at"], ["as", "as"]]).map(([c, k]) => <TableCell key={c}><SortLabel s={rs} k={k}>{t(`st3_r_${c}` as MessageKey)}</SortLabel></TableCell>)}</TableRow></TableHead>
         <TableBody>{recs.map((r) => <TableRow key={String(r.id)}>
           <TableCell sx={{ fontFamily: "monospace" }}>{String(r.number ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>
           <TableCell>{dt(r.created_at as string)}</TableCell>
           <TableCell><Chip size="small" color={KIND_COLOR[String(r.kind)]} label={t(`st3_s_${r.kind}` as MessageKey)} /></TableCell>
           <TableCell>{dt(r.finished_at as string | null)}</TableCell><TableCell>{t(`st3_as_${r.as}` as MessageKey)}</TableCell>
         </TableRow>)}</TableBody></> : <>
-        <TableHead><TableRow>{["doc", "customer", "paid_on", "amount", "source", "status"].map((c) => <TableCell key={c} align={c === "amount" ? "right" : undefined}>{t(`st3_r_${c}` as MessageKey)}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{([["doc", "doc_no"], ["customer", "customer"], ["paid_on", "paid_on"], ["amount", "amount"], ["source", "source"], ["status", "cancelled"]]).map(([c, k]) => <TableCell key={c} align={c === "amount" ? "right" : undefined}><SortLabel s={rs} k={k}>{t(`st3_r_${c}` as MessageKey)}</SortLabel></TableCell>)}</TableRow></TableHead>
         <TableBody>{recs.map((r) => <TableRow key={String(r.id)} sx={{ opacity: r.cancelled ? 0.6 : 1 }}>
           <TableCell sx={{ fontFamily: "monospace" }}>{String(r.doc_no ?? `#${r.id}`)}</TableCell><TableCell>{company(r)}</TableCell>
           <TableCell>{dmy(String(r.paid_on))}</TableCell><TableCell align="right" sx={{ fontFamily: "monospace" }}>{fmt(r.amount as number, "som")}</TableCell>
           <TableCell>{t(`st3_ps_${r.source}` as MessageKey)}</TableCell>
           <TableCell><Chip size="small" color={r.cancelled ? "error" : "success"} variant="outlined" label={t(r.cancelled ? "st3_r_cancelled" : "st3_r_active")} /></TableCell>
         </TableRow>)}</TableBody></>}
-    </Table></TableContainer>}</Paged>}
+    </Table></TableContainer>}</RecList>}
     {allRecs.length >= (drillData.limit ?? Infinity) && <Typography variant="caption" color="text.secondary">{t("st3_limit", { n: drillData.limit ?? 0 })}</Typography>}
   </>;
 }

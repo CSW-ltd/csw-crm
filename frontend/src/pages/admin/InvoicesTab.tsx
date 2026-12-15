@@ -9,7 +9,7 @@ import { accountingApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { STAGE } from "@/components/Stage";
 import { useCan } from "@/hooks/useCan";
-import { usePaged } from "@/components/Pager";
+import { SortLabel, useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -57,8 +57,11 @@ export function OrderFormsTab({ districts }: RefData) {
   }, [month, district, fail]);
   const items = useMemo(() => (data?.items ?? []).filter((x) => !customer || x.customer_id === customer), [data, customer]);
   const custs = useMemo(() => (data?.customers ?? []).filter((x) => !customer || x.customer_id === customer), [data, customer]);
-  const pgI = usePaged(items);
-  const pgC = usePaged(custs);
+  const dn = (id: number | null) => districts.find((d) => d.id === id)?.name;
+  const pgI = useList(items, { cols: { date: (x) => x.day, customer: (x) => x.customer_name, request: (x) => x.number, form: (x) => x.form_number, volume: (x) => x.volume_m3,
+    contract: (x) => x.contract, price: (x) => x.price, amount: (x) => x.amount }, text: (x) => [x.customer_name, x.code, x.number, x.form_number, x.contract], reset: customer });
+  const pgC = useList(custs, { cols: { customer: (x) => x.name, code: (x) => x.code, district: (x) => dn(x.district_id), forms: (x) => x.forms,
+    usage: (x) => x.usage?.pct, total: (x) => x.total }, text: (x) => [x.name, x.code, dn(x.district_id)], reset: customer });
 
   return (
     <Stack spacing={2} id="order-forms">
@@ -87,11 +90,11 @@ export function OrderFormsTab({ districts }: RefData) {
       </Box>
 
       <Paper variant="outlined" sx={{ p: 2 }}>
-        <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>{t("inv_by_company")}</Typography>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 1 }}><Typography variant="subtitle1" fontWeight={600}>{t("inv_by_company")}</Typography>{pgC.search}</Stack>
         <TableContainer><Table size="small" id="of-customers">
-          <TableHead><TableRow><TableCell>{t("cmp_name")}</TableCell><TableCell>{t("cust_code")}</TableCell><TableCell>{t("district")}</TableCell>
-            <TableCell align="right">{t("inv_forms_count")}</TableCell><TableCell>{t("ctr_usage")}</TableCell>
-            <TableCell align="right">{t("inv_amount")}</TableCell></TableRow></TableHead>
+          <TableHead><TableRow><TableCell><SortLabel s={pgC.s} k="customer">{t("cmp_name")}</SortLabel></TableCell><TableCell><SortLabel s={pgC.s} k="code">{t("cust_code")}</SortLabel></TableCell><TableCell><SortLabel s={pgC.s} k="district">{t("district")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={pgC.s} k="forms">{t("inv_forms_count")}</SortLabel></TableCell><TableCell><SortLabel s={pgC.s} k="usage">{t("ctr_usage")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={pgC.s} k="total">{t("inv_amount")}</SortLabel></TableCell></TableRow></TableHead>
           <TableBody>
             {pgC.rows.map((c) => <TableRow key={c.customer_id} hover data-row={c.code}>
               <TableCell>{c.name}</TableCell><TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>{c.code}</TableCell>
@@ -107,12 +110,12 @@ export function OrderFormsTab({ districts }: RefData) {
       </Paper>
 
       <Paper variant="outlined" sx={{ p: 2 }}>
-        <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>{t("inv_forms_list")}</Typography>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 1 }}><Typography variant="subtitle1" fontWeight={600}>{t("inv_forms_list")}</Typography>{pgI.search}</Stack>
         <TableContainer><Table size="small" id="of-items">
           <TableHead><TableRow>
-            <TableCell>{t("date")}</TableCell><TableCell>{t("cmp_name")}</TableCell><TableCell>{t("inv_request")}</TableCell><TableCell>{t("of_no")}</TableCell>
-            <TableCell align="right">{t("cmp_volume")}</TableCell><TableCell>{t("inv_contract")}</TableCell>
-            <TableCell align="right">{t("inv_price")}</TableCell><TableCell align="right">{t("inv_amount")}</TableCell>
+            <TableCell><SortLabel s={pgI.s} k="date">{t("date")}</SortLabel></TableCell><TableCell><SortLabel s={pgI.s} k="customer">{t("cmp_name")}</SortLabel></TableCell><TableCell><SortLabel s={pgI.s} k="request">{t("inv_request")}</SortLabel></TableCell><TableCell><SortLabel s={pgI.s} k="form">{t("of_no")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={pgI.s} k="volume">{t("cmp_volume")}</SortLabel></TableCell><TableCell><SortLabel s={pgI.s} k="contract">{t("inv_contract")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={pgI.s} k="price">{t("inv_price")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={pgI.s} k="amount">{t("inv_amount")}</SortLabel></TableCell>
           </TableRow></TableHead>
           <TableBody>
             {pgI.rows.map((x) => <TableRow key={x.request_id} hover data-form={x.number} data-pending={x.pending || undefined}
@@ -160,7 +163,10 @@ export function InvoicesTab({ districts }: RefData) {
   const noPhone = useMemo(() => (data?.items ?? []).filter((i) => i.status === "draft" && !i.has_phone), [data]);
   const sendable = (data?.items ?? []).filter((i) => i.status === "draft" && i.has_phone).length;
   const rows = filter === "no_phone" && noPhone.length ? noPhone : data?.items ?? [];
-  const pg = usePaged(rows);
+  const dn = (id: number | null) => districts.find((d) => d.id === id)?.name;
+  const pg = useList(rows, { cols: { number: (x) => x.number, customer: (x) => x.customer_name, district: (x) => dn(x.district_id), forms: (x) => x.forms_count,
+    total: (x) => x.total, vat: (x) => x.vat, status: (x) => x.status }, text: (x) => [x.number, x.customer_name, x.code, dn(x.district_id)], reset: filter, searchId: "inv-search" });
+  const srt = pg.s;
 
   const run = async () => {
     setBusy(true);
@@ -217,11 +223,12 @@ export function InvoicesTab({ districts }: RefData) {
           <Chip label={`${t("inv_filter_no_phone")} · ${noPhone.length}`} color={filter === "no_phone" ? "warning" : "default"}
             onClick={() => setFilter("no_phone")} data-filter="no_phone" />
         </Stack>}
+        <Box sx={{ mb: 1 }}>{pg.search}</Box>
         <TableContainer><Table size="small" id="inv-table">
           <TableHead><TableRow>
-            <TableCell>{t("inv_number")}</TableCell><TableCell>{t("cmp_name")}</TableCell><TableCell>{t("district")}</TableCell>
-            <TableCell align="right">{t("inv_forms_count")}</TableCell><TableCell align="right">{t("inv_amount")}</TableCell>
-            <TableCell align="right">{t("inv_vat")}</TableCell><TableCell>{t("inv_status")}</TableCell><TableCell />
+            <TableCell><SortLabel s={srt} k="number">{t("inv_number")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="customer">{t("cmp_name")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="district">{t("district")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={srt} k="forms">{t("inv_forms_count")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="total">{t("inv_amount")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={srt} k="vat">{t("inv_vat")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="status">{t("inv_status")}</SortLabel></TableCell><TableCell />
           </TableRow></TableHead>
           <TableBody>
             {pg.rows.map((i) => <TableRow key={i.id} hover data-invoice={i.number ?? `draft-${i.id}`} data-status={i.status}>

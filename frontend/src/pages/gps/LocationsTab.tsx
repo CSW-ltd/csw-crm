@@ -10,6 +10,7 @@ import { locationsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { usePaged } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
+import { searchKey } from "@/lib/searchKey";
 import { toast } from "@/lib/alerts";
 import type { Geofence, LocationQueue, LocationQueueItem } from "@/types";
 import type { MapValue } from "@/components/MapEditor";
@@ -42,9 +43,9 @@ export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) =>
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
+    const s = searchKey(q);
     return items.filter((x) => (filter === "all" || x.state === filter) && (!s || [x.contract?.number, x.customer.name, x.customer.legal_address]
-      .some((v) => (v ?? "").toLowerCase().includes(s))));
+      .some((v) => searchKey(v).includes(s))));
   }, [items, q, filter]);
   const pg = usePaged(shown, `${q}|${filter}`);
   const cur = items.find((x) => x.customer.id === sel) ?? null;

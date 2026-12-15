@@ -3,7 +3,9 @@ import { Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuIt
   TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { adminApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { SearchBox, SortLabel, sortRows, useSort } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
+import { searchKey } from "@/lib/searchKey";
 import { confirmDialog, toast } from "@/lib/alerts";
 import type { District } from "@/types";
 import type { RefData } from "./AdminHome";
@@ -31,6 +33,9 @@ function DistrictsList({ regions, districts, reload, canWrite }: RefData) {
   const { t, tErr } = useI18n();
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
+  const srt = useSort();
+  const [q, setQ] = useState("");
+  const found = sortRows(districts.filter((d) => searchKey(d.name).includes(searchKey(q))), srt.sort, { name: (d) => d.name, status: (d) => (d.is_active ? 0 : 1) });
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -50,17 +55,17 @@ function DistrictsList({ regions, districts, reload, canWrite }: RefData) {
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
-      {canWrite && <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1 }}>
-        <Button variant="contained" onClick={() => setForm({ name: "", region_id: regions[0]?.id ?? "" })}>{t("new_district")}</Button>
-      </Stack>}
-      {regions.map((r) => (
+      <Stack direction="row" justifyContent="space-between" sx={{ mb: 1 }}><SearchBox id="district-search" value={q} onChange={setQ} />
+        {canWrite && <Button variant="contained" onClick={() => setForm({ name: "", region_id: regions[0]?.id ?? "" })}>{t("new_district")}</Button>}
+      </Stack>
+      {regions.filter((r) => !q.trim() || found.some((d) => d.region_id === r.id)).map((r) => (
         <Stack key={r.id} sx={{ mb: 2 }}>
           <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 0.5 }}>{r.name}</Typography>
           <TableContainer>
             <Table size="small">
-              <TableHead><TableRow><TableCell>{t("district")}</TableCell><TableCell>{t("status")}</TableCell>{canWrite && <TableCell />}</TableRow></TableHead>
+              <TableHead><TableRow><TableCell><SortLabel s={srt} k="name">{t("district")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="status">{t("status")}</SortLabel></TableCell>{canWrite && <TableCell />}</TableRow></TableHead>
               <TableBody>
-                {districts.filter((d) => d.region_id === r.id).map((d) => (
+                {found.filter((d) => d.region_id === r.id).map((d) => (
                   <TableRow key={d.id} sx={{ opacity: d.is_active ? 1 : 0.55 }}>
                     <TableCell>{d.name}</TableCell>
                     <TableCell><Chip size="small" color={d.is_active ? "success" : "default"} label={t(d.is_active ? "active" : "inactive")} /></TableCell>

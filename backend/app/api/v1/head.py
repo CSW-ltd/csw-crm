@@ -50,9 +50,10 @@ async def put_access(user_id: int, body: HeadAccessIn, user: User = Head, db: As
 
 
 @router.get("/journal")
-async def journal(page: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=200), user: User = Head, db: AsyncSession = DB) -> dict:
+async def journal(page: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=200),
+                  q: str | None = Query(None, max_length=100), sort: str | None = Query(None, max_length=20), desc: bool = False, user: User = Head, db: AsyncSession = DB) -> dict:
     """Rol bo'yicha o'zgarishlar jurnali, yangisi yuqorida."""
-    return await svc.journal(db, user, page * limit, limit)
+    return await svc.journal(db, user, page * limit, limit, q, sort, desc)
 
 
 @router.get("/districts")

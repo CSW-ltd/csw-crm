@@ -514,10 +514,11 @@ async def map_layers(request: Request, district_id: int | None = Query(None), al
 @router.get("/vehicles")
 async def vehicles(region_id: int | None = None, district_id: int | None = None, q: str | None = Query(None, max_length=60),
                    status: str | None = Query(None, pattern="^(online|nosignal|nogps|unlinked|inactive)$"), page: int = Query(1, ge=1),
-                   page_size: int = Query(10, ge=1, le=200), user: User = Book, db: AsyncSession = DB) -> dict:
+                   page_size: int = Query(10, ge=1, le=200),
+                   sort: str | None = Query(None, max_length=20), desc: bool = False, user: User = Book, db: AsyncSession = DB) -> dict:
     """«Mening mashinalarim»: SmartGPS «Мониторинг» ro'yxatidan kelgan tuman mashinalari, doira bo'yicha (faqat o'qish)."""
     return await vehicles_view.listing(db, user, region_id=region_id, district_id=district_id, q=q, status=status, page=page,
-                                       page_size=page_size)
+                                       page_size=page_size, sort=sort, desc=desc)
 
 
 class NoGpsVehicleIn(BaseModel):

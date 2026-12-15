@@ -56,8 +56,8 @@ class CancelIn(BaseModel):
 @router.get("/payments")
 async def list_payments(q: str | None = Query(None, max_length=100), date_from: date | None = None, date_to: date | None = None,
                         customer_id: int | None = None, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-                        user: User = View, db: AsyncSession = DB) -> dict:
-    rows, total, s = await payments.search(db, user, q, date_from, date_to, customer_id, limit, offset)
+                        sort: str | None = Query(None, max_length=20), desc: bool = False, user: User = View, db: AsyncSession = DB) -> dict:
+    rows, total, s = await payments.search(db, user, q, date_from, date_to, customer_id, limit, offset, sort, desc)
     return {"items": [payments.out(p) for p in rows], "total": total, "sum": s}
 
 

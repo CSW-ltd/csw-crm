@@ -4,6 +4,7 @@ import { Button, Chip, FormControlLabel, MenuItem, Paper, Stack, Switch, Table, 
 import { customersApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { Pager, usePageSize } from "@/components/Pager";
+import { SortLabel, sortQuery, useSort } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { useCan } from "@/hooks/useCan";
@@ -44,6 +45,8 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
   const [kind, setKind] = useState<CustomerKind | "">("");
   const [page, setPage] = useState(0);
   const rows = usePageSize();
+  const srt = useSort();
+  useEffect(() => setPage(0), [srt.sort]);
   const [openId, setOpenId] = useState<number | "new" | null>(null);
   const [importOpen, setImportOpen] = useState(false);
 
@@ -53,11 +56,11 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
   const load = useCallback(async () => {
     try {
       const res = await customersApi.search({ district_id: district || undefined, q: query || undefined, incomplete: incomplete || undefined,
-        location: loc || undefined, kind: kind || undefined, limit: rows, offset: page * rows });
+        location: loc || undefined, kind: kind || undefined, limit: rows, offset: page * rows, ...sortQuery(srt.sort) });
       setItems(res.items);
       setTotal(res.total);
     } catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); }
-  }, [district, query, incomplete, loc, kind, page, rows, tErr]);
+  }, [district, query, incomplete, loc, kind, page, rows, srt.sort, tErr]);
   useEffect(() => { load(); }, [load]);
 
   const resetPage = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(0); };
@@ -93,8 +96,8 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
       <TableContainer>
         <Table size="small">
           <TableHead><TableRow>
-            <TableCell>№</TableCell><TableCell>{t("customer_name")}</TableCell><TableCell>{t("district")}</TableCell>
-            <TableCell>{t("stir")}</TableCell><TableCell>{t("phone")}</TableCell><TableCell>{t("status")}</TableCell><TableCell>{t("location")}</TableCell>
+            <TableCell><SortLabel s={srt} k="no">№</SortLabel></TableCell><TableCell><SortLabel s={srt} k="name">{t("customer_name")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="district">{t("district")}</SortLabel></TableCell>
+            <TableCell><SortLabel s={srt} k="stir">{t("stir")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="phone">{t("phone")}</SortLabel></TableCell><TableCell>{t("status")}</TableCell><TableCell><SortLabel s={srt} k="location">{t("location")}</SortLabel></TableCell>
           </TableRow></TableHead>
           <TableBody>
             {items.map((c) => (

@@ -5,7 +5,7 @@ import UploadIcon from "@mui/icons-material/UploadFile";
 import HistoryIcon from "@mui/icons-material/History";
 import { registryApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { usePaged } from "@/components/Pager";
+import { SortLabel, sortRows, useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { confirmDialog, toast } from "@/lib/alerts";
@@ -30,7 +30,15 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
   const [mapping, setMapping] = useState<Record<string, RegMapping>>({});
   const [busy, setBusy] = useState<"" | "check" | "import">("");
   const [history, setHistory] = useState<{ d: RegDistrict | null; items: RegBatch[] } | null>(null);
-  const pgH = usePaged(history?.items);
+  const dn = (id: number) => districts.find((d) => d.id === id)?.name;
+  const pgH = useList(history?.items, { cols: { reg_h_at: (b) => b.at, st3_district: (b) => dn(b.district_id), reg_h_file: (b) => b.file_name, reg_h_mode: (b) => b.mode,
+    reg_h_rows: (b) => b.rows, reg_h_added: (b) => b.added, reg_h_updated: (b) => b.updated, reg_h_removed: (b) => b.removed, reg_h_liq: (b) => b.liquidated,
+    reg_h_err: (b) => b.errors + b.duplicates, reg_h_by: (b) => b.by, reg_h_live: (b) => (b.deleted_at ? null : b.live) },
+    text: (b) => [b.file_name, b.sheet, dn(b.district_id), b.by], reset: history?.d?.district_id });
+  const ov = useList(rows, { cols: {}, text: (r) => [r.name, r.soato] });  // tumanlar — sahifalanmaydi, faqat qidiruv va tartib
+  const srt = ov.s;
+  const ovRows = sortRows(ov.shown, srt.sort, { name: (r) => r.name, soato: (r) => r.soato, foreign: (r) => r.foreign, active: (r) => r.active, idle: (r) => r.idle,
+    oked: (r) => r.with_oked, contracts: (r) => r.from_contracts, last: (r) => r.last?.at });
   const input = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => { registryApi.overview().then(setRows).catch(fail); }, [fail]);
@@ -107,15 +115,16 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
         <input ref={input} type="file" hidden accept=".xlsx,.xls,.csv" onChange={(e) => pick(e.target.files?.[0])} />
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("reg_hint")}</Typography>
+      <Box sx={{ mb: 1 }}>{ov.search}</Box>
       {!rows ? <CircularProgress size={20} /> : <Table size="small" id="registry-districts" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
-        <TableHead><TableRow><TableCell>{t("st3_district")}</TableCell>
-          <TableCell><Tooltip title={t("reg_soato_hint")}><span>SOATO</span></Tooltip></TableCell>
-          <TableCell><Tooltip title={t("reg_foreign_hint")}><span>{t("reg_foreign")}</span></Tooltip></TableCell>
-          <TableCell align="right">{t("reg_active")}</TableCell>
-          <TableCell align="right">{t("reg_idle")}</TableCell><TableCell align="right">{t("reg_with_oked")}</TableCell>
-          <TableCell align="right"><Tooltip title={t("reg_from_contracts_hint")}><span>{t("reg_from_contracts")}</span></Tooltip></TableCell>
-          <TableCell>{t("reg_last")}</TableCell></TableRow></TableHead>
-        <TableBody>{rows.map((r) => <TableRow key={r.district_id} hover sx={{ cursor: r.last ? "pointer" : undefined }} data-row={r.name}
+        <TableHead><TableRow><TableCell><SortLabel s={srt} k="name">{t("st3_district")}</SortLabel></TableCell>
+          <TableCell><Tooltip title={t("reg_soato_hint")}><span><SortLabel s={srt} k="soato">SOATO</SortLabel></span></Tooltip></TableCell>
+          <TableCell><Tooltip title={t("reg_foreign_hint")}><span><SortLabel s={srt} k="foreign">{t("reg_foreign")}</SortLabel></span></Tooltip></TableCell>
+          <TableCell align="right"><SortLabel s={srt} k="active">{t("reg_active")}</SortLabel></TableCell>
+          <TableCell align="right"><SortLabel s={srt} k="idle">{t("reg_idle")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="oked">{t("reg_with_oked")}</SortLabel></TableCell>
+          <TableCell align="right"><Tooltip title={t("reg_from_contracts_hint")}><span><SortLabel s={srt} k="contracts">{t("reg_from_contracts")}</SortLabel></span></Tooltip></TableCell>
+          <TableCell><SortLabel s={srt} k="last">{t("reg_last")}</SortLabel></TableCell></TableRow></TableHead>
+        <TableBody>{ovRows.map((r) => <TableRow key={r.district_id} hover sx={{ cursor: r.last ? "pointer" : undefined }} data-row={r.name}
           onClick={() => r.last && openHistory(r)}>
           <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
           <TableCell onClick={(e) => e.stopPropagation()}>
@@ -160,9 +169,9 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
         <DialogTitle>{t("reg_history")}{history?.d ? `: ${history.d.name}` : ""}</DialogTitle>
         <DialogContent dividers>
           {!history?.items.length ? <Typography color="text.secondary">{t("st3_empty")}</Typography> :
-            <Table size="small" sx={{ "& th": { fontWeight: 700 } }}><TableHead><TableRow>
+            <><Box sx={{ mb: 1 }}>{pgH.search}</Box><Table size="small" sx={{ "& th": { fontWeight: 700 } }}><TableHead><TableRow>
               {["reg_h_at", "st3_district", "reg_h_file", "reg_h_mode", "reg_h_rows", "reg_h_added", "reg_h_updated", "reg_h_removed", "reg_h_liq", "reg_h_err", "reg_h_by", "reg_h_live", ""]
-                .map((k) => <TableCell key={k}>{k ? t(k as MessageKey) : ""}</TableCell>)}</TableRow></TableHead>
+                .map((k) => <TableCell key={k}>{k ? <SortLabel s={pgH.s} k={k}>{t(k as MessageKey)}</SortLabel> : ""}</TableCell>)}</TableRow></TableHead>
               <TableBody>{pgH.rows.map((b) => <TableRow key={b.id} data-batch={b.id} sx={b.deleted_at ? { opacity: 0.55 } : undefined}>
                 <TableCell>{dt(b.at)}</TableCell><TableCell>{districts.find((d) => d.id === b.district_id)?.name ?? b.district_id}</TableCell>
                 <TableCell>{b.file_name}<Box component="span" sx={{ color: "text.secondary" }}> / {b.sheet}</Box></TableCell>
@@ -173,7 +182,7 @@ export function RegistryPanel({ districts }: { districts: District[] }) {
                 <TableCell>{b.deleted_at
                   ? <Chip size="small" label={t("reg_deleted", { n: n(b.deleted_rows ?? 0), at: dt(b.deleted_at) })} />
                   : <Button size="small" color="error" onClick={() => delBatch(b)} data-del={b.id}>{t("reg_del_btn")}</Button>}</TableCell>
-              </TableRow>)}</TableBody></Table>}{pgH.pager}
+              </TableRow>)}</TableBody></Table></>}{pgH.pager}
         </DialogContent>
         <DialogActions><Button onClick={() => setHistory(null)}>{t("close")}</Button></DialogActions>
       </Dialog>

@@ -3,7 +3,7 @@ import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, M
 import { appealsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
-import { usePaged } from "@/components/Pager";
+import { useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -23,7 +23,7 @@ export function AppealsTab({ districts }: RefData) {
   const closed = useClosed();  // R2b
   const [status, setStatus] = usePersisted<"new" | "accepted" | "rejected" | "">("appeals.status", "new");
   const [items, setItems] = useState<Appeal[]>([]);
-  const pg = usePaged(items);
+  const pg = useList(items, { cols: {}, text: (a) => [a.number, a.org_name, districtLabel(districts, a.district_id), a.address, a.caller_name, a.caller_phone], searchId: "ap-search" });
   const [rejecting, setRejecting] = useState<Appeal | null>(null);
   const [contractFor, setContractFor] = useState<Appeal | null>(null);
 
@@ -39,13 +39,14 @@ export function AppealsTab({ districts }: RefData) {
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack direction="row" spacing={1.5} sx={{ mb: 2 }}>
+        {pg.search}
         <TextField id="ap-status" size="small" select label={t("status")} value={status} sx={{ minWidth: 200 }}
           onChange={(e) => setStatus(e.target.value as typeof status)}>
           <MenuItem value="">{t("status_all")}</MenuItem>
           {(["new", "accepted", "rejected"] as const).map((s) => <MenuItem key={s} value={s}>{t(`ap_${s}` as MessageKey)}</MenuItem>)}
         </TextField>
       </Stack>
-      {!items.length && <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>{t("appeals_empty")}</Typography>}
+      {!pg.shown.length && <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>{t("appeals_empty")}</Typography>}
       <Stack spacing={1.5} id="appeals-list">
         {pg.rows.map((a) => (
           <Box key={a.id} data-appeal={a.number} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5,

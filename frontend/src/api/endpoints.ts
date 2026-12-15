@@ -4,6 +4,8 @@ import { closeSocket } from "@/lib/socket";
 import type { CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus , RecalcState, Waybill, WaybillCheck} from "@/types";
 
+/** Server sahifalaydigan ro'yxat: ustun bo'yicha tartib */
+export type SortQuery = { sort?: string; desc?: boolean };
 export type SiteBody = { district_id: number; name: string; lat: number; lng: number; geofence: Geofence };
 /** D3b: bozor nuqtalari — ko'rish (legal tanlaydi), yaratish / ko'chirish — GPS */
 export const sitesApi = {
@@ -147,7 +149,7 @@ export const gpsApi = {
   map: (scope: GpsScope) => api.get<MapLayers>("/gps/map", { params: scope }).then((r) => r.data),
   track: (vehicle_id: number, day?: string) => api.get<VehicleTrackDay>(`/gps/vehicles/${vehicle_id}/track`, { params: { day } }).then((r) => r.data),
   /** «Mening mashinalarim» — doira bo'yicha, sahifa 1 dan */
-  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; page?: number; page_size?: number }) =>
+  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; page?: number; page_size?: number } & SortQuery) =>
     api.get<FleetList>("/gps/vehicles", { params }).then((r) => r.data),
   /** GPS o'rnatilmagan mashina (GPS xodimi — o'z tumani, admin) */
   addNoGps: (body: { plate: string; district_id: number; model?: string | null }) =>
@@ -198,7 +200,7 @@ export const headApi = {
   resetPassword: (id: number, password: string) => api.post<AdminUser>(`/head/staff/${id}/reset-password`, { password }).then((r) => r.data),
   access: (id: number) => api.get<{ user_id: number; permissions: string[]; template: string[] }>(`/head/staff/${id}/access`).then((r) => r.data),
   setAccess: (id: number, permissions: string[]) => api.put(`/head/staff/${id}/access`, { permissions }).then((r) => r.data),
-  journal: (page: number, limit: number) => api.get<HeadJournal>("/head/journal", { params: { page, limit } }).then((r) => r.data),
+  journal: (params: { page: number; limit: number; q?: string } & SortQuery) => api.get<HeadJournal>("/head/journal", { params }).then((r) => r.data),
   districts: () => api.get<{ id: number; name: string }[]>("/head/districts").then((r) => r.data),
   functions: () => api.get<HeadFunction[]>("/head/functions").then((r) => r.data),
   closeFn: (key: string, district_ids: number[], reason: string) => api.put<HeadFunction[]>(`/head/functions/${key}`, { district_ids, reason }).then((r) => r.data),
@@ -262,7 +264,7 @@ export type CustomerFields = { name: string; district_id: number; stir?: string 
 export type ContractCreate = { number: string; type: ContractType; signed_on?: string | null; price?: number | null; valid_from: string; valid_to: string };
 
 export const customersApi = {
-  search: (params: CustomerQuery) => api.get<{ items: CustomerListItem[]; total: number }>("/customers", { params }).then((r) => r.data),
+  search: (params: CustomerQuery & SortQuery) => api.get<{ items: CustomerListItem[]; total: number }>("/customers", { params }).then((r) => r.data),
   get: (id: number) => api.get<CustomerDetail>(`/customers/${id}`).then((r) => r.data),
   create: (body: CustomerFields) => api.post<CustomerDetail>("/customers", body).then((r) => r.data),
   update: (id: number, body: Partial<Omit<CustomerFields, "district_id">>) => api.patch<CustomerDetail>(`/customers/${id}`, body).then((r) => r.data),
@@ -290,7 +292,7 @@ export type SituationQuery = { level?: SituationLevel; kind?: string; district_i
   unread?: boolean; limit?: number; offset?: number };
 
 export const situationApi = {
-  list: (params: SituationQuery) =>
+  list: (params: SituationQuery & SortQuery & { q?: string }) =>
     api.get<{ items: SituationEvent[]; total: number; unread: number; last_read_id: number }>("/situation", { params }).then((r) => r.data),
   unread: () => api.get<{ unread: number }>("/situation/unread").then((r) => r.data),
   markRead: (up_to_id?: number) => api.post<{ unread: number; last_read_id: number }>("/situation/read", { up_to_id }).then((r) => r.data),
@@ -308,7 +310,7 @@ export const requestsApi = {
   summary: (hours: number, district_id?: number) => api.get<{ hours: number; red: number; black: number; yellow: number; green: number }>(
     "/requests-summary", { params: { hours, district_id } }).then((r) => r.data),
   list: (params: { hours?: number; stage?: "red" | "black" | "yellow" | "green"; mine?: boolean; overdue?: boolean; repeat?: boolean; status?: string; district_id?: number; waste_type?: string;
-    date_from?: string; date_to?: string; q?: string; limit?: number; offset?: number }) =>
+    date_from?: string; date_to?: string; q?: string; limit?: number; offset?: number } & SortQuery) =>
     api.get<{ items: RequestItem[]; total: number }>("/requests", { params }).then((r) => r.data),
   openFor: (customer_id: number) => api.get<RequestItem[]>("/requests/open", { params: { customer_id } }).then((r) => r.data),
   create: (body: OrderFields & { customer_id: number; confirm_repeat?: boolean }) => api.post<RequestItem>("/requests", body).then((r) => r.data),
@@ -448,7 +450,7 @@ export const accountingApi = {
     { params: { a_from: a[0], a_to: a[1], b_from: b[0], b_to: b[1] } }).then((r) => r.data),
   green: (id: number) => api.get<{ customer: CompanyCompare["customer"]; items: GreenItem[]; total_m3: number; count: number }>(
     `/accounting/companies/${id}/green`).then((r) => r.data),
-  payments: (params: { q?: string; date_from?: string; date_to?: string; customer_id?: number; limit?: number; offset?: number }) =>
+  payments: (params: { q?: string; date_from?: string; date_to?: string; customer_id?: number; limit?: number; offset?: number } & SortQuery) =>
     api.get<{ items: PaymentItem[]; total: number; sum: number }>("/accounting/payments", { params }).then((r) => r.data),
   /** force — takror ogohlantirishidan keyin «Baribir saqlash» */
   addPayment: (body: { customer_id: number; paid_on: string; amount: number; doc_no?: string | null; note?: string | null; force?: boolean }) =>

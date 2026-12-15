@@ -10,6 +10,7 @@ import { adminApi, situationApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { SITUATION_EVENT, useSituation, useSituationText } from "@/components/Situation";
 import { Pager, usePageSize } from "@/components/Pager";
+import { SearchBox, SortLabel, sortQuery, useSort } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { clearSessionAlerts, onSessionAlert, sessionAlerts, toast } from "@/lib/alerts";
@@ -63,11 +64,17 @@ export function SituationTab({ districts }: RefData) {
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [page, setPage] = useState(0);
   const rows = usePageSize();
+  const srt = useSort();
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => { const h = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(h); }, [q]);
+  useEffect(() => setPage(0), [srt.sort, query]);
 
   const load = useCallback(async () => {
     try {
       const res = await situationApi.list({ level: level || undefined, kind: kind || undefined, district_id: district || undefined,
-        date_from: from || undefined, date_to: to || undefined, unread: onlyUnread || undefined, limit: rows, offset: page * rows });
+        date_from: from || undefined, date_to: to || undefined, unread: onlyUnread || undefined, limit: rows, offset: page * rows,
+        q: query || undefined, ...sortQuery(srt.sort) });
       setItems(res.items);
       setTotal(res.total);
       setLastRead(res.last_read_id);
@@ -75,7 +82,7 @@ export function SituationTab({ districts }: RefData) {
     } catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); }
     // ctx.setUnread barqaror (useState setter)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [level, kind, district, from, to, onlyUnread, page, rows, tErr]);
+  }, [level, kind, district, from, to, onlyUnread, page, rows, query, srt.sort, tErr]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     const onNew = () => load();
@@ -109,6 +116,7 @@ export function SituationTab({ districts }: RefData) {
     <Stack spacing={2}>
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ mb: 2 }} alignItems={{ md: "center" }} useFlexGap flexWrap="wrap">
+          <SearchBox id="s-search" value={q} onChange={setQ} />
           <TextField id="s-level" size="small" select label={t("sit_level")} value={level} sx={{ minWidth: 150 }}
             onChange={(e) => reset(setLevel)(e.target.value as SituationLevel | "")}>
             <MenuItem value="">{t("all")}</MenuItem>
@@ -140,8 +148,8 @@ export function SituationTab({ districts }: RefData) {
         <TableContainer>
           <Table size="small">
             <TableHead><TableRow>
-              <TableCell width={36} /><TableCell sx={{ whiteSpace: "nowrap" }}>{t("date")}</TableCell><TableCell>{t("sit_event")}</TableCell>
-              <TableCell>{t("district")}</TableCell><TableCell>{t("sit_actor")}</TableCell>
+              <TableCell width={36} /><TableCell><SortLabel s={srt} k="date">{t("date")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="event">{t("sit_event")}</SortLabel></TableCell>
+              <TableCell><SortLabel s={srt} k="district">{t("district")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="actor">{t("sit_actor")}</SortLabel></TableCell>
             </TableRow></TableHead>
             <TableBody>
               {items.map((ev) => {

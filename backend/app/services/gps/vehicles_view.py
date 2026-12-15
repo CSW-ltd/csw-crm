@@ -20,6 +20,7 @@ from app.services.gps.names import plate_key
 ROLES = (Role.gps, Role.admin, Role.manager)
 STATUSES = ("online", "nosignal", "nogps", "unlinked", "inactive")
 PAGE = 10
+SORTS = ("plate", "gps_name", "district", "status", "last_at", "in_schedule", "origin")
 
 
 def _iso(d: datetime | None) -> str | None:
@@ -27,7 +28,8 @@ def _iso(d: datetime | None) -> str | None:
 
 
 async def listing(db: AsyncSession, user: User, *, region_id: int | None = None, district_id: int | None = None,
-                  q: str | None = None, status: str | None = None, page: int = 1, now: datetime | None = None, page_size: int = PAGE) -> dict:
+                  q: str | None = None, status: str | None = None, page: int = 1, now: datetime | None = None, page_size: int = PAGE,
+                  sort: str | None = None, desc: bool = False) -> dict:
     if user.role not in ROLES:
         raise forbidden("Mashinalar ro'yxati sizga ochiq emas")
     if district_id is not None:
@@ -72,6 +74,11 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
     counts = {"all": len(sel), **{s: sum(1 for r in sel if r["status"] == s) for s in STATUSES}}
     if status in STATUSES:
         sel = [r for r in sel if r["status"] == status]
+    if sort:
+        if sort not in SORTS:
+            raise invalid("bad_sort", "Tartib: " + ", ".join(SORTS))
+        val = (lambda r: STATUSES.index(r["status"])) if sort == "status" else (lambda r: r[sort].lower() if isinstance(r[sort], str) else r[sort])
+        sel = sorted((r for r in sel if r[sort] is not None), key=val, reverse=desc) + [r for r in sel if r[sort] is None]
     page = max(1, page)
     return {"items": sel[(page - 1) * page_size: page * page_size], "total": len(sel), "page": page, "page_size": page_size, "counts": counts,
             "regions": sorted(({"id": i, "name": regions.get(i)} for i in {d.region_id for d in dists.values()}), key=lambda x: x["name"] or ""),

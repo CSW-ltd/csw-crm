@@ -3,7 +3,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
   TableHead, TableRow, Typography } from "@mui/material";
 import { customersApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { usePaged } from "@/components/Pager";
+import { SortLabel, useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import { formatDateTime } from "@/lib/format";
 import { toast } from "@/lib/alerts";
@@ -16,7 +16,9 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
   const [report, setReport] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<ImportBatch[]>([]);
-  const pg = usePaged(history);
+  const pg = useList(history, { cols: { date: (b) => b.created_at, file: (b) => b.file_name, rows: (b) => b.rows_total, new: (b) => b.customers_created,
+    old: (b) => b.customers_merged, skipped: (b) => b.rows_skipped }, text: (b) => [b.file_name] });
+  const srt = pg.s;
 
   const loadHistory = () => customersApi.batches().then(setHistory).catch(() => undefined);
   useEffect(() => { loadHistory(); }, []);
@@ -85,9 +87,10 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
 
           {history.length > 0 && <Box>
             <Typography variant="subtitle2" gutterBottom>{t("import_history")}</Typography>
+            <Box sx={{ mb: 1 }}>{pg.search}</Box>
             <Table size="small">
-              <TableHead><TableRow><TableCell>{t("date")}</TableCell><TableCell>{t("file")}</TableCell><TableCell align="right">{t("imp_rows")}</TableCell>
-                <TableCell align="right">{t("imp_new")}</TableCell><TableCell align="right">{t("imp_existing")}</TableCell><TableCell align="right">{t("imp_skipped")}</TableCell></TableRow></TableHead>
+              <TableHead><TableRow><TableCell><SortLabel s={srt} k="date">{t("date")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="file">{t("file")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="rows">{t("imp_rows")}</SortLabel></TableCell>
+                <TableCell align="right"><SortLabel s={srt} k="new">{t("imp_new")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="old">{t("imp_existing")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="skipped">{t("imp_skipped")}</SortLabel></TableCell></TableRow></TableHead>
               <TableBody>{pg.rows.map((b) => <TableRow key={b.id}>
                 <TableCell sx={{ whiteSpace: "nowrap" }}>{formatDateTime(new Date(b.created_at + "Z"))}</TableCell>
                 <TableCell sx={{ wordBreak: "break-all" }}>{b.file_name}</TableCell><TableCell align="right">{b.rows_total}</TableCell>

@@ -1,12 +1,13 @@
 /** R2a: rol rahbari «Boshqaruv» — «Xodimlar» (o'z roli, barcha tumanlar: yaratish darhol faol, tahrir, bloklash, parol,
  * huquqlar faqat rol shabloni ichida) va «O'zgarishlar jurnali». gps / legal / operator / accountant portallarida bir xil. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Radio, RadioGroup, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/PersonAdd";
 import { headApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { Pager, usePaged, usePageSize } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
+import { SearchBox, useList, SortLabel, sortQuery, useSort } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import { MESSAGES, type MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -26,7 +27,6 @@ export function HeadStaff() {
   const single = SINGLE.has(role);
   const [rows, setRows] = useState<AdminUser[] | null>(null);
   const [districts, setDistricts] = useState<{ id: number; name: string }[]>([]);
-  const [q, setQ] = useState("");
   const [form, setForm] = useState<Form | null>(null);
   const [pwd, setPwd] = useState<{ u: AdminUser; p: string } | null>(null);
   const [acc, setAcc] = useState<{ u: AdminUser; tpl: string[]; on: string[] } | null>(null);
@@ -35,11 +35,10 @@ export function HeadStaff() {
   const load = useCallback(() => headApi.staff().then(setRows).catch(fail), [fail]);
   useEffect(() => { load(); headApi.districts().then(setDistricts).catch(fail); }, [load, fail]);
   const dName = (id: number) => districts.find((d) => d.id === id)?.name ?? `#${id}`;
-  const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return (rows ?? []).filter((u) => !s || [u.full_name, u.username, u.phone].some((v) => (v ?? "").toLowerCase().includes(s)));
-  }, [rows, q]);
-  const pg = usePaged(shown, q);
+  const dNames = (u: AdminUser) => u.district_ids.map(dName).join(", ");
+  const pg = useList(rows, { cols: { name: (u) => u.full_name, login: (u) => u.username, districts: dNames,
+    state: (u) => (u.approval_status === "pending" ? 0 : u.is_active ? 1 : 2) }, text: (u) => [u.full_name, u.username, u.phone, dNames(u)], searchId: "head-search" });
+  const { shown, s: srt } = pg;
   const run = async (f: () => Promise<unknown>, ok: string) => {
     setBusy(true);
     try { await f(); toast(ok, "success"); await load(); return true; } catch (e) { fail(e); return false; } finally { setBusy(false); }
@@ -64,7 +63,7 @@ export function HeadStaff() {
     <Paper variant="outlined" sx={{ p: 2 }} id="head-staff">
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
         <Typography variant="h6" sx={{ flex: 1 }}>{t("hd_staff_title", { role: t(`r_${role}` as MessageKey) })}</Typography>
-        <TextField size="small" label={t("hd_search")} value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 240 }} />
+        {pg.search}
         <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setForm(EMPTY)} id="head-new">{t("hd_new")}</Button>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("hd_staff_hint")}</Typography>
@@ -72,8 +71,8 @@ export function HeadStaff() {
         <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
           <Table size="small" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover", whiteSpace: "nowrap" } }}>
             <TableHead><TableRow>
-              <TableCell>{t("hd_col_name")}</TableCell><TableCell>{t("hd_col_login")}</TableCell><TableCell>{t("hd_col_districts")}</TableCell>
-              <TableCell>{t("hd_col_state")}</TableCell><TableCell align="right" />
+              <TableCell><SortLabel s={srt} k="name">{t("hd_col_name")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="login">{t("hd_col_login")}</SortLabel></TableCell><TableCell><SortLabel s={srt} k="districts">{t("hd_col_districts")}</SortLabel></TableCell>
+              <TableCell><SortLabel s={srt} k="state">{t("hd_col_state")}</SortLabel></TableCell><TableCell align="right" />
             </TableRow></TableHead>
             <TableBody>{pg.rows.map((u) => (
               <TableRow key={u.id} data-head-user={u.username} sx={{ opacity: u.is_active ? 1 : 0.6 }}>
@@ -153,16 +152,22 @@ export function HeadJournalView() {
   const { t, tErr } = useI18n();
   const [page, setPage] = useState(0);
   const size = usePageSize();
+  const srt = useSort();
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => { const h = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(h); }, [q]);
+  useEffect(() => setPage(0), [srt.sort, query]);
   const [data, setData] = useState<HeadJournal | null>(null);
-  useEffect(() => { headApi.journal(page, size).then(setData).catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error")); }, [page, size, tErr]);
+  useEffect(() => { headApi.journal({ page, limit: size, q: query || undefined, ...sortQuery(srt.sort) }).then(setData).catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error")); }, [page, size, query, srt.sort, tErr]);
   return (
     <Paper variant="outlined" sx={{ p: 2 }} id="head-journal">
       <Typography variant="h6" sx={{ mb: 0.5 }}>{t("hd_journal")}</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("hd_journal_hint")}</Typography>
+      <SearchBox id="head-journal-search" value={q} onChange={setQ} sx={{ mb: 1 }} />
       {!data ? <Typography color="text.secondary">…</Typography> : !data.items.length ? <Alert severity="info">{t("hd_journal_empty")}</Alert> : <>
         <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
           <Table size="small" sx={{ "& th": { fontWeight: 700, bgcolor: "action.hover" } }}>
-            <TableHead><TableRow><TableCell sx={{ width: 170 }}>{t("date")}</TableCell><TableCell sx={{ width: 200 }}>{t("hd_who")}</TableCell>
+            <TableHead><TableRow><TableCell sx={{ width: 170 }}><SortLabel s={srt} k="at">{t("date")}</SortLabel></TableCell><TableCell sx={{ width: 200 }}><SortLabel s={srt} k="who">{t("hd_who")}</SortLabel></TableCell>
               <TableCell>{t("hd_what")}</TableCell></TableRow></TableHead>
             <TableBody>{data.items.map((j) => <TableRow key={j.id} data-journal={j.kind}>
               <TableCell sx={{ whiteSpace: "nowrap" }}>{dt(j.at)}</TableCell><TableCell>{j.who}</TableCell><TableCell>{j.text}</TableCell>

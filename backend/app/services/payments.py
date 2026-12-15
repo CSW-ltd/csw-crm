@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.core.errors import AppError, conflict, invalid, not_found
 from app.db.base import utcnow
 from app.models import Customer, Payment, User
-from app.services import access, situation
+from app.services import access, listing, situation
 
 
 def out(p: Payment) -> dict:
@@ -110,7 +110,7 @@ async def cancel(db: AsyncSession, actor: User, pid: int, reason: str) -> Paymen
 
 
 async def search(db: AsyncSession, actor: User, q: str | None, date_from: date | None, date_to: date | None, customer_id: int | None,
-                 limit: int, offset: int) -> tuple[list[Payment], int, float]:
+                 limit: int, offset: int, sort: str | None = None, desc: bool = False) -> tuple[list[Payment], int, float]:
     cond = []
     s = access.scope(actor)
     if s is not None:
@@ -123,12 +123,14 @@ async def search(db: AsyncSession, actor: User, q: str | None, date_from: date |
         cond.append(Payment.paid_on <= date_to)
     if q and q.strip():
         t = q.strip()
-        cond.append(or_(Payment.doc_no == t, Payment.customer_id.in_(select(Customer.id).where(
-            (Customer.code == t.upper()) | Customer.name.ilike(f"%{t}%") | (Customer.stir == t)))))
+        cond.append(or_(Payment.doc_no == t, Payment.customer_id.in_(select(Customer.id).where(listing.customer_match(t)))))
     total = (await db.execute(select(func.count()).select_from(Payment).where(*cond))).scalar_one()
     active = (await db.execute(select(func.coalesce(func.sum(Payment.amount), 0)).where(*cond, Payment.cancelled_at.is_(None)))).scalar_one()
+    cust = lambda c: select(c).where(Customer.id == Payment.customer_id).scalar_subquery()  # noqa: E731
+    cols = {"date": Payment.paid_on, "customer": cust(Customer.name_key), "code": cust(Customer.code), "amount": Payment.amount, "doc": Payment.doc_no,
+            "source": Payment.source}
     rows = (await db.execute(select(Payment).where(*cond).options(selectinload(Payment.customer))
-                             .order_by(Payment.paid_on.desc(), Payment.id.desc()).limit(limit).offset(offset))).scalars()
+                             .order_by(*listing.order(sort, desc, cols, (Payment.paid_on.desc(), Payment.id.desc()))).limit(limit).offset(offset))).scalars()
     return list(rows), total, float(active)
 
 

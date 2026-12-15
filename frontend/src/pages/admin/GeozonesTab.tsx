@@ -4,6 +4,7 @@ import { Alert, Box, Button, Chip, MenuItem, Paper, Stack, Table, TableBody, Tab
 import UploadIcon from "@mui/icons-material/UploadFile";
 import { dispatchApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { SortLabel, sortRows, useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { GpsImportReport, GpsImportSummary } from "@/types";
@@ -61,6 +62,9 @@ export function GeozonesTab({ districts }: RefData) {
       await loadSum();
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
+  const gz = useList(sum?.districts, { cols: {}, text: (r) => [r.district] });
+  const srt = gz.s;
+  const gzRows = sortRows(gz.shown, srt.sort, { district: (r) => r.district, mahallas: (r) => r.mahallas, sticks: (r) => r.sticks, boundaries: (r) => r.boundaries, vehicles: (r) => r.vehicles_linked });
   const mapped = Object.keys(mapping).length;
   const dName = (id: number | null) => districts.find((d) => d.id === id)?.name ?? "—";
 
@@ -70,12 +74,13 @@ export function GeozonesTab({ districts }: RefData) {
       <CoverageSettingsCard />
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>{t("gz_summary")}</Typography>
+        <Box sx={{ mb: 1 }}>{gz.search}</Box>
         <TableContainer><Table size="small" id="gz-summary">
-          <TableHead><TableRow><TableCell>{t("district")}</TableCell><TableCell align="right">{t("gz_mahallas")}</TableCell>
-            <TableCell align="right">{t("gz_sticks")}</TableCell><TableCell align="right">{t("gz_boundaries")}</TableCell>
-            <TableCell align="right">{t("gz_vehicles")}</TableCell></TableRow></TableHead>
+          <TableHead><TableRow><TableCell><SortLabel s={srt} k="district">{t("district")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="mahallas">{t("gz_mahallas")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={srt} k="sticks">{t("gz_sticks")}</SortLabel></TableCell><TableCell align="right"><SortLabel s={srt} k="boundaries">{t("gz_boundaries")}</SortLabel></TableCell>
+            <TableCell align="right"><SortLabel s={srt} k="vehicles">{t("gz_vehicles")}</SortLabel></TableCell></TableRow></TableHead>
           <TableBody>
-            {sum?.districts.map((r) => <TableRow key={r.district_id} data-district={r.district_id}>
+            {gzRows.map((r) => <TableRow key={r.district_id} data-district={r.district_id}>
               <TableCell>{r.district}</TableCell><TableCell align="right">{r.mahallas}</TableCell><TableCell align="right">{r.sticks}</TableCell>
               <TableCell align="right">{r.boundaries}{r.boundaries < r.mahallas && <Chip size="small" color="warning" variant="outlined" sx={{ ml: 0.5 }}
                 label={t("gz_no_boundary_n", { n: r.mahallas - r.boundaries })} />}</TableCell>

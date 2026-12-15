@@ -6,7 +6,7 @@ import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogT
 import AddIcon from "@mui/icons-material/Add";
 import { sitesApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { usePaged } from "@/components/Pager";
+import { useList } from "@/components/ListTools";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { Geofence, Site, SiteDetail } from "@/types";
@@ -18,7 +18,7 @@ export function SitesTab({ districtId, districts, canEdit }: { districtId?: numb
   const { t, tErr } = useI18n();
   const [items, setItems] = useState<Site[] | null>(null);
   const [open, setOpen] = useState<Site | "new" | null>(null);
-  const pg = usePaged(items);
+  const pg = useList(items, { cols: {}, text: (s) => [s.name, districts.find((d) => d.id === s.district_id)?.name], searchId: "site-search" });
   const load = useCallback(() => sitesApi.list(districtId).then(setItems).catch((e) => { setItems([]); toast(tErr(errorCode(e), errorMessage(e)), "error"); }),
     [districtId, tErr]);
   useEffect(() => { load(); }, [load]);
@@ -30,7 +30,8 @@ export function SitesTab({ districtId, districts, canEdit }: { districtId?: numb
         <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>{t("site_hint")}</Typography>
         {canEdit && <Button id="site-new" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setOpen("new")}>{t("site_new")}</Button>}
       </Stack>
-      {!items.length && <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>{t("site_empty")}</Typography>}
+      {items.length > 0 && <Box>{pg.search}</Box>}
+      {!pg.shown.length && <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>{t("site_empty")}</Typography>}
       {pg.rows.map((s) => (
         <Box key={s.id} data-site={s.id} onClick={() => setOpen(s)} sx={{ cursor: "pointer", border: 1, borderColor: "divider", borderLeft: 6,
           borderLeftColor: "info.main", borderRadius: 1, p: 1.5, "&:hover": { bgcolor: "action.hover" } }}>

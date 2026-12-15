@@ -7,6 +7,7 @@ import { accountingApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { STAGE } from "@/components/Stage";
 import { usePaged } from "@/components/Pager";
+import { searchKey } from "@/lib/searchKey";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
@@ -38,8 +39,8 @@ export function CompaniesTab({ districts, districtId, showDistrict, hidePanel, b
   }, [tErr, districtId]);
 
   const rows = useMemo(() => {
-    const t0 = q.trim().toLowerCase();
-    const list = (data?.items ?? []).filter((r) => !t0 || r.name.toLowerCase().includes(t0) || (r.code ?? "").toLowerCase().includes(t0));
+    const t0 = searchKey(q);
+    const list = (data?.items ?? []).filter((r) => !t0 || searchKey(r.name).includes(t0) || (r.code ?? "").toLowerCase().includes(t0));
     const k = sort.key, m = sort.dir === "asc" ? 1 : -1;
     return [...list].sort((a, b) => m * (k === "name" || k === "code"
       ? String(a[k] ?? "").localeCompare(String(b[k] ?? ""), "uz") : (a[k] as number) - (b[k] as number)));

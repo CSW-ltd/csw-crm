@@ -8,6 +8,7 @@ from sqlalchemy.orm import aliased, selectinload
 
 from app.models import Contract, Customer, CustomerContact, ImportBatch
 from app.models.enums import LocationStatus
+from app.services import listing
 from app.services.normalize import format_phone, key, phone_digits
 
 
@@ -17,7 +18,8 @@ def _active_contract_exists(today: date):
 
 
 async def search(db: AsyncSession, *, district_id: int | None, q: str | None, incomplete: bool, location: LocationStatus | None,
-                 limit: int, offset: int, scope: set[int] | None = None, kind: str | None = None) -> tuple[list[Customer], int, dict[int, int]]:
+                 limit: int, offset: int, scope: set[int] | None = None, kind: str | None = None,
+                 sort: str | None = None, desc: bool = False) -> tuple[list[Customer], int, dict[int, int]]:
     cond = []
     if district_id:
         cond.append(Customer.district_id == district_id)
@@ -50,7 +52,9 @@ async def search(db: AsyncSession, *, district_id: int | None, q: str | None, in
     total = (await db.execute(select(func.count()).select_from(Customer).where(*cond))).scalar_one()
     rows = list((await db.execute(
         select(Customer).where(*cond).options(selectinload(Customer.contracts))
-        .order_by(Customer.district_id, Customer.name).limit(limit).offset(offset))).scalars())
+        .order_by(*listing.order(sort, desc, {"no": Customer.fixed_no, "name": Customer.name_key, "district": listing.district_name(Customer.district_id),
+                                              "stir": func.coalesce(Customer.stir, Customer.pinfl), "phone": Customer.phone,
+                                              "location": Customer.location_status}, (Customer.district_id, Customer.name, Customer.id))).limit(limit).offset(offset))).scalars())
     counts = dict((await db.execute(
         select(CustomerContact.customer_id, func.count()).where(CustomerContact.customer_id.in_([c.id for c in rows]))
         .group_by(CustomerContact.customer_id))).all()) if rows else {}
