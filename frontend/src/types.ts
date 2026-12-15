@@ -753,10 +753,15 @@ export interface BusinessTypeIn { name_uz: string; name_ru?: string | null; name
 export type CtrKind = "day" | "week" | "month" | "year";
 export interface CtrCard { kind: CtrKind; from: string; to: string; prev_from: string; prev_to: string; current: boolean; total: number; prev: number;
   bins: number[]; labels: string[]; now_idx: number | null }
-export interface CtrAgg { n: number; sum: number; draft: number; review: number; sent: number; signed: number; approved: number; returned: number }
+export interface CtrAgg { n: number; sum: number; draft: number; review: number; sent: number; signed: number; approved: number; returned: number;
+  /** Reestr bilan solishtirish: mos / farq bor / reestrda yo'q; registry — reestrdagi faol korxonalar (xodim pog'onasida yo'q) */
+  reg_match: number; reg_diff: number; reg_none: number; registry?: number }
+export type RegState = "match" | "diff" | "none";
+export interface CtrRegistry { contract_id: number; number: string; customer_id: number; state: RegState;
+  fields: { key: string; contract: string | null; registry: string | null; diff: boolean; main: boolean }[] }
 export interface CtrEnteredRow extends CtrAgg { region_id?: number; district_id?: number; user_id?: number | null; name: string; role?: string | null }
 export interface CtrEnteredRec { id: number; number: string; customer_id: number; customer: string; created_at: string; type: ContractType; status: string;
-  source: string; sum: number }
+  source: string; sum: number; registry: RegState; stir: string | null }
 export type CtrEnteredDrill = { level: "regions" | "districts" | "staff"; from: string; to: string; rows: CtrEnteredRow[]; total: CtrAgg }
   | { level: "records"; total: number; offset: number; page: number; rows: CtrEnteredRec[] };
 export interface CtrCov { total: number; signed: number; process: number }

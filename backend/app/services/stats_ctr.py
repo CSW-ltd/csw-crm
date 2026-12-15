@@ -7,7 +7,7 @@ Summa — `contracts.totals(...)["total"]` (QQS bilan).
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import invalid
@@ -15,8 +15,10 @@ from app.db.base import utcnow
 from app.models import AppSetting, Contract, Customer, District, RegistryEntity, User
 from app.services import business_types as bt
 from app.services.registry_sync import REGISTRY
+from app.services import registry_compare as rc
 from app.services import stats_topics as st
-from app.services.contracts import totals
+from app.services.contracts import STATUS_ORDER, totals
+from app.services.normalize import key as text_key
 
 STATUS_COLS = ("draft", "review", "sent", "signed", "approved", "returned")  # review — tekshiruv + ruxsat (ready)
 PAGE = 10
@@ -24,6 +26,24 @@ PAGE = 10
 
 def _sum(c: Contract) -> float:
     return float(totals(c.type, c.price, c.annual_volume, c.annual_trips, c.valid_from, c.valid_to)["total"])
+
+
+def _order(rows: list[dict], cols: tuple[str, ...], sort: str | None, desc: bool, rank: dict[str, dict] | None = None) -> list[dict]:
+    """Ustun bo'yicha tartib (bo'sh qiymat doim oxirida); sort yo'q — kelgan tartib."""
+    if not sort:
+        return rows
+    if sort not in cols:
+        raise invalid("bad_sort", "Tartib: " + ", ".join(cols))
+    val = lambda r: (rank or {}).get(sort, {}).get(r[sort], r[sort])  # noqa: E731
+    norm = lambda v: text_key(v) if isinstance(v, str) else v  # noqa: E731
+    full = [r for r in rows if r[sort] not in (None, "")]
+    return sorted(full, key=lambda r: norm(val(r)), reverse=desc) + [r for r in rows if r[sort] in (None, "")]
+
+
+def _find(rows: list[dict], cols: tuple[str, ...], q: str | None) -> list[dict]:
+    """Qidiruv: har so'z biror ustunda (kirill / lotin farqsiz)."""
+    words = text_key(q).split()
+    return [r for r in rows if all(w in " ".join(text_key(str(r[c] or "")) for c in cols) for w in words)] if words else rows
 
 
 def _col(status: str) -> str | None:
@@ -109,9 +129,17 @@ async def entered(db: AsyncSession, user: User, day: str | None = None, week: st
             "year": _card("year", year, created, now)}
 
 
+async def _custs(db: AsyncSession, contracts: list[Contract]) -> dict[int, Customer]:
+    ids = sorted({c.customer_id for c in contracts})
+    out: dict[int, Customer] = {}
+    for i in range(0, len(ids), 1000):
+        out |= {x.id: x for x in (await db.execute(select(Customer).where(Customer.id.in_(ids[i:i + 1000])))).scalars()}
+    return out
+
+
 async def entered_drill(db: AsyncSession, user: User, kind: str, value: str | None = None, district_id: int | None = None,
                         region_id: int | None = None, staff_id: int | None = None, offset: int = 0, now: datetime | None = None,
-                        limit: int = PAGE) -> dict:
+                        limit: int = PAGE, q: str | None = None, sort: str | None = None, desc: bool = False) -> dict:
     """Viloyatlar (filtrsiz) → tumanlar (region_id) → xodimlar (district_id) → shartnomalar (district_id + staff_id, 10 tadan)."""
     now = now or utcnow()
     d0, d1 = _period(kind, value, st.local(now).date())
@@ -122,17 +150,23 @@ async def entered_drill(db: AsyncSession, user: User, kind: str, value: str | No
             raise invalid("district_required", "Tuman tanlanmagan")
         want = staff_id or None  # 0 — muallifsiz (import / tizim)
         mine = sorted((c for c, _ in rows if c.created_by_id == want), key=lambda c: (c.created_at, c.id), reverse=True)
-        custs = {x.id: x for x in (await db.execute(select(Customer).where(Customer.id.in_({c.customer_id for c in mine[offset:offset + limit]} or {-1})))).scalars()}
-        return {"level": "records", "total": len(mine), "offset": offset, "page": limit,
-                "rows": [{"id": c.id, "number": c.display_number, "customer_id": c.customer_id,
-                          "customer": custs[c.customer_id].name if c.customer_id in custs else "", "created_at": c.created_at.isoformat(),
-                          "type": c.type.value, "status": c.status, "source": c.source, "sum": round(_sum(c), 2)}
-                         for c in mine[offset:offset + limit]]}
+        custs = await _custs(db, mine)
+        regs_ = await rc.states(db, list(custs.values()))
+        recs = [{"id": c.id, "number": c.display_number, "customer_id": c.customer_id, "customer": (cu.parent or cu).name, "stir": (cu.parent or cu).stir,
+                 "created_at": c.created_at.isoformat(), "type": c.type.value, "status": c.status, "source": c.source, "sum": round(_sum(c), 2),
+                 "registry": regs_[c.customer_id]} for c in mine if (cu := custs.get(c.customer_id))]
+        recs = _order(_find(recs, ("number", "customer", "stir"), q), ("number", "customer", "created_at", "type", "status", "sum", "registry"), sort, desc,
+                      {"status": {x: i for i, x in enumerate(STATUS_ORDER)}, "registry": {"none": 0, "diff": 1, "match": 2}})
+        return {"level": "records", "total": len(recs), "offset": offset, "page": limit, "rows": recs[offset:offset + limit]}
+
+    custs = await _custs(db, [c for c, _ in rows])
+    states = await rc.states(db, list(custs.values()))
 
     def agg(items) -> dict:
-        v = {"n": 0, "sum": 0.0, **{k: 0 for k in STATUS_COLS}}
+        v = {"n": 0, "sum": 0.0, **{k: 0 for k in STATUS_COLS}, **{f"reg_{k}": 0 for k in ("match", "diff", "none")}}
         for c in items:
             v["n"] += 1
+            v[f"reg_{states.get(c.customer_id, 'none')}"] += 1
             v["sum"] += _sum(c)
             if col := _col(c.status):
                 v[col] += 1
@@ -149,17 +183,26 @@ async def entered_drill(db: AsyncSession, user: User, kind: str, value: str | No
         level = "staff"
     else:
         dist, regs = await st._units(db, scope)
+        in_reg = dict((await db.execute(select(RegistryEntity.district_id, func.count()).where(
+            RegistryEntity.origin == REGISTRY, RegistryEntity.status == "active").group_by(RegistryEntity.district_id))).all())
         by_d: dict[int, list] = defaultdict(list)
         for c, d in rows:
             by_d[d].append(c)
         if region_id is not None:
-            out = [{"district_id": u.id, "name": u.name, **agg(by_d.get(u.id, []))} for u in dist]
+            out = [{"district_id": u.id, "name": u.name, **agg(by_d.get(u.id, [])), "registry": in_reg.get(u.id, 0)} for u in dist]
             level = "districts"
         else:
-            out = [{"region_id": u.id, "name": u.name, **agg([c for i in u.ids for c in by_d.get(i, [])])} for u in regs]
+            out = [{"region_id": u.id, "name": u.name, **agg([c for i in u.ids for c in by_d.get(i, [])]),
+                    "registry": sum(in_reg.get(i, 0) for i in u.ids)} for u in regs]
             level = "regions"
     out.sort(key=lambda r: (-r["n"], r["name"]))
-    return {"level": level, "from": d0.isoformat(), "to": (d1 - timedelta(days=1)).isoformat(), "rows": out, "total": agg(c for c, _ in rows)}
+    return {"level": level, "from": d0.isoformat(), "to": (d1 - timedelta(days=1)).isoformat(), "rows": out,
+            "total": {**agg(c for c, _ in rows), **({"registry": sum(r["registry"] for r in out)} if level != "staff" else {})}}
+
+
+async def registry(db: AsyncSession, user: User, contract_id: int) -> dict:
+    st._check(user, "ctr")
+    return await rc.detail(db, user, contract_id)
 
 
 # =====================================================================
@@ -223,7 +266,7 @@ async def types(db: AsyncSession, user: User, district_id: int | None = None, re
 
 
 async def type_list(db: AsyncSession, user: User, district_id: int, type_id: int, status: str = "none", offset: int = 0,
-                    limit: int = PAGE) -> dict:
+                    limit: int = PAGE, q: str | None = None, sort: str | None = None, desc: bool = False) -> dict:
     """Tur bo'yicha korxonalar: none — shartnomasiz, process — jarayonda, signed — shartnoma bor (10 tadan)."""
     if status not in ("none", "process", "signed"):
         raise invalid("bad_status", "status: none, process, signed")
@@ -239,13 +282,14 @@ async def type_list(db: AsyncSession, user: User, district_id: int, type_id: int
     inproc = await st._covered_stirs(db, st.IN_PROCESS)
     pick = {"signed": lambda e: e.stir in signed, "process": lambda e: e.stir not in signed and e.stir in inproc,
             "none": lambda e: e.stir not in signed and e.stir not in inproc}[status]
-    sel = sorted((e for e in ents if pick(e)), key=lambda e: e.name)
+    cols = ("stir", "name", "oked", "address", "phone", "director")
+    sel = [{"id": e.id, **{k: getattr(e, k) for k in cols}} for e in sorted((e for e in ents if pick(e)), key=lambda e: e.name)]
+    sel = _order(_find(sel, cols, q), cols, sort, desc)
     return {"status": status, "total": len(sel), "offset": offset, "page": limit,
             "counts": {k: sum(1 for e in ents if f(e)) for k, f in (("none", lambda e: e.stir not in signed and e.stir not in inproc),
                                                                      ("process", lambda e: e.stir not in signed and e.stir in inproc),
                                                                      ("signed", lambda e: e.stir in signed))},
-            "rows": [{"id": e.id, "stir": e.stir, "name": e.name, "oked": e.oked, "address": e.address, "phone": e.phone, "director": e.director}
-                     for e in sel[offset:offset + limit]]}
+            "rows": sel[offset:offset + limit]}
 
 
 # =====================================================================

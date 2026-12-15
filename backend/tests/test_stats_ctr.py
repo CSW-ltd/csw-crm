@@ -154,3 +154,46 @@ async def test_types_registry_not_loaded(data, world, sessionmaker):
         r = await sc.types(db, admin)
         assert (r["total"], r["loaded"]) == (3, 1)
         assert (await sc.types(db, admin, district_id=data))["loaded"] is True
+
+
+async def test_registry_compare(data, sessionmaker, world, client_factory):
+    """C (2026-12-15): «Reestr» ustuni — mos / farq / yo'q, solishtirma jadval, qidiruv va tartib."""
+    from sqlalchemy import delete
+
+    from app.models import RegistryEntity
+    admin, legal_id = await _user(sessionmaker, "admin"), world["users"]["legal"]
+    api = await client_factory("admin")
+
+    async def recs(**kw):
+        async with sessionmaker() as db:
+            return await sc.entered_drill(db, admin, "year", district_id=data, staff_id=legal_id, now=NOW, **kw)
+
+    async def detail(cid):
+        r = await api.get(f"/api/v1/stats/topics/ctr/registry/{cid}")
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    r = await recs()
+    assert {x["registry"] for x in r["rows"]} == {"none"}  # faqat shartnomadan qo'shilgan yozuv (origin=contract) — reestrda yo'q
+    cid = r["rows"][0]["id"]
+    assert (d := await detail(cid))["state"] == "none" and all(f["registry"] is None for f in d["fields"])
+
+    async with sessionmaker() as s:
+        await s.execute(delete(RegistryEntity).where(RegistryEntity.stir == "305000090"))
+        s.add(RegistryEntity(district_id=data, stir="305000090", name="«СИНОВ» mas'uliyati cheklangan jamiyati", oked="47110", address="Boshqa manzil"))
+        await s.commit()
+    assert {x["registry"] for x in (await recs())["rows"]} == {"match"}  # yozuv va huquqiy shakl farqi — farq emas
+    async with sessionmaker() as s:
+        await s.execute(update(RegistryEntity).where(RegistryEntity.stir == "305000090").values(status="idle", name="Butunlay boshqa"))
+        await s.commit()
+    assert {x["registry"] for x in (await recs())["rows"]} == {"diff"}
+    d = await detail(cid)
+    assert {f["key"] for f in d["fields"] if f["diff"]} == {"name", "status"}
+
+    async with sessionmaker() as db:
+        top = await sc.entered_drill(db, admin, "year", now=NOW)
+        assert top["total"]["reg_diff"] == top["total"]["n"] == 5 and top["total"]["registry"] == 0  # reestrdagi — faqat faollar
+    assert [x["sum"] for x in (await recs(sort="sum", desc=True, limit=2))["rows"]] == [200_000, 150_000]
+    assert (await recs(q="V-C"))["total"] == 1 and (await recs(q="синов"))["total"] == 4
+    mgr = await client_factory("driver")
+    assert (await mgr.get(f"/api/v1/stats/topics/ctr/registry/{cid}")).status_code == 403

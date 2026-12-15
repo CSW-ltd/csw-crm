@@ -1,5 +1,5 @@
 /** ① Kiritilgan shartnomalar — jonli: kun / hafta / oy kartalari (har birida o'z sanasi), bosilsa Viloyat → Tuman → Xodim → shartnomalar. */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Button, IconButton, Link, Paper, Stack, Typography } from "@mui/material";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
@@ -8,6 +8,8 @@ import { topicsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { Pager, usePageSize } from "@/components/Pager";
 import { MonthPicker, todayIso } from "@/components/PeriodFilter";
+import { SearchBox, SortLabel, sortQuery, sortRows, useSort } from "@/components/ListTools";
+import { RegChip, RegistryDialog, RegistrySummary } from "./RegistryDialogs";
 import { XTable, XTd, XTh } from "@/components/XTable";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
@@ -18,6 +20,8 @@ import { CTR_COLOR, Crumbs, Delta, STATUS_COLS, StatusChip, dm, dmy, n } from ".
 const KINDS: CtrKind[] = ["day", "week", "month", "year"];
 const addDays = (iso: string, d: number) => { const x = new Date(`${iso}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10); };
 const monday = (iso: string) => { const x = new Date(`${iso}T00:00:00Z`); return addDays(iso, -((x.getUTCDay() + 6) % 7)); };
+const UNIT_COLS: Record<string, (r: CtrEnteredRow) => string | number> = { name: (r) => r.name, n: (r) => r.n, sum: (r) => r.sum,
+  registry: (r) => r.registry ?? r.reg_match, ...Object.fromEntries(STATUS_COLS.map((k) => [k, (r: CtrEnteredRow) => r[k]])) };
 type Lvl = { r?: { id: number; name: string }; d?: { id: number; name: string }; s?: { id: number | null; name: string } };
 
 function Spark({ c }: { c: CtrCard }) {
@@ -42,6 +46,12 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
   const [page, setPage] = useState(0);
   const size = usePageSize();
   const [drill, setDrill] = useState<CtrEnteredDrill | null>(null);
+  const unitSort = useSort(), recSort = useSort();  // hudud / xodim jadvali — mijozda, shartnomalar — serverda
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [reg, setReg] = useState<number | null>(null);
+  const [regSum, setRegSum] = useState<CtrEnteredRow | null>(null);
+  const seq = useRef(0);
   const dq = district === "" ? {} : { district_id: district };
 
   useEffect(() => {
@@ -50,10 +60,15 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
   const value = sel === "day" ? day : sel === "week" ? week : sel === "year" ? year : month;
   useEffect(() => {
     if (!sel) { setDrill(null); return; }
+    const my = ++seq.current;
     const did = lvl.d?.id ?? (district === "" ? undefined : district);
     topicsApi.ctrEnteredDrill({ kind: sel, value, district_id: did, region_id: did ? undefined : lvl.r?.id,
-      staff_id: lvl.s ? lvl.s.id ?? 0 : undefined, limit: size, offset: page * size }).then(setDrill).catch(fail);
-  }, [sel, value, lvl, page, size, district, live, fail]);
+      staff_id: lvl.s ? lvl.s.id ?? 0 : undefined, limit: size, offset: page * size,
+      ...(lvl.s ? { q: query || undefined, ...sortQuery(recSort.sort) } : {}) }).then((r) => { if (my === seq.current) setDrill(r); }).catch(fail);
+  }, [sel, value, lvl, page, size, district, live, query, recSort.sort, fail]);
+  useEffect(() => { const h = window.setTimeout(() => setQuery(search.trim()), 300); return () => window.clearTimeout(h); }, [search]);
+  useEffect(() => { setSearch(""); setQuery(""); }, [lvl, sel]);
+  useEffect(() => { setPage(0); }, [query, recSort.sort]);
   // tuman filtri o'zgarsa — jadval boshidan
   useEffect(() => { setLvl({}); setPage(0); }, [district, sel, value]);
 
@@ -112,32 +127,45 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
       <Stack direction="row" alignItems="center"><Box sx={{ flex: 1 }}><Crumbs items={crumbs} /></Box>
         <Button size="small" onClick={() => setSel(null)}>{t("close")}</Button></Stack>
       {!drill ? null : drill.level === "records" ? <>
-        <XTable id="ctr-entered-records"><thead><tr>{["ctr_number", "customer", "ctr_created", "type", "status"].map((k) => <XTh key={k}>{t(`st3_r_${k}` as MessageKey)}</XTh>)}
-          <XTh num>{t("ctr_sum_som")}</XTh></tr></thead>
+        <SearchBox id="ctr-entered-search" value={search} onChange={setSearch} sx={{ mb: 1, bgcolor: "background.paper" }} />
+        <XTable id="ctr-entered-records"><thead><tr>{[["ctr_number", "number"], ["customer", "customer"], ["ctr_created", "created_at"], ["type", "type"], ["status", "status"]].map(([k, s]) =>
+          <XTh key={k}><SortLabel s={recSort} k={s}>{t(`st3_r_${k}` as MessageKey)}</SortLabel></XTh>)}
+          <XTh num><SortLabel s={recSort} k="sum">{t("ctr_sum_som")}</SortLabel></XTh><XTh><SortLabel s={recSort} k="registry">{t("reg_col")}</SortLabel></XTh></tr></thead>
           <tbody>{drill.rows.map((r) => <tr key={r.id}>
             <XTd sx={{ fontFamily: "monospace" }}>{r.number ?? `#${r.id}`}</XTd>
             <XTd><Link component={RouterLink} to={`/admin/korxona/${r.customer_id}`}>{r.customer}</Link></XTd>
             <XTd>{new Date(r.created_at + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}</XTd>
             <XTd>{t(`ct_${r.type}` as MessageKey)}</XTd><XTd><StatusChip status={r.status} /></XTd><XTd num>{n(r.sum)}</XTd>
-          </tr>)}</tbody></XTable>
+            <XTd><RegChip state={r.registry} onClick={() => setReg(r.id)} /></XTd>
+          </tr>)}
+          {!drill.rows.length && <tr><XTd cs={7} sx={{ color: "text.secondary" }}>{t("st3_empty")}</XTd></tr>}</tbody></XTable>
         <Pager total={drill.total} page={page} onPage={setPage} />
       </> : <>
         <XTable id="ctr-entered-table"><thead><tr>
-          <XTh>{t(drill.level === "regions" ? "region" : drill.level === "districts" ? "district" : "ctr_staff")}</XTh><XTh num>{t("ctr_e_n")}</XTh>
-          {STATUS_COLS.map((k) => <XTh key={k} num>{t(`cs_${k}` as MessageKey)}</XTh>)}<XTh num>{t("ctr_sum_som")}</XTh><XTh w={140}>{t("ctr_share")}</XTh>
+          <XTh><SortLabel s={unitSort} k="name">{t(drill.level === "regions" ? "region" : drill.level === "districts" ? "district" : "ctr_staff")}</SortLabel></XTh>
+          <XTh num><SortLabel s={unitSort} k="n">{t("ctr_e_n")}</SortLabel></XTh>
+          {STATUS_COLS.map((k) => <XTh key={k} num><SortLabel s={unitSort} k={k}>{t(`cs_${k}` as MessageKey)}</SortLabel></XTh>)}
+          <XTh num><SortLabel s={unitSort} k="sum">{t("ctr_sum_som")}</SortLabel></XTh>
+          <XTh num><SortLabel s={unitSort} k="registry">{t(drill.level === "staff" ? "reg_match" : "reg_col")}</SortLabel></XTh><XTh w={140}>{t("ctr_share")}</XTh>
         </tr></thead>
           <tbody>
-            {drill.rows.map((r, i) => <tr key={i} onClick={() => open(r)} style={{ cursor: "pointer" }} data-row={r.name}>
+            {sortRows(drill.rows, unitSort.sort, UNIT_COLS).map((r) => <tr key={`${r.region_id}-${r.district_id}-${r.user_id}`} onClick={() => open(r)} style={{ cursor: "pointer" }} data-row={r.name}>
               <XTd sx={{ fontWeight: 600 }}>{r.name}</XTd><XTd num sx={{ fontWeight: 700 }}>{n(r.n)}</XTd>
               {STATUS_COLS.map((k) => <XTd key={k} num>{r[k] || "—"}</XTd>)}<XTd num>{n(r.sum)}</XTd>
+              <XTd num><Link component="button" underline="hover" data-reg-sum={r.name} onClick={(e) => { e.stopPropagation(); setRegSum(r); }}>
+                {r.registry != null ? n(r.registry) : `${n(r.reg_match)} / ${n(r.n)}`}</Link></XTd>
               <XTd><Box sx={{ height: 8, bgcolor: "action.selected", borderRadius: 1, overflow: "hidden" }}>
                 <Box sx={{ height: "100%", width: `${drill.total.n ? (100 * r.n) / drill.total.n : 0}%`, bgcolor: CTR_COLOR }} /></Box></XTd>
             </tr>)}
             <tr className="xt-total"><XTd>{t("st3_total")}</XTd><XTd num>{n(drill.total.n)}</XTd>
-              {STATUS_COLS.map((k) => <XTd key={k} num>{drill.total[k] || "—"}</XTd>)}<XTd num>{n(drill.total.sum)}</XTd><XTd /></tr>
+              {STATUS_COLS.map((k) => <XTd key={k} num>{drill.total[k] || "—"}</XTd>)}<XTd num>{n(drill.total.sum)}</XTd>
+              <XTd num><Link component="button" underline="hover" onClick={() => setRegSum({ ...drill.total, name: t("st3_total") })}>
+                {drill.total.registry != null ? n(drill.total.registry) : `${n(drill.total.reg_match)} / ${n(drill.total.n)}`}</Link></XTd><XTd /></tr>
           </tbody></XTable>
         <Typography variant="caption" color="text.secondary">{t("ctr_e_drill_hint")}</Typography>
       </>}
     </Paper>}
+    {reg !== null && <RegistryDialog id={reg} onClose={() => setReg(null)} />}
+    {regSum && <RegistrySummary row={regSum} onClose={() => setRegSum(null)} />}
   </Box>;
 }

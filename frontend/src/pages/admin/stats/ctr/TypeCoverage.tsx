@@ -4,12 +4,15 @@ import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogT
 import { topicsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { Pager, usePageSize } from "@/components/Pager";
+import { SearchBox, SortLabel, sortQuery, sortRows, useSort } from "@/components/ListTools";
 import { XTable, XTd, XTh } from "@/components/XTable";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
-import type { CtrTypeList, CtrTypeRow, CtrTypes } from "@/types";
+import type { CtrTypeList, CtrTypeRow, CtrTypes, CtrUnitRow } from "@/types";
 import { CovBar, CovLegend, CovPct, Crumbs, Section, n } from "./common";
 
+const UNIT_COLS: Record<string, (r: CtrUnitRow) => string | number | null> = { name: (r) => r.name, total: (r) => (r.loaded ? r.total : null), signed: (r) => r.signed,
+  process: (r) => r.process, none: (r) => r.total - r.signed - r.process, cov: (r) => (r.loaded && r.total ? r.signed / r.total : null) };
 type Lvl = { r?: { id: number; name: string }; d?: { id: number; name: string } };
 
 export function TypeCoverage({ district, live }: { district: number | ""; live: number }) {
@@ -18,6 +21,7 @@ export function TypeCoverage({ district, live }: { district: number | ""; live: 
   const [lvl, setLvl] = useState<Lvl>({});
   const [data, setData] = useState<CtrTypes | null>(null);
   const [open, setOpen] = useState<CtrTypeRow | null>(null);
+  const srt = useSort();
   useEffect(() => { setLvl({}); }, [district]);
   const did = lvl.d?.id ?? (district === "" ? undefined : district);
   useEffect(() => {
@@ -34,10 +38,11 @@ export function TypeCoverage({ district, live }: { district: number | ""; live: 
     {!data ? null : data.level !== "types" ? <>
       <Alert severity={data.loaded < data.districts ? "warning" : "success"} variant="outlined" sx={{ mb: 1 }} id="ctr-reg-loaded">
         {t("ctr_reg_loaded", { n: data.loaded, all: data.districts })}{data.loaded < data.districts ? ` ${t("ctr_reg_loaded_hint")}` : ""}</Alert>
-      <XTable id="ctr-types-units"><thead><tr><XTh>{t(data.level === "regions" ? "region" : "district")}</XTh><XTh num>{t("ctr_c_total")}</XTh>
-        <XTh num>{t("ctr_l_signed")}</XTh><XTh num>{t("ctr_l_process")}</XTh><XTh num>{t("ctr_l_none")}</XTh><XTh w={320}>{t("ctr_c_cov")}</XTh></tr></thead>
+      <XTable id="ctr-types-units"><thead><tr><XTh><SortLabel s={srt} k="name">{t(data.level === "regions" ? "region" : "district")}</SortLabel></XTh>
+        {([["total", "ctr_c_total"], ["signed", "ctr_l_signed"], ["process", "ctr_l_process"], ["none", "ctr_l_none"]] as const).map(([k, l]) =>
+          <XTh key={k} num><SortLabel s={srt} k={k}>{t(l)}</SortLabel></XTh>)}<XTh w={320}><SortLabel s={srt} k="cov">{t("ctr_c_cov")}</SortLabel></XTh></tr></thead>
         <tbody>
-          {data.rows.map((r) => <tr key={r.region_id ?? r.district_id} style={{ cursor: "pointer" }} data-row={r.name}
+          {sortRows(data.rows, srt.sort, UNIT_COLS).map((r) => <tr key={r.region_id ?? r.district_id} style={{ cursor: "pointer" }} data-row={r.name}
             onClick={() => (data.level === "regions" ? setLvl({ r: { id: r.region_id!, name: r.name } }) : setLvl({ ...lvl, d: { id: r.district_id!, name: r.name } }))}>
             <XTd sx={{ fontWeight: 600 }}>{r.name}
               {!r.loaded ? <Chip size="small" variant="outlined" color="warning" label={t("ctr_reg_none")} sx={{ ml: 1, height: 20 }} />
@@ -82,10 +87,15 @@ function TypeListDialog({ district, districtName, type, name, onClose }: { distr
   const [page, setPage] = useState(0);
   const size = usePageSize();
   const [data, setData] = useState<CtrTypeList | null>(null);
+  const srt = useSort();
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => { const h = window.setTimeout(() => { setQuery(q.trim()); setPage(0); }, 300); return () => window.clearTimeout(h); }, [q]);
+  useEffect(() => { setPage(0); }, [srt.sort]);
   useEffect(() => {
-    topicsApi.ctrTypeList({ district_id: district, type_id: type.type_id, status, limit: size, offset: page * size }).then(setData)
+    topicsApi.ctrTypeList({ district_id: district, type_id: type.type_id, status, limit: size, offset: page * size, q: query || undefined, ...sortQuery(srt.sort) }).then(setData)
       .catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error"));
-  }, [district, type.type_id, status, page, size, tErr]);
+  }, [district, type.type_id, status, page, size, query, srt.sort, tErr]);
   return <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
     <DialogTitle>{districtName} · {name}</DialogTitle>
     <DialogContent>
@@ -93,8 +103,9 @@ function TypeListDialog({ district, districtName, type, name, onClose }: { distr
         {(["none", "process", "signed"] as const).map((k) => <ToggleButton key={k} value={k} sx={{ py: 0.25 }}>
           {t(k === "none" ? "ctr_l_none" : k === "process" ? "ctr_l_process" : "ctr_l_signed")} ({n(data?.counts[k] ?? 0)})</ToggleButton>)}
       </ToggleButtonGroup>
+      <Box sx={{ mb: 1 }}><SearchBox id="ctr-type-search" value={q} onChange={setQ} /></Box>
       {data && <>
-        <XTable id="ctr-type-list"><thead><tr>{["stir", "name", "oked", "address", "phone", "director"].map((k) => <XTh key={k}>{t(`st3_u_${k}` as "st3_u_stir")}</XTh>)}</tr></thead>
+        <XTable id="ctr-type-list"><thead><tr>{["stir", "name", "oked", "address", "phone", "director"].map((k) => <XTh key={k}><SortLabel s={srt} k={k}>{t(`st3_u_${k}` as "st3_u_stir")}</SortLabel></XTh>)}</tr></thead>
           <tbody>{data.rows.map((r) => <tr key={r.id}>
             <XTd sx={{ fontFamily: "monospace" }}>{r.stir}</XTd><XTd>{r.name}</XTd><XTd sx={{ fontFamily: "monospace" }}>{r.oked ?? "—"}</XTd>
             <XTd>{r.address ?? "—"}</XTd><XTd>{r.phone ?? "—"}</XTd><XTd>{r.director ?? "—"}</XTd></tr>)}
