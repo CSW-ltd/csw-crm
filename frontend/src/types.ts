@@ -493,7 +493,8 @@ export interface ContractItem { id: number; number: string | null; platform: str
   status: ContractStatus; type: ContractType; price: number | null; annual_volume: number | null; annual_trips: number | null;
   valid_from: string; valid_to: string; signed_on: string | null; place: string | null; sign_method: "electronic" | "paper" | null;
   has_scan: boolean; return_comment: string | null; signed_at: string | null; approved_at: string | null; created_at: string;
-  total: number; vat: number; is_active: boolean; used_m3?: number; usage_pct?: number; usage_level?: "ok" | "warn" | "over";
+  total: number; vat: number; is_active: boolean; used_m3?: number; usage_pct?: number;
+  /** Korxona qoldig'i (to'lov korxonaga yoziladi, shartnomaga emas) — faqat accounting.view */ debit?: number; credit?: number; usage_level?: "ok" | "warn" | "over";
   customer: Requisites & { id: number; code: string | null; district_id: number; location_status?: LocationStatus;
     /** D3a: filial — bosh tashkilot id va filial nomi (name — bosh tashkilot, ya'ni kontragent) */
     parent_id?: number | null; branch_name?: string | null } | null; events?: ContractEventItem[];
@@ -766,6 +767,9 @@ export type CtrTypes = (CtrCov & { level: "regions" | "districts"; rows: CtrUnit
 export interface CtrTypeList { status: "none" | "process" | "signed"; total: number; offset: number; page: number;
   counts: { none: number; process: number; signed: number };
   rows: { id: number; stir: string; name: string; oked: string | null; address: string | null; phone: string | null; director: string | null }[] }
+/** Qidiruv taklifi: korxona turi ↔ OKED kodlari (contracts — joriy filtrlardagi shartnomalar, registry — reestrdagi korxonalar) */
+export interface OkedSuggest { by: "name" | "code"; types: { id: number; name_uz: string; name_ru: string | null; name_en: string | null;
+  codes: { oked: string; label: string; contracts: number; registry: number; match: boolean }[] }[] }
 export interface CtrSum { mode: "signed" | "process"; from: string; to: string; sum: number; prev: number; count: number; avg: number | null; series: StatSeries;
   month: string; top: { district_id: number; name: string; sum: number; count: number }[] }
 export interface CtrStage { key: string; avg: number | null; max: number | null; waiting: number; late: number | null; limit: number | null }

@@ -13,21 +13,21 @@ from uuid import uuid4
 
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, PrivateAttr
-from sqlalchemy import and_, func, not_, or_, select
+from sqlalchemy import and_, case, extract, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.core.config import get_settings
 from app.core.errors import AppError, conflict, invalid, not_found
 from app.db.base import utcnow
 from app.models import Appeal, Contract, ContractEvent, ContractRequest, Customer, District, Provider, Site, User
 from app.models.enums import AppealStatus, CLOSED_CONTRACT_TYPES, ContractType, LocationStatus
-from app.services import access, billing, contract_tpl, sites, tariffs
+from app.services import access, billing, contract_oked, contract_tpl, sites, tariffs
 from app.services.geo import coords_error
 from app.services.billing import local_day
 from app.services.customer_service import _check_stir
 from app.services.invoice_pdf import words_uz
-from app.services.normalize import format_phone, phone_digits
+from app.services.normalize import format_phone, key as name_key, phone_digits
 from app.services.storage import Storage
 
 VAT = Decimal("12")
@@ -947,8 +947,23 @@ async def used_m3(db: AsyncSession, contracts: list[Contract]) -> dict[int, floa
     return {c.id: float(led.usage.get(c.id, 0)) for c in contracts}
 
 
-def _filtered(qry, actor: User, q: str | None, district_id: int | None, sign: str | None, source: str | None):
-    """Ro'yxat va holatlar soni uchun umumiy filtrlar (doira, tuman, imzo usuli, manba, qidiruv)."""
+def _text(q: str):
+    """Qidiruv: korxona nomi (kirill / lotin, tirnoqsiz — `name_key`; filialda bosh tashkilot nomi va STIR'i ham), brend, kod, STIR,
+    shartnoma raqami, platforma ID. `%` va `_` — oddiy belgi."""
+    t = q.strip().lower()
+    has = lambda col, v: col.contains(v, autoescape=True)  # noqa: E731
+    head = aliased(Customer)
+    k = name_key(t)
+    cond = [has(func.lower(Customer.name), t), has(func.lower(Customer.brand), t), has(func.lower(Customer.code), t), has(Customer.stir, t),
+            has(func.lower(Contract.number), t), has(Contract.platform_id, t),
+            Customer.parent_id.in_(select(head.id).where(or_(has(head.stir, t), *([has(head.name_key, k)] if k else []))))]
+    if k:
+        cond.append(has(Customer.name_key, k))
+    return or_(*cond)
+
+
+def _filtered(qry, actor: User, q: str | None, district_id: int | None, sign: str | None, source: str | None, only: set[int] | None = None):
+    """Ro'yxat va holatlar soni uchun umumiy filtrlar (doira, tuman, imzo usuli, manba, qidiruv; only — OKED bo'yicha korxonalar)."""
     qry = qry.join(Customer, Customer.id == Contract.customer_id)
     s = access.scope(actor)
     if s is not None:
@@ -964,9 +979,9 @@ def _filtered(qry, actor: User, q: str | None, district_id: int | None, sign: st
     elif source:
         qry = qry.where(Contract.source == source)
     if q and q.strip():
-        t = f"%{q.strip().lower()}%"
-        qry = qry.where(or_(func.lower(Customer.name).like(t), func.lower(Customer.brand).like(t), func.lower(Customer.code).like(t), Customer.stir.like(t),
-                            func.lower(Contract.number).like(t), Contract.platform_id.like(t)))
+        qry = qry.where(_text(q))
+    if only is not None:
+        qry = qry.where(Customer.id.in_(only or {-1}))
     return qry
 
 
@@ -1009,12 +1024,13 @@ def _period(qry, since: datetime | None, until: datetime | None):
 
 async def kpis(db: AsyncSession, actor: User, period: str = "month", d_from: date | None = None, d_to: date | None = None,
                q: str | None = None, district_id: int | None = None, sign: str | None = None, source: str | None = None,
-               now: datetime | None = None) -> dict:
+               now: datetime | None = None, oked: str | None = None) -> dict:
     """S8: toifalar soni (tanlangan davrda kiritilgan shartnomalar) + «Kiritilgan»: joriy hafta / oy / yil (davr filtrisiz)."""
     from app.services.stats_topics import window
     now = now or utcnow()
     w = window(period, d_from, d_to, now)
-    base = _filtered(select(func.count(Contract.id)), actor, q, district_id, sign, source).where(Contract.status != "deleted")
+    only = await contract_oked.customers(db, oked) if oked else None
+    base = _filtered(select(func.count(Contract.id)), actor, q, district_id, sign, source, only).where(Contract.status != "deleted")
     cats = {k: (await db.execute(_period(base.where(cond), w.since, w.until))).scalar_one() for k, cond in CATS.items()}
     cats["all"] = (await db.execute(_period(base, w.since, w.until))).scalar_one()
     entered = {}
@@ -1024,26 +1040,82 @@ async def kpis(db: AsyncSession, actor: User, period: str = "month", d_from: dat
     return {"from": w.d0, "to": w.d1 - timedelta(days=1), "cats": cats, "entered": entered}
 
 
+STATUS_ORDER = ("draft", "returned", "review", "ready", "sent", "signed", "approved")
+BALANCE_SORTS = ("debit", "credit")
+SORTS = ("number", "customer", "district", "type", "total", "valid_from", "valid_to", "duration", "status", *BALANCE_SORTS)
+
+
+def _sort_expr(key: str, dialect: str):
+    """Ustun → SQL ifoda. `total` — `totals()` bilan bir xil qoida, `duration` — kunlar."""
+    if key == "number":
+        return func.coalesce(func.nullif(Contract.platform_id, ""), Contract.number)
+    if key == "customer":  # filialda ro'yxatda bosh tashkilot nomi ko'rinadi
+        head = aliased(Customer)
+        return func.coalesce(select(head.name_key).where(head.id == Customer.parent_id).correlate(Customer).scalar_subquery(), Customer.name_key)
+    if key == "district":
+        return select(District.name).where(District.id == Customer.district_id).correlate(Customer).scalar_subquery()
+    if key == "total":
+        y = lambda c: extract("year", c) * 12 + extract("month", c)  # noqa: E731
+        qty = case((Contract.type == ContractType.per_trip, func.coalesce(Contract.annual_trips, 0)),
+                   (Contract.type == ContractType.monthly, case((Contract.valid_to >= Contract.valid_from, y(Contract.valid_to) - y(Contract.valid_from) + 1),
+                                                                else_=0)),
+                   (Contract.type == ContractType.one_off, 1), else_=func.coalesce(Contract.annual_volume, 0))
+        return qty * func.coalesce(Contract.price, 0)
+    if key == "duration":
+        return (func.julianday(Contract.valid_to) - func.julianday(Contract.valid_from) if dialect == "sqlite"
+                else func.datediff(Contract.valid_to, Contract.valid_from))
+    if key == "status":
+        return case(*((Contract.status == x, i) for i, x in enumerate(STATUS_ORDER)), else_=len(STATUS_ORDER))
+    return {"type": Contract.type, "valid_from": Contract.valid_from, "valid_to": Contract.valid_to}[key]
+
+
 async def search(db: AsyncSession, actor: User, status: str | None = None, q: str | None = None, district_id: int | None = None,
                  limit: int = 100, offset: int = 0, sign: str | None = None, source: str | None = None, cat: str | None = None,
-                 since: datetime | None = None, until: datetime | None = None) -> tuple[list[Contract], int]:
-    qry = _period(_filtered(select(Contract), actor, None, district_id, sign, source), since, until)
-    if cat:
-        if cat not in CATS:
-            raise invalid("bad_cat", "Toifa: " + ", ".join(CATS))
-        qry = qry.where(CATS[cat])
-    if status:
-        qry = qry.where(Contract.status.in_([x for x in status.split(",") if x != "deleted"] or ["-"]))
-    else:
-        qry = qry.where(Contract.status != "deleted")
-    if q and q.strip():
-        t = f"%{q.strip().lower()}%"
-        qry = qry.where(or_(func.lower(Customer.name).like(t), func.lower(Customer.brand).like(t), func.lower(Customer.code).like(t), Customer.stir.like(t),
-                            func.lower(Contract.number).like(t), Contract.platform_id.like(t)))
-    total = (await db.execute(select(func.count()).select_from(qry.subquery()))).scalar_one()
-    rows = list((await db.execute(qry.options(selectinload(Contract.customer).selectinload(Customer.parent), selectinload(Contract.events))
-                                  .order_by(Contract.id.desc()).limit(limit).offset(offset))).scalars())
+                 since: datetime | None = None, until: datetime | None = None, sort: str | None = None, desc: bool = False,
+                 oked: str | None = None) -> tuple[list[Contract], int]:
+    """sort — SORTS dan ustun (bo'sh qiymat doim oxirida), berilmasa — yangisi yuqorida. Debet / kredit bazada saqlanmaydi: filtrga tushgan
+    barcha korxonalar qoldig'i hisoblanib tartiblanadi (faqat `accounting.view`)."""
+    if sort and (sort not in SORTS or (sort in BALANCE_SORTS and not actor.can("accounting.view"))):
+        raise invalid("bad_sort", "Tartib: " + ", ".join(SORTS))
+    if cat and cat not in CATS:
+        raise invalid("bad_cat", "Toifa: " + ", ".join(CATS))
+    only = await contract_oked.customers(db, oked) if oked else None
+
+    def narrow(qry):
+        qry = _period(_filtered(qry, actor, q, district_id, sign, source, only), since, until)
+        if cat:
+            qry = qry.where(CATS[cat])
+        if status:
+            return qry.where(Contract.status.in_([x for x in status.split(",") if x != "deleted"] or ["-"]))
+        return qry.where(Contract.status != "deleted")
+
+    total = (await db.execute(narrow(select(func.count(Contract.id))))).scalar_one()
+    load = (selectinload(Contract.customer).selectinload(Customer.parent), selectinload(Contract.events))
+    if sort in BALANCE_SORTS:
+        pairs = (await db.execute(narrow(select(Contract.id, Contract.customer_id)))).all()
+        custs = list((await db.execute(select(Customer).where(Customer.id.in_({c for _, c in pairs} or {-1})))).scalars())
+        led = await billing.load(db, custs)
+        val = {c.id: led.row(c.id)[sort] for c in custs}
+        ids = [i for i, c in sorted(pairs, key=lambda p: (-val[p[1]] if desc else val[p[1]], p[1], -p[0]))][offset:offset + limit]
+        by = {c.id: c for c in (await db.execute(select(Contract).where(Contract.id.in_(ids or [-1])).options(*load))).scalars()}
+        return [by[i] for i in ids], total
+    qry = narrow(select(Contract)).options(*load)
+    if sort:
+        e = _sort_expr(sort, db.get_bind().dialect.name)
+        qry = qry.order_by(case((e.is_(None), 1), else_=0), e.desc() if desc else e.asc())
+    rows = list((await db.execute(qry.order_by(Contract.id.desc()).limit(limit).offset(offset))).scalars())
     return rows, total
+
+
+async def money_rows(db: AsyncSession, actor: User, contracts: list[Contract]) -> dict[int, dict]:
+    """Ro'yxat qatorlari uchun: olib ketilgan m³ (shartnoma bo'yicha) va debet / kredit — korxona qoldig'i (to'lov korxonaga yoziladi,
+    shartnomaga emas), faqat `accounting.view` huquqi borlarga."""
+    if not contracts:
+        return {}
+    custs = list((await db.execute(select(Customer).where(Customer.id.in_({c.customer_id for c in contracts})))).scalars())
+    led = await billing.load(db, custs)
+    bal = {c.id: led.row(c.id) for c in custs} if actor.can("accounting.view") else {}
+    return {c.id: {"used": float(led.usage.get(c.id, 0)), **({k: bal[c.customer_id][k] for k in BALANCE_SORTS} if bal else {})} for c in contracts}
 
 
 STATUS_LABEL = {"draft": "loyiha", "review": "buxgalter tekshiruvida", "ready": "Didox'ga yuborishga tayyor", "sent": "kontragentga yuborildi",

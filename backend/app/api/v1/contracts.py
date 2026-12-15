@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, get_storage, require_perm
 from app.models import User
+from app.services import contract_oked
 from app.services import contracts as svc
 from app.services import contracts_import as imp
 from app.services.storage import Storage
@@ -138,30 +139,47 @@ SOURCE = Query(None, pattern="^(flow|manual|import|existing)$")
 
 PERIOD = Query(None, pattern="^(today|week|month|year|range)$")
 CAT = Query(None, max_length=20)
+OKED = Query(None, pattern=r"^\d{2,5}$")
 
 
 @router.get("")
 async def search(status: str | None = Query(None, max_length=60), q: str | None = Query(None, max_length=100), district_id: int | None = None,
                  sign: str | None = SIGN, source: str | None = SOURCE, cat: str | None = CAT, period: str | None = PERIOD,
                  d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
-                 limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
+                 limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), sort: str | None = Query(None, max_length=20), desc: bool = False,
+                 oked: str | None = OKED, user: User = Viewer, db: AsyncSession = DB) -> dict:
     """S8: cat — panel toifasi; period (+from/to) — shu davrda kiritilganlar (Statistikadagi kabi)."""
     since = until = None
     if period:
         from app.services.stats_topics import window
         w = window(period, d_from, d_to)
         since, until = w.since, w.until
-    rows, total = await svc.search(db, user, status, q, district_id, limit, offset, sign, source, cat, since, until)
-    used = await svc.used_m3(db, rows)
-    return {"items": [svc.out(c, used.get(c.id)) for c in rows], "total": total}
+    rows, total = await svc.search(db, user, status, q, district_id, limit, offset, sign, source, cat, since, until, sort, desc, oked)
+    money = await svc.money_rows(db, user, rows)
+    return {"items": [{**svc.out(c, money[c.id]["used"]), **{k: money[c.id][k] for k in svc.BALANCE_SORTS if k in money[c.id]}} for c in rows],
+            "total": total}
+
+
+@router.get("/oked")
+async def oked_suggest(q: str = Query(min_length=2, max_length=100), district_id: int | None = None, sign: str | None = SIGN, source: str | None = SOURCE,
+                       cat: str | None = CAT, period: str | None = PERIOD, d_from: date | None = Query(None, alias="from"),
+                       d_to: date | None = Query(None, alias="to"), user: User = Viewer, db: AsyncSession = DB) -> dict:
+    """Qidiruv taklifi: korxona turi nomi → uning OKED kodlari; OKED kodi → turi (va shu turning hamma kodlari)."""
+    since = until = None
+    if period:
+        from app.services.stats_topics import window
+        w = window(period, d_from, d_to)
+        since, until = w.since, w.until
+    return await contract_oked.suggest(db, user, q, district_id, sign, source, cat, since, until)
 
 
 @router.get("/kpis")
 async def kpis(period: str = Query("month", pattern="^(today|week|month|year|range)$"), d_from: date | None = Query(None, alias="from"),
                d_to: date | None = Query(None, alias="to"), q: str | None = Query(None, max_length=100), district_id: int | None = None,
-               sign: str | None = SIGN, source: str | None = SOURCE, user: User = Viewer, db: AsyncSession = DB) -> dict:
+               sign: str | None = SIGN, source: str | None = SOURCE, oked: str | None = OKED, user: User = Viewer,
+               db: AsyncSession = DB) -> dict:
     """S8: shartnomalar paneli — toifalar soni (davrda kiritilganlar) va joriy hafta / oy / yil."""
-    return await svc.kpis(db, user, period, d_from, d_to, q, district_id, sign, source)
+    return await svc.kpis(db, user, period, d_from, d_to, q, district_id, sign, source, oked=oked)
 
 
 @router.get("/counts")

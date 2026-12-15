@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, Button, ButtonBase, Chip, Dialog, MenuItem, DialogActions, DialogContent, DialogTitle, InputAdornment, LinearProgress, Paper, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, ButtonBase, Chip, Dialog, MenuItem, DialogActions, DialogContent, DialogTitle, LinearProgress, Paper, Stack, TextField, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import SearchIcon from "@mui/icons-material/Search";
 import NoteAddIcon from "@mui/icons-material/NoteAdd";
 import CheckIcon from "@mui/icons-material/CheckCircle";
 import UndoIcon from "@mui/icons-material/Undo";
@@ -25,8 +24,13 @@ import { Pager, usePageSize } from "@/components/Pager";
 import { DropZone } from "@/components/DropZone";
 import { PeriodFilter, usePeriod } from "@/components/PeriodFilter";
 import { XTable, XTd, XTh } from "@/components/XTable";
+import { SortLabel, sortQuery, useSort } from "@/components/ListTools";
+import { OkedSearch, type OkedPick } from "@/components/OkedSearch";
 import { useClosed } from "@/hooks/useClosed";
 
+const dmy = (s: string) => s.split("-").reverse().join(".");
+/** Ikkala sana ham kiradi: 01.01 — 31.12 → 365 kun */
+const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000) + 1;
 const dt = (s?: string | null) => (s ? formatDateTime(new Date(s + "Z")) : "—");
 /** Holat rangi — faqat chap chiziq va belgi uchun (fon o'zgarmaydi: yorug'/qorong'i rejimda ham o'qiladi). */
 export const STATUS_EDGE: Record<ContractStatus, string> = { draft: "text.disabled", review: "info.main", ready: "primary.main", sent: "secondary.main",
@@ -87,6 +91,7 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
   const can = useCan();
   const isLegal = can("customers.contract");
   const isAcc = can("accounting.payments");
+  const balance = can("accounting.view");  // debet / kredit ustunlari
   const role = useAppSelector((st) => st.auth.user?.role);  // legal uchun «Yangi shartnoma» yorliqlar qatorida turadi
   const ownPer = usePeriod("month");
   const params = ext?.params ?? ownPer.params;
@@ -101,17 +106,22 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
   const [sign, setSign] = usePersisted<"" | "electronic" | "paper">("ctr.sign", "");
   const [page, setPage] = useState(0);
   const size = usePageSize();
+  const srt = useSort();
+  const [oked, setOked] = useState<OkedPick>(null);
+  const seq = useRef(0);  // kechikib kelgan eski javob yangisini bosib ketmasin
   const [open, setOpen] = useState<number | null>(null);
   const [wizard, setWizard] = useState<{ id?: number } | null>(null);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
 
   useEffect(() => { const h = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(h); }, [q]);
-  useEffect(() => { setPage(0); }, [cat, query, district, source, sign, params]);
+  useEffect(() => { setPage(0); }, [cat, query, district, source, sign, params, oked, srt.sort]);
   const load = useCallback(() => {
-    const f = { q: query || undefined, district_id: district === "" ? undefined : district, source: source || undefined, sign: sign || undefined };
-    contractsApi.list({ ...f, ...params, cat: cat || undefined, limit: size, offset: page * size }).then(setData).catch(fail);
-    contractsApi.kpis({ ...f, ...params }).then(setKp).catch(() => undefined);
-  }, [cat, query, district, source, sign, page, size, params, fail]);
+    const f = { q: query || undefined, district_id: district === "" ? undefined : district, source: source || undefined, sign: sign || undefined, oked: oked?.oked };
+    const my = ++seq.current;
+    contractsApi.list({ ...f, ...params, cat: cat || undefined, limit: size, offset: page * size, ...sortQuery(srt.sort) })
+      .then((r) => { if (my === seq.current) setData(r); }).catch(fail);
+    contractsApi.kpis({ ...f, ...params }).then((r) => { if (my === seq.current) setKp(r); }).catch(() => undefined);
+  }, [cat, query, district, source, sign, page, size, params, oked, srt.sort, fail]);
   useEffect(() => {
     load();
     window.addEventListener(CONTRACTS_CHANGED, load);
@@ -119,6 +129,7 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
   }, [load]);
 
   const n = (v?: number) => (v ?? 0).toLocaleString("ru-RU");
+  const th = (k: string, label: MessageKey, num?: boolean) => <XTh num={num}><SortLabel s={srt} k={k}>{t(label)}</SortLabel></XTh>;
   return (
     <Stack spacing={2} id="contracts">
       {/* filtrlar: davr (Statistikadagi kabi), tuman, manba, imzo, qidiruv */}
@@ -167,14 +178,15 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
           <Typography variant="subtitle1" fontWeight={700}>{t(cat ? `ctr_cat_${cat}` as MessageKey : "ctr_cat_all")}</Typography>
           {kp && <Typography variant="body2" color="text.secondary">{kp.from.split("-").reverse().join(".")} — {kp.to.split("-").reverse().join(".")}</Typography>}
           <Box sx={{ flex: 1 }} />
-          <TextField size="small" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ctr_search")} sx={{ minWidth: 260 }}
-            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} />
+          <OkedSearch q={q} onQ={setQ} pick={oked} onPick={setOked} query={{ ...params, district_id: district === "" ? undefined : district,
+            source: source || undefined, sign: sign || undefined, cat: cat || undefined }} />
         </Stack>
-        <XTable id="ctr-table" minWidth={980}>
+        <XTable id="ctr-table" minWidth={1280}>
           <thead><tr>
-            <XTh>{t("contract_no")}</XTh><XTh>{t("cmp_name")}</XTh><XTh>{t("district")}</XTh>
-            <XTh>{t("contract_type")}</XTh><XTh num>{t("ctr_total")}</XTh><XTh>{t("ctr_period")}</XTh>
-            <XTh>{t("ctr_usage")}</XTh><XTh>{t("inv_status")}</XTh>
+            {th("number", "contract_no")}{th("customer", "cmp_name")}{th("district", "district")}{th("type", "contract_type")}{th("total", "ctr_sum_som", true)}
+            {th("valid_from", "ctr_from")}{th("valid_to", "ctr_to")}{th("duration", "ctr_duration", true)}
+            {balance && <>{th("debit", "ctr_debit", true)}{th("credit", "ctr_credit", true)}</>}
+            <XTh>{t("ctr_usage")}</XTh>{th("status", "inv_status")}
           </tr></thead>
           <tbody>
             {data?.items.map((c) => (
@@ -185,16 +197,20 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
                 <XTd>{c.customer?.name}{c.customer?.branch_name ? ` — ${c.customer.branch_name}` : ""}{c.customer?.brand ? ` («${c.customer.brand}»)` : ""} <Typography component="span" variant="caption" sx={{ fontFamily: "ui-monospace, monospace" }}>{c.customer?.code}</Typography></XTd>
                 <XTd>{districts.find((d) => d.id === c.customer?.district_id)?.name}</XTd>
                 <XTd>{t(`ct_${c.type}` as MessageKey)}</XTd>
-                <XTd num>{fmtMoney(c.total)}</XTd>
-                <XTd sx={{ whiteSpace: "nowrap" }}>{c.valid_from} — {c.valid_to}</XTd>
+                <XTd num>{n(Math.round(c.total))}</XTd>
+                <XTd sx={{ whiteSpace: "nowrap" }}>{dmy(c.valid_from)}</XTd><XTd sx={{ whiteSpace: "nowrap" }}>{dmy(c.valid_to)}</XTd>
+                <XTd num>{t("ctr_days", { n: days(c.valid_from, c.valid_to) })}</XTd>
+                {balance && <><XTd num sx={c.debit ? { color: "error.main", fontWeight: 600 } : undefined}>{c.debit ? n(Math.round(c.debit)) : "—"}</XTd>
+                  <XTd num sx={c.credit ? { color: "success.main", fontWeight: 600 } : undefined}>{c.credit ? n(Math.round(c.credit)) : "—"}</XTd></>}
                 <XTd><UsageBar c={c} /></XTd>
                 <XTd><Stack spacing={0.5} alignItems="flex-start"><StatusChip status={c.status} /><AwaitChip c={c} /></Stack></XTd>
               </Box>
             ))}
-            {data && !data.items.length && <tr><XTd cs={8} sx={{ color: "text.secondary", textAlign: "center", py: 2 }}>{t("ctr_none")}</XTd></tr>}
+            {data && !data.items.length && <tr><XTd cs={balance ? 12 : 10} sx={{ color: "text.secondary", textAlign: "center", py: 2 }}>{t("ctr_none")}</XTd></tr>}
           </tbody>
         </XTable>
         {data && <Pager total={data.total} page={page} onPage={setPage} id="ctr-pager" />}
+        {balance && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>{t("ctr_balance_hint")}</Typography>}
       </Paper>
       {open !== null && <ContractView id={open} isLegal={isLegal} isAcc={isAcc} districts={districts} startReturn={false} onClose={() => setOpen(null)}
         onChanged={load} onEdit={(id) => { setOpen(null); setWizard({ id }); }} />}
