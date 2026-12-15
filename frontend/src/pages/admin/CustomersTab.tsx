@@ -3,7 +3,7 @@ import { Button, Chip, FormControlLabel, MenuItem, Paper, Stack, Switch, Table, 
   TableRow, TextField, Typography } from "@mui/material";
 import { customersApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { PAGE, Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { useCan } from "@/hooks/useCan";
@@ -43,7 +43,7 @@ export function CustomersTab({ districts, hideActions }: RefData & { hideActions
   const [loc, setLoc] = useState<LocationStatus | "">("");
   const [kind, setKind] = useState<CustomerKind | "">("");
   const [page, setPage] = useState(0);
-  const rows = PAGE;
+  const rows = usePageSize();
   const [openId, setOpenId] = useState<number | "new" | null>(null);
   const [importOpen, setImportOpen] = useState(false);
 

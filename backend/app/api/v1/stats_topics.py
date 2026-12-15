@@ -70,9 +70,9 @@ async def ctr_entered(day: str | None = DAY, week: str | None = DAY, month: str 
 @router.get("/stats/topics/ctr/entered/drill")
 async def ctr_entered_drill(kind: str = Query(pattern="^(day|week|month|year)$"), value: str | None = Query(None, pattern=r"^\d{4}(-\d{2}(-\d{2})?)?$"),
                             district_id: int | None = None, region_id: int | None = None, staff_id: int | None = None,
-                            offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
+                            limit: int = Query(10, ge=1, le=200), offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
     """Viloyatlar → tumanlar (region_id) → xodimlar (district_id) → shartnomalar (district_id + staff_id, 10 tadan)."""
-    return await stats_ctr.entered_drill(db, user, kind, value, district_id, region_id, staff_id, offset)
+    return await stats_ctr.entered_drill(db, user, kind, value, district_id, region_id, staff_id, offset, limit=limit)
 
 
 @router.get("/stats/topics/ctr/types")
@@ -83,9 +83,9 @@ async def ctr_types(district_id: int | None = None, region_id: int | None = None
 
 @router.get("/stats/topics/ctr/types/list")
 async def ctr_type_list(district_id: int, type_id: int, status: str = Query("none", pattern="^(none|process|signed)$"),
-                        offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
+                        limit: int = Query(10, ge=1, le=200), offset: int = Query(0, ge=0), user: User = Viewer, db: AsyncSession = DB) -> dict:
     """Tur bo'yicha korxonalar: shartnomasiz / jarayonda / shartnoma bor (10 tadan)."""
-    return await stats_ctr.type_list(db, user, district_id, type_id, status, offset)
+    return await stats_ctr.type_list(db, user, district_id, type_id, status, offset, limit)
 
 
 @router.get("/stats/topics/ctr/sum")

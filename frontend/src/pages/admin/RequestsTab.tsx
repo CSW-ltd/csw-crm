@@ -4,7 +4,7 @@ import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, F
 import { requestsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
-import { PAGE, Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { StageChip } from "@/components/Stage";
 import type { MessageKey } from "@/i18n/messages";
@@ -33,7 +33,7 @@ export function RequestsTab({ districts }: RefData) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const rows = PAGE;
+  const rows = usePageSize();
   const [items, setItems] = useState<RequestItem[]>([]);
   const [total, setTotal] = useState(0);
   const [openId, setOpenId] = useState<number | null>(null);

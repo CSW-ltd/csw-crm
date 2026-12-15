@@ -45,8 +45,9 @@ export function useTexMonth(district?: number, enabled = true) {
 }
 
 /** params — tashqi davr (admin Statistika filtri); berilmasa — o'z Oy tanlagichi. Varaqlar: «Жами» (standart) va davr kunlari. */
-export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVehicle, params }: { district: number; name: string; crumbs?: Crumb[];
-  canEdit?: boolean; onOpenVehicle?: (id: number) => void; params?: Record<string, string | number | undefined> }) {
+export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVehicle, params, noKpi }: { district: number; name: string; crumbs?: Crumb[];
+  canEdit?: boolean; onOpenVehicle?: (id: number) => void; params?: Record<string, string | number | undefined>;
+  /** KPI kartalarisiz (admin Statistika, qaror 2026-12-15) */ noKpi?: boolean }) {
   const { t, tErr } = useI18n();
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
   const own = useTexMonth(district, !params);
@@ -77,7 +78,7 @@ export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVe
         onClick={doExport} id="tex-xlsx">{t("bk_xlsx")}</Button></span></Tooltip>
     </Head>
     {tex && <SheetStrip d={tex} sel={sheet} onSel={setSheet} />}
-    {tex && <TexKpis key={`${sheet}-${rel}`} district={district} q={sheet === "jami" ? q : { day: sheet }} />}
+    {tex && !noKpi && <TexKpis key={`${sheet}-${rel}`} district={district} q={sheet === "jami" ? q : { day: sheet }} />}
     <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: panel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
         {!tex ? <CircularProgress size={24} /> : sheet === "jami" ? <TexJami d={tex} /> : !rep ? <CircularProgress size={24} /> : <Stack spacing={1}>

@@ -27,7 +27,7 @@ def _iso(d: datetime | None) -> str | None:
 
 
 async def listing(db: AsyncSession, user: User, *, region_id: int | None = None, district_id: int | None = None,
-                  q: str | None = None, status: str | None = None, page: int = 1, now: datetime | None = None) -> dict:
+                  q: str | None = None, status: str | None = None, page: int = 1, now: datetime | None = None, page_size: int = PAGE) -> dict:
     if user.role not in ROLES:
         raise forbidden("Mashinalar ro'yxati sizga ochiq emas")
     if district_id is not None:
@@ -73,7 +73,7 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
     if status in STATUSES:
         sel = [r for r in sel if r["status"] == status]
     page = max(1, page)
-    return {"items": sel[(page - 1) * PAGE: page * PAGE], "total": len(sel), "page": page, "page_size": PAGE, "counts": counts,
+    return {"items": sel[(page - 1) * page_size: page * page_size], "total": len(sel), "page": page, "page_size": page_size, "counts": counts,
             "regions": sorted(({"id": i, "name": regions.get(i)} for i in {d.region_id for d in dists.values()}), key=lambda x: x["name"] or ""),
             "districts": sorted(({"id": d.id, "name": d.name, "region_id": d.region_id} for d in dists.values()), key=lambda x: x["name"]),
             "nogps_min": int(fresh.total_seconds() // 60)}

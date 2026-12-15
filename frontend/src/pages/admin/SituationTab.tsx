@@ -9,7 +9,7 @@ import CheckIcon from "@mui/icons-material/CheckCircleOutline";
 import { adminApi, situationApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { SITUATION_EVENT, useSituation, useSituationText } from "@/components/Situation";
-import { PAGE, Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { clearSessionAlerts, onSessionAlert, sessionAlerts, toast } from "@/lib/alerts";
@@ -62,7 +62,7 @@ export function SituationTab({ districts }: RefData) {
   const [to, setTo] = useState("");
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [page, setPage] = useState(0);
-  const rows = PAGE;
+  const rows = usePageSize();
 
   const load = useCallback(async () => {
     try {

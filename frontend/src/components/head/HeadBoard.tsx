@@ -6,7 +6,7 @@ import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogConten
 import AddIcon from "@mui/icons-material/PersonAdd";
 import { headApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { Pager, usePaged } from "@/components/Pager";
+import { Pager, usePaged, usePageSize } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { MESSAGES, type MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -152,8 +152,9 @@ export function HeadStaff() {
 export function HeadJournalView() {
   const { t, tErr } = useI18n();
   const [page, setPage] = useState(0);
+  const size = usePageSize();
   const [data, setData] = useState<HeadJournal | null>(null);
-  useEffect(() => { headApi.journal(page).then(setData).catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error")); }, [page, tErr]);
+  useEffect(() => { headApi.journal(page, size).then(setData).catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error")); }, [page, size, tErr]);
   return (
     <Paper variant="outlined" sx={{ p: 2 }} id="head-journal">
       <Typography variant="h6" sx={{ mb: 0.5 }}>{t("hd_journal")}</Typography>

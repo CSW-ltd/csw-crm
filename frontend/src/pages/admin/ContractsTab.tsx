@@ -21,7 +21,7 @@ import { fmtMoney } from "./CompaniesTab";
 import { CONTRACTS_CHANGED, ContractWizard, DeleteContractDialog, saveBlob, StatusChip } from "./ContractWizard";
 import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import { usePersisted } from "@/hooks/usePersisted";
-import { PAGE, Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { DropZone } from "@/components/DropZone";
 import { PeriodFilter, usePeriod } from "@/components/PeriodFilter";
 import { XTable, XTd, XTh } from "@/components/XTable";
@@ -100,6 +100,7 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
   const [source, setSource] = usePersisted<"" | "flow" | "existing">("ctr.source", "");
   const [sign, setSign] = usePersisted<"" | "electronic" | "paper">("ctr.sign", "");
   const [page, setPage] = useState(0);
+  const size = usePageSize();
   const [open, setOpen] = useState<number | null>(null);
   const [wizard, setWizard] = useState<{ id?: number } | null>(null);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
@@ -108,9 +109,9 @@ export function ContractsPanel({ districts, ext }: { districts: RefData["distric
   useEffect(() => { setPage(0); }, [cat, query, district, source, sign, params]);
   const load = useCallback(() => {
     const f = { q: query || undefined, district_id: district === "" ? undefined : district, source: source || undefined, sign: sign || undefined };
-    contractsApi.list({ ...f, ...params, cat: cat || undefined, limit: PAGE, offset: page * PAGE }).then(setData).catch(fail);
+    contractsApi.list({ ...f, ...params, cat: cat || undefined, limit: size, offset: page * size }).then(setData).catch(fail);
     contractsApi.kpis({ ...f, ...params }).then(setKp).catch(() => undefined);
-  }, [cat, query, district, source, sign, page, params, fail]);
+  }, [cat, query, district, source, sign, page, size, params, fail]);
   useEffect(() => {
     load();
     window.addEventListener(CONTRACTS_CHANGED, load);

@@ -3208,6 +3208,7 @@ export const MESSAGES = {
   wbv_day: ["Sana", "Дата", "Date"],
   wbv_plate: ["Mashina", "Машина", "Vehicle"],
   wbv_district: ["Tuman", "Район", "District"],
+  rows_per_page: ["Qatorlar:", "Строк:", "Rows:"],
   // backend xato kodlari
   err_soato_required: ["Avval tumanning SOATO kodini kiriting", "Сначала укажите код СОАТО района", "Set the district SOATO code first"],
   err_soato_taken: ["Bu SOATO kodi boshqa tumanda", "Этот код СОАТО у другого района", "This SOATO code belongs to another district"],

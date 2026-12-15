@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { topicsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { XTable, XTd, XTh } from "@/components/XTable";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
@@ -80,11 +80,12 @@ function TypeListDialog({ district, districtName, type, name, onClose }: { distr
   const { t, tErr } = useI18n();
   const [status, setStatus] = useState<"none" | "process" | "signed">("none");
   const [page, setPage] = useState(0);
+  const size = usePageSize();
   const [data, setData] = useState<CtrTypeList | null>(null);
   useEffect(() => {
-    topicsApi.ctrTypeList({ district_id: district, type_id: type.type_id, status, offset: page * 10 }).then(setData)
+    topicsApi.ctrTypeList({ district_id: district, type_id: type.type_id, status, limit: size, offset: page * size }).then(setData)
       .catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error"));
-  }, [district, type.type_id, status, page, tErr]);
+  }, [district, type.type_id, status, page, size, tErr]);
   return <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
     <DialogTitle>{districtName} · {name}</DialogTitle>
     <DialogContent>

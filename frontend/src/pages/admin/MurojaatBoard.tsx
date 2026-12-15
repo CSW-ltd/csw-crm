@@ -10,7 +10,7 @@ import { OrderPaperDialog } from "@/components/OrderPaper";
 import { STAGE, useNow } from "@/components/Stage";
 import { GreenCard, RedCard, YellowCard } from "@/components/StageCards";
 import { useCan } from "@/hooks/useCan";
-import { PAGE, Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import { getSocket } from "@/lib/socket";
@@ -42,6 +42,7 @@ export function MurojaatBoard({ districts }: RefData) {
   const [items, setItems] = useState<RequestItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
+  const size = usePageSize();
   const [open, setOpen] = useState<number | null>(null);
   const [paper, setPaper] = useState<number | null>(null);
   const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
@@ -52,10 +53,10 @@ export function MurojaatBoard({ districts }: RefData) {
     try {
       // Soat va tuman filtrlari panellarga ham, ro'yxatga ham birga amal qiladi
       const [s, l] = await Promise.all([requestsApi.summary(hours, district || undefined),
-        requestsApi.list({ hours, district_id: district || undefined, stage: color || undefined, q: query || undefined, limit: PAGE, offset: page * PAGE })]);
+        requestsApi.list({ hours, district_id: district || undefined, stage: color || undefined, q: query || undefined, limit: size, offset: page * size })]);
       setSum(s); setItems(l.items.filter((r) => r.stage !== "cancelled")); setTotal(l.total);
     } catch (e) { fail(e); }
-  }, [hours, district, color, query, page, fail]);
+  }, [hours, district, color, query, page, size, fail]);
   useEffect(() => {
     load();
     const s = getSocket();

@@ -6,7 +6,7 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import { Link as RouterLink } from "react-router-dom";
 import { topicsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { MonthPicker, todayIso } from "@/components/PeriodFilter";
 import { XTable, XTd, XTh } from "@/components/XTable";
 import { useI18n } from "@/i18n/I18nContext";
@@ -40,6 +40,7 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
   const [sel, setSel] = useState<CtrKind | null>(null);
   const [lvl, setLvl] = useState<Lvl>({});
   const [page, setPage] = useState(0);
+  const size = usePageSize();
   const [drill, setDrill] = useState<CtrEnteredDrill | null>(null);
   const dq = district === "" ? {} : { district_id: district };
 
@@ -51,8 +52,8 @@ export function EnteredCounters({ district, live }: { district: number | ""; liv
     if (!sel) { setDrill(null); return; }
     const did = lvl.d?.id ?? (district === "" ? undefined : district);
     topicsApi.ctrEnteredDrill({ kind: sel, value, district_id: did, region_id: did ? undefined : lvl.r?.id,
-      staff_id: lvl.s ? lvl.s.id ?? 0 : undefined, offset: page * 10 }).then(setDrill).catch(fail);
-  }, [sel, value, lvl, page, district, live, fail]);
+      staff_id: lvl.s ? lvl.s.id ?? 0 : undefined, limit: size, offset: page * size }).then(setDrill).catch(fail);
+  }, [sel, value, lvl, page, size, district, live, fail]);
   // tuman filtri o'zgarsa — jadval boshidan
   useEffect(() => { setLvl({}); setPage(0); }, [district, sel, value]);
 

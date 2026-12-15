@@ -147,7 +147,7 @@ export const gpsApi = {
   map: (scope: GpsScope) => api.get<MapLayers>("/gps/map", { params: scope }).then((r) => r.data),
   track: (vehicle_id: number, day?: string) => api.get<VehicleTrackDay>(`/gps/vehicles/${vehicle_id}/track`, { params: { day } }).then((r) => r.data),
   /** «Mening mashinalarim» — doira bo'yicha, sahifa 1 dan */
-  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; page?: number }) =>
+  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; page?: number; page_size?: number }) =>
     api.get<FleetList>("/gps/vehicles", { params }).then((r) => r.data),
   /** GPS o'rnatilmagan mashina (GPS xodimi — o'z tumani, admin) */
   addNoGps: (body: { plate: string; district_id: number; model?: string | null }) =>
@@ -198,7 +198,7 @@ export const headApi = {
   resetPassword: (id: number, password: string) => api.post<AdminUser>(`/head/staff/${id}/reset-password`, { password }).then((r) => r.data),
   access: (id: number) => api.get<{ user_id: number; permissions: string[]; template: string[] }>(`/head/staff/${id}/access`).then((r) => r.data),
   setAccess: (id: number, permissions: string[]) => api.put(`/head/staff/${id}/access`, { permissions }).then((r) => r.data),
-  journal: (page: number) => api.get<HeadJournal>("/head/journal", { params: { page } }).then((r) => r.data),
+  journal: (page: number, limit: number) => api.get<HeadJournal>("/head/journal", { params: { page, limit } }).then((r) => r.data),
   districts: () => api.get<{ id: number; name: string }[]>("/head/districts").then((r) => r.data),
   functions: () => api.get<HeadFunction[]>("/head/functions").then((r) => r.data),
   closeFn: (key: string, district_ids: number[], reason: string) => api.put<HeadFunction[]>(`/head/functions/${key}`, { district_ids, reason }).then((r) => r.data),
@@ -373,10 +373,10 @@ export const topicsApi = {
   /** Shartnomalar v4 (services/stats_ctr) */
   ctrEntered: (q: { day?: string; week?: string; month?: string; year?: string; district_id?: number }) =>
     api.get<{ day: CtrCard; week: CtrCard; month: CtrCard; year: CtrCard }>("/stats/topics/ctr/entered", { params: q }).then((r) => r.data),
-  ctrEnteredDrill: (q: { kind: CtrKind; value?: string; district_id?: number; region_id?: number; staff_id?: number; offset?: number }) =>
+  ctrEnteredDrill: (q: { kind: CtrKind; value?: string; district_id?: number; region_id?: number; staff_id?: number; limit?: number; offset?: number }) =>
     api.get<CtrEnteredDrill>("/stats/topics/ctr/entered/drill", { params: q }).then((r) => r.data),
   ctrTypes: (q: { district_id?: number; region_id?: number }) => api.get<CtrTypes>("/stats/topics/ctr/types", { params: q }).then((r) => r.data),
-  ctrTypeList: (q: { district_id: number; type_id: number; status: "none" | "process" | "signed"; offset?: number }) =>
+  ctrTypeList: (q: { district_id: number; type_id: number; status: "none" | "process" | "signed"; limit?: number; offset?: number }) =>
     api.get<CtrTypeList>("/stats/topics/ctr/types/list", { params: q }).then((r) => r.data),
   ctrSum: (q: StatQuery & { mode: "signed" | "process"; month?: string }) => api.get<CtrSum>("/stats/topics/ctr/sum", { params: q }).then((r) => r.data),
   ctrFunnel: (q: StatQuery) => api.get<CtrFunnel>("/stats/topics/ctr/funnel", { params: q }).then((r) => r.data),

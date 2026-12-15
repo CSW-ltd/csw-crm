@@ -50,9 +50,9 @@ async def put_access(user_id: int, body: HeadAccessIn, user: User = Head, db: As
 
 
 @router.get("/journal")
-async def journal(page: int = Query(0, ge=0), user: User = Head, db: AsyncSession = DB) -> dict:
-    """Rol bo'yicha o'zgarishlar jurnali, yangisi yuqorida, 10 tadan."""
-    return await svc.journal(db, user, page * 10, 10)
+async def journal(page: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=200), user: User = Head, db: AsyncSession = DB) -> dict:
+    """Rol bo'yicha o'zgarishlar jurnali, yangisi yuqorida."""
+    return await svc.journal(db, user, page * limit, limit)
 
 
 @router.get("/districts")

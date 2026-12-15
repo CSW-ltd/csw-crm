@@ -110,7 +110,8 @@ async def entered(db: AsyncSession, user: User, day: str | None = None, week: st
 
 
 async def entered_drill(db: AsyncSession, user: User, kind: str, value: str | None = None, district_id: int | None = None,
-                        region_id: int | None = None, staff_id: int | None = None, offset: int = 0, now: datetime | None = None) -> dict:
+                        region_id: int | None = None, staff_id: int | None = None, offset: int = 0, now: datetime | None = None,
+                        limit: int = PAGE) -> dict:
     """Viloyatlar (filtrsiz) → tumanlar (region_id) → xodimlar (district_id) → shartnomalar (district_id + staff_id, 10 tadan)."""
     now = now or utcnow()
     d0, d1 = _period(kind, value, st.local(now).date())
@@ -121,12 +122,12 @@ async def entered_drill(db: AsyncSession, user: User, kind: str, value: str | No
             raise invalid("district_required", "Tuman tanlanmagan")
         want = staff_id or None  # 0 — muallifsiz (import / tizim)
         mine = sorted((c for c, _ in rows if c.created_by_id == want), key=lambda c: (c.created_at, c.id), reverse=True)
-        custs = {x.id: x for x in (await db.execute(select(Customer).where(Customer.id.in_({c.customer_id for c in mine[offset:offset + PAGE]} or {-1})))).scalars()}
-        return {"level": "records", "total": len(mine), "offset": offset, "page": PAGE,
+        custs = {x.id: x for x in (await db.execute(select(Customer).where(Customer.id.in_({c.customer_id for c in mine[offset:offset + limit]} or {-1})))).scalars()}
+        return {"level": "records", "total": len(mine), "offset": offset, "page": limit,
                 "rows": [{"id": c.id, "number": c.display_number, "customer_id": c.customer_id,
                           "customer": custs[c.customer_id].name if c.customer_id in custs else "", "created_at": c.created_at.isoformat(),
                           "type": c.type.value, "status": c.status, "source": c.source, "sum": round(_sum(c), 2)}
-                         for c in mine[offset:offset + PAGE]]}
+                         for c in mine[offset:offset + limit]]}
 
     def agg(items) -> dict:
         v = {"n": 0, "sum": 0.0, **{k: 0 for k in STATUS_COLS}}
@@ -221,7 +222,8 @@ async def types(db: AsyncSession, user: User, district_id: int | None = None, re
             "districts": sum(r["districts"] for r in out), "loaded": sum(r["loaded"] for r in out)}
 
 
-async def type_list(db: AsyncSession, user: User, district_id: int, type_id: int, status: str = "none", offset: int = 0) -> dict:
+async def type_list(db: AsyncSession, user: User, district_id: int, type_id: int, status: str = "none", offset: int = 0,
+                    limit: int = PAGE) -> dict:
     """Tur bo'yicha korxonalar: none — shartnomasiz, process — jarayonda, signed — shartnoma bor (10 tadan)."""
     if status not in ("none", "process", "signed"):
         raise invalid("bad_status", "status: none, process, signed")
@@ -238,12 +240,12 @@ async def type_list(db: AsyncSession, user: User, district_id: int, type_id: int
     pick = {"signed": lambda e: e.stir in signed, "process": lambda e: e.stir not in signed and e.stir in inproc,
             "none": lambda e: e.stir not in signed and e.stir not in inproc}[status]
     sel = sorted((e for e in ents if pick(e)), key=lambda e: e.name)
-    return {"status": status, "total": len(sel), "offset": offset, "page": PAGE,
+    return {"status": status, "total": len(sel), "offset": offset, "page": limit,
             "counts": {k: sum(1 for e in ents if f(e)) for k, f in (("none", lambda e: e.stir not in signed and e.stir not in inproc),
                                                                      ("process", lambda e: e.stir not in signed and e.stir in inproc),
                                                                      ("signed", lambda e: e.stir in signed))},
             "rows": [{"id": e.id, "stir": e.stir, "name": e.name, "oked": e.oked, "address": e.address, "phone": e.phone, "director": e.director}
-                     for e in sel[offset:offset + PAGE]]}
+                     for e in sel[offset:offset + limit]]}
 
 
 # =====================================================================

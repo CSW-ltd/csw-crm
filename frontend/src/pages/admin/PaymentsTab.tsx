@@ -6,7 +6,7 @@ import UploadIcon from "@mui/icons-material/UploadFile";
 import { accountingApi, customersApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
-import { PAGE, Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { CustomerListItem, PaymentImportResult, PaymentItem } from "@/types";
@@ -26,6 +26,7 @@ export function PaymentsTab(_: RefData) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [page, setPage] = useState(0);
+  const size = usePageSize();
   const [data, setData] = useState<{ items: PaymentItem[]; total: number; sum: number } | null>(null);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -34,7 +35,7 @@ export function PaymentsTab(_: RefData) {
 
   useEffect(() => { const h = window.setTimeout(() => { setQuery(q.trim()); setPage(0); }, 300); return () => window.clearTimeout(h); }, [q]);
   const load = useCallback(() => accountingApi.payments({ q: query || undefined, date_from: from || undefined, date_to: to || undefined,
-    limit: PAGE, offset: page * PAGE }).then(setData).catch(fail), [query, from, to, page, fail]);
+    limit: size, offset: page * size }).then(setData).catch(fail), [query, from, to, page, size, fail]);
   useEffect(() => { load(); }, [load]);
 
   return (

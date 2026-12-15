@@ -4,7 +4,7 @@ import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogT
 import { toast } from "@/lib/alerts";
 import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
-import { Pager } from "@/components/Pager";
+import { Pager, usePageSize } from "@/components/Pager";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { formatDateTime } from "@/lib/format";
@@ -29,6 +29,7 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<FleetStatus | "">("");
   const [page, setPage] = useState(0);
+  const size = usePageSize();
   const [bump, setBump] = useState(0);
   const [add, setAdd] = useState<{ plate: string; model: string; district_id: number | "" } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,10 +37,10 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
   const load = useCallback(async () => {
     try {
       setData(await gpsApi.vehicles({ region_id: region || undefined, district_id: dist || undefined, q: q.trim() || undefined,
-        status: status || undefined, page: page + 1 }));
+        status: status || undefined, page: page + 1, page_size: size }));
       setErr(null);
     } catch (e) { setErr(tErr(errorCode(e), errorMessage(e))); }
-  }, [region, dist, q, status, page, tErr]);
+  }, [region, dist, q, status, page, size, tErr]);
   useEffect(() => { const h = setTimeout(() => { load(); }, q ? 300 : 0); return () => clearTimeout(h); }, [load, q, reload, bump]);
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
