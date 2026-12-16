@@ -10,8 +10,10 @@ import { useClosed } from "@/hooks/useClosed";
 import CoverageIcon from "@mui/icons-material/Insights";
 import TruckIcon from "@mui/icons-material/LocalShipping";
 import FleetIcon from "@mui/icons-material/DirectionsCar";
+import FirmsIcon from "@mui/icons-material/Business";
 import DriversIcon from "@mui/icons-material/Badge";
 import { Drivers } from "@/components/gps/Drivers";
+import { Firms } from "@/components/gps/Firms";
 import { MyVehicles } from "@/components/gps/MyVehicles";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
@@ -55,7 +57,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "drivers" | "tex" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "headfirms" | "drivers" | "tex" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); ogohlantirishlarga hudud manageri javob beradi
@@ -73,12 +75,13 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
   { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" />, group: "nav_g_map" },
   // R2a: faqat rol rahbarida — «Boshqaruv»
+  { id: "headfirms", label: "fm_title", icon: <FirmsIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headstaff", label: "hd_nav_staff", icon: <HeadStaffIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headfunctions", label: "hd_nav_functions", icon: <FunctionsIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headjournal", label: "hd_nav_journal", icon: <JournalIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headalerts", label: "alr_nav", icon: <AlertsIcon fontSize="small" />, group: "nav_g_head" },
 ];
-const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal", "headalerts"]);
+const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal", "headalerts", "headfirms"]);
 // R2b: menyu bo'limi → rahbar yopa oladigan funksiya
 const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", red: "gps_requests",
   yellow: "gps_requests", schedule: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", drivers: "gps_drivers", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
@@ -259,6 +262,7 @@ export function GpsHome() {
       {tab === "headstaff" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadStaff /></Box>}
       {tab === "headfunctions" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadFunctions /></Box>}
       {tab === "headjournal" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadJournalView /></Box>}
+      {tab === "headfirms" && user?.is_head && <Box sx={{ maxWidth: 1400 }}><Firms key={String(sel)} district={one} /></Box>}
       {tab === "headalerts" && user?.is_head && <AlertReport />}
       {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ maxWidth: 1680 }}>
         {sel === "all" && districts!.length > 5  // rol rahbari (respublika): avval tuman tanlanadi
@@ -271,7 +275,7 @@ export function GpsHome() {
       </Box>}
       {tab === "vehicles" && sel != null && <Box sx={{ maxWidth: 1400 }}>
         <MyVehicles key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
-          canNoGps={user?.role === "gps" && !closed("gps_vehicles_edit")} />
+          canNoGps={user?.role === "gps" && !closed("gps_vehicles_edit")} canPassport={(d) => user?.role === "gps" && !closed("gps_passport_edit", d)} />
       </Box>}
       {tab === "drivers" && sel != null && districts && <Box sx={{ maxWidth: 1400 }}>
         {sel === "all" && districts.length > 5  // rol rahbari (respublika): avval tuman tanlanadi

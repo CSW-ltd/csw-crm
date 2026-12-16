@@ -153,6 +153,7 @@ class Vehicle(Base):
     gps_name: Mapped[str | None] = mapped_column(String(150))  # SmartGPS'dagi obyekt nomi (oxirgi sinxron)
     # GPS o'rnatilmagan (agent `gps_siz`): texnikada yurgan = o'sha kuni grafik / ТЕХ СВОДКА'da bor; «topilmadi» ogohlantirishi chiqmaydi
     no_gps: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    firm_id: Mapped[int | None] = mapped_column(ForeignKey("vehicle_firms.id", name="fk_vehicles_firm"))  # balansida turgan MChJ
 
 
 class Shift(TimestampMixin, Base):
@@ -1401,4 +1402,58 @@ class DriverEvent(Base):
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     action: Mapped[str] = mapped_column(String(20))
+    summary: Mapped[str] = mapped_column(Text)
+
+
+class VehicleFirm(Base):
+    """Texnika balansida turgan MChJ (qaror 2026-12-16): GPS rol rahbari / admin kiritadi va mashinalarni biriktiradi. Tuman dispetcheri
+    va managerga ko'rsatilmaydi. Haqiqiy nomlar faqat bazada."""
+    __tablename__ = "vehicle_firms"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(150))
+    stir: Mapped[str] = mapped_column(String(9), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class VehiclePassport(Base):
+    """Texnika pasporti — tuman dispetcheri to'ldiradi (services/gps/passport.py). Holati (soz / nosoz) va GPS bor-yo'qligi bu yerda
+    saqlanmaydi — tizimdan. Narx — sotib olingan narxi va sanasi (manager ko'rmaydi)."""
+    __tablename__ = "vehicle_passports"
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str | None] = mapped_column(String(80))
+    fuel: Mapped[str | None] = mapped_column(String(10))
+    year: Mapped[int | None] = mapped_column(Integer)
+    engine_no: Mapped[str | None] = mapped_column(String(40))
+    chassis_no: Mapped[str | None] = mapped_column(String(40), unique=True)
+    tech_no: Mapped[str | None] = mapped_column(String(20), unique=True)  # texnik pasport seriya va raqami
+    camera: Mapped[bool | None] = mapped_column(Boolean)
+    price: Mapped[float | None] = mapped_column(Numeric(15, 2))
+    price_on: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class VehicleFile(Base):
+    """Texnika fayli: tech — texnik pasport skani (PDF / rasm), photo — mashina rasmi. Yangisi kelsa eskisi `replaced_at` bilan qoladi."""
+    __tablename__ = "vehicle_files"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    file_key: Mapped[str] = mapped_column(String(200))
+    ctype: Mapped[str] = mapped_column(String(30))
+    name: Mapped[str] = mapped_column(String(150))
+    size: Mapped[int] = mapped_column(Integer)
+    uploaded_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    replaced_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class VehicleEvent(Base):
+    """Texnika o'zgarishlari jurnali. action: passport | price (narxni ko'radiganlarga) | firm (rahbar / admin) | file."""
+    __tablename__ = "vehicle_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(10))
     summary: Mapped[str] = mapped_column(Text)

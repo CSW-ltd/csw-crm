@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField } from "@mui/material";
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Tab, Tabs, TextField } from "@mui/material";
 import { adminApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
 import { useAppSelector } from "@/store";
+import { Firms } from "@/components/gps/Firms";
 import { MyVehicles } from "@/components/gps/MyVehicles";
 import { useI18n } from "@/i18n/I18nContext";
 import { confirmDialog, toast } from "@/lib/alerts";
@@ -18,6 +19,7 @@ export function VehiclesTab({ districts }: RefData) {
   const can = useCan();
   const role = useAppSelector((s) => s.auth.user?.role);
   const canCreate = can("vehicles.create"), canEdit = can("vehicles.edit"), canDeactivate = can("vehicles.deactivate");
+  const [view, setView] = useState<"list" | "firms">("list");
   const [reload, setReload] = useState(0);
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,12 +42,14 @@ export function VehiclesTab({ districts }: RefData) {
 
   return (
     <>
-      <MyVehicles reload={reload} canNoGps={role === "admin"}
+      {role === "admin" && <Tabs value={view} onChange={(_, v) => setView(v)} sx={{ mb: 1.5 }}>
+        <Tab id="v-tab-list" value="list" label={t("mv_nav_all")} /><Tab id="v-tab-firms" value="firms" label={t("fm_title")} /></Tabs>}
+      {view === "firms" && role === "admin" ? <Firms /> : <MyVehicles reload={reload} canNoGps={role === "admin"}
         toolbar={canCreate && <Button variant="outlined" id="v-new" onClick={() => setForm({ plate: "", model: "", district_id: "" })}>{t("mv_manual_add")}</Button>}
         actions={canEdit || canDeactivate ? (v) => <>
           {canEdit && <Button size="small" onClick={() => setForm({ id: v.id, plate: v.plate, model: v.model ?? "", district_id: v.district_id })}>{t("edit")}</Button>}
           {canDeactivate && <Button size="small" color={v.is_active ? "error" : "success"} disabled={busy} onClick={() => toggle(v)}>{t(v.is_active ? "deactivate" : "activate")}</Button>}
-        </> : undefined} />
+        </> : undefined} />}
 
       <Dialog open={!!form} onClose={() => setForm(null)} fullWidth maxWidth="xs">
         <DialogTitle>{form?.id ? t("edit") : t("new_vehicle")}</DialogTitle>

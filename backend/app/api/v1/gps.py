@@ -17,7 +17,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
-from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, svodka, tex_detail, tex_kpi, texnika_view, today_view,
+from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view,
                               recalc, repairs, vehicles_view, visits_view, waybills)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -636,11 +636,12 @@ async def map_layers(request: Request, district_id: int | None = Query(None), al
 @router.get("/vehicles")
 async def vehicles(region_id: int | None = None, district_id: int | None = None, q: str | None = Query(None, max_length=60),
                    status: str | None = Query(None, pattern="^(online|nosignal|nogps|unlinked|inactive)$"), page: int = Query(1, ge=1),
-                   page_size: int = Query(10, ge=1, le=200),
+                   page_size: int = Query(10, ge=1, le=200), firm: int | None = Query(None, ge=0),
+                   passport_state: str | None = Query(None, alias="passport", pattern="^missing$"),
                    sort: str | None = Query(None, max_length=20), desc: bool = False, user: User = Book, db: AsyncSession = DB) -> dict:
     """«Mening mashinalarim»: SmartGPS «Мониторинг» ro'yxatidan kelgan tuman mashinalari, doira bo'yicha (faqat o'qish)."""
     return await vehicles_view.listing(db, user, region_id=region_id, district_id=district_id, q=q, status=status, page=page,
-                                       page_size=page_size, sort=sort, desc=desc)
+                                       page_size=page_size, sort=sort, desc=desc, firm=firm, passport=passport_state)
 
 
 class NoGpsVehicleIn(BaseModel):
@@ -663,6 +664,57 @@ async def add_no_gps_vehicle(body: NoGpsVehicleIn, user: User = Gps, db: AsyncSe
 @router.patch("/vehicles/{vehicle_id}")
 async def vehicle_flags(vehicle_id: int, body: VehicleFlagsIn, user: User = Gps, db: AsyncSession = DB) -> dict:
     return await vehicles_view.set_no_gps(db, user, vehicle_id, body.no_gps, body.is_active)
+
+
+# --- Texnika pasporti va firmalar (4-bosqich) ---
+@router.get("/vehicles/{vehicle_id}/passport")
+async def vehicle_passport(vehicle_id: int, user: User = Book, db: AsyncSession = DB) -> dict:
+    return await passport.detail(db, user, vehicle_id)
+
+
+@router.put("/vehicles/{vehicle_id}/passport")
+async def vehicle_passport_save(vehicle_id: int, body: passport.PassportIn, user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await passport.save(db, user, vehicle_id, body)
+
+
+@router.post("/vehicles/{vehicle_id}/files", status_code=201)
+async def vehicle_file_upload(vehicle_id: int, kind: str = Form(..., max_length=10), file: UploadFile = File(...), user: User = Edit,
+                              db: AsyncSession = DB, storage: Storage = Depends(get_storage)) -> dict:
+    """Texpasport skani (PDF yoki rasm) / mashina rasmi."""
+    return await passport.upload(db, storage, user, vehicle_id, kind, await file.read(), file.filename or "")
+
+
+@router.get("/vehicles/{vehicle_id}/files/{file_id}")
+async def vehicle_file(vehicle_id: int, file_id: int, user: User = Book, db: AsyncSession = DB, storage: Storage = Depends(get_storage)) -> Response:
+    data, ctype, name = await passport.file(db, storage, user, vehicle_id, file_id)
+    return Response(data, media_type=ctype, headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/firms")
+async def firm_list(user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await passport.firms(db, user)
+
+
+@router.post("/firms", status_code=201)
+async def firm_create(body: passport.FirmIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await passport.save_firm(db, user, body)
+
+
+@router.post("/firms/assign")
+async def firm_assign(body: passport.AssignIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Tanlangan mashinalarni firmaga biriktirish (firm_id — null: firmasi olinadi)."""
+    return await passport.assign(db, user, body)
+
+
+@router.put("/firms/{firm_id}")
+async def firm_update(firm_id: int, body: passport.FirmIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await passport.save_firm(db, user, body, firm_id)
+
+
+@router.delete("/firms/{firm_id}")
+async def firm_delete(firm_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await passport.delete_firm(db, user, firm_id)
 
 
 @router.get("/vehicles/{vehicle_id}/track")

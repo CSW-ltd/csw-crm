@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { FirmList, PassportBody, VehicleFileKind, VehiclePassport, TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus , RecalcState, Waybill, WaybillCheck} from "@/types";
 
 /** Server sahifalaydigan ro'yxat: ustun bo'yicha tartib */
@@ -24,6 +24,24 @@ export const locationsApi = {
 export const notificationsApi = {
   mine: () => api.get<{ unread: number; items: NotificationItem[] }>("/notifications").then((r) => r.data),
   read: (ids?: number[]) => api.post("/notifications/read", { ids: ids ?? null }),
+};
+
+export const passportApi = {
+  get: (id: number) => api.get<VehiclePassport>(`/gps/vehicles/${id}/passport`).then((r) => r.data),
+  save: (id: number, body: PassportBody) => api.put<VehiclePassport>(`/gps/vehicles/${id}/passport`, body).then((r) => r.data),
+  upload: (id: number, kind: VehicleFileKind, file: File) => {
+    const fd = new FormData();
+    fd.append("kind", kind); fd.append("file", file);
+    return api.post<VehiclePassport>(`/gps/vehicles/${id}/files`, fd, { timeout: 120_000 }).then((r) => r.data);
+  },
+  file: (id: number, file_id: number) => api.get<Blob>(`/gps/vehicles/${id}/files/${file_id}`, { responseType: "blob" }).then((r) => r.data),
+};
+
+export const firmsApi = {
+  list: () => api.get<FirmList>("/gps/firms").then((r) => r.data),
+  save: (body: { name: string; stir: string }, id?: number) => (id ? api.put<FirmList>(`/gps/firms/${id}`, body) : api.post<FirmList>("/gps/firms", body)).then((r) => r.data),
+  remove: (id: number) => api.delete<FirmList>(`/gps/firms/${id}`).then((r) => r.data),
+  assign: (vehicle_ids: number[], firm_id: number | null) => api.post<{ changed: number }>("/gps/firms/assign", { vehicle_ids, firm_id }).then((r) => r.data),
 };
 
 export const driversApi = {
@@ -173,7 +191,7 @@ export const gpsApi = {
   map: (scope: GpsScope) => api.get<MapLayers>("/gps/map", { params: scope }).then((r) => r.data),
   track: (vehicle_id: number, day?: string) => api.get<VehicleTrackDay>(`/gps/vehicles/${vehicle_id}/track`, { params: { day } }).then((r) => r.data),
   /** «Mening mashinalarim» — doira bo'yicha, sahifa 1 dan */
-  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; page?: number; page_size?: number } & SortQuery) =>
+  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; firm?: number; passport?: "missing"; page?: number; page_size?: number } & SortQuery) =>
     api.get<FleetList>("/gps/vehicles", { params }).then((r) => r.data),
   /** GPS o'rnatilmagan mashina (GPS xodimi — o'z tumani, admin) */
   addNoGps: (body: { plate: string; district_id: number; model?: string | null }) =>

@@ -14,6 +14,7 @@ import { todayIso } from "@/components/PeriodFilter";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
+import { openBlob } from "@/lib/openBlob";
 import { searchKey } from "@/lib/searchKey";
 import type { Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions } from "@/types";
 
@@ -27,15 +28,7 @@ const when = (iso: string) => new Date(iso + "Z").toLocaleString("ru-RU", { time
 const LIC_COLOR = { ok: undefined, soon: "warning.main", expired: "error.main" } as const;
 const words = (s: string) => s.trim().replace(/\s+/g, " ");
 
-/** Yangi oynani darhol ochadi (bloklanmasligi uchun), PDF kelgach ko'rsatadi. */
-async function openFile(id: number) {
-  const w = window.open("", "_blank");
-  try {
-    const url = URL.createObjectURL(await driversApi.file(id));
-    if (w) w.location.href = url; else window.location.assign(url);
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch (e) { w?.close(); throw e; }
-}
+const openFile = (id: number) => openBlob(() => driversApi.file(id));
 
 export function Drivers({ districts, sel, canEdit }: { districts: { id: number; name: string }[]; sel: number | "all"; canEdit: (district: number) => boolean }) {
   const { t, tErr } = useI18n();

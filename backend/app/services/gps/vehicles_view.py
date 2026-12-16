@@ -11,16 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict, forbidden, invalid, not_found
 from app.db.base import utcnow
-from app.models import District, GpsSource, Region, User, Vehicle, VehicleLink, VehiclePosition, WorkSchedule
+from app.models import District, GpsSource, Region, User, Vehicle, VehicleFirm, VehicleLink, VehiclePassport, VehiclePosition, WorkSchedule
 from app.models.enums import Role
 from app.services import access, schedule
 from app.services.gps import cov_settings
+from app.services.gps import passport as pp
 from app.services.gps.names import plate_key
 
 ROLES = (Role.gps, Role.admin, Role.manager)
 STATUSES = ("online", "nosignal", "nogps", "unlinked", "inactive")
 PAGE = 10
-SORTS = ("plate", "gps_name", "district", "status", "last_at", "in_schedule", "origin")
+SORTS = ("plate", "gps_name", "district", "status", "last_at", "in_schedule", "origin", "passport", "firm")
 
 
 def _iso(d: datetime | None) -> str | None:
@@ -28,7 +29,7 @@ def _iso(d: datetime | None) -> str | None:
 
 
 async def listing(db: AsyncSession, user: User, *, region_id: int | None = None, district_id: int | None = None,
-                  q: str | None = None, status: str | None = None, page: int = 1, now: datetime | None = None, page_size: int = PAGE,
+                  q: str | None = None, status: str | None = None, page: int = 1, now: datetime | None = None, page_size: int = PAGE, firm: int | None = None, passport: str | None = None,
                   sort: str | None = None, desc: bool = False) -> dict:
     if user.role not in ROLES:
         raise forbidden("Mashinalar ro'yxati sizga ochiq emas")
@@ -58,6 +59,12 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
         p = pos.get(v.id)
         return "online" if p and now - p.at <= fresh else "nosignal"
 
+    see = pp.sees_firm(user)
+    if firm is not None and not see:
+        raise forbidden("Firmalar GPS rol rahbari va adminga ochiq")
+    firms = dict((await db.execute(select(VehicleFirm.id, VehicleFirm.name))).all()) if see else {}
+    pas = {p.vehicle_id: p for p in (await db.execute(select(VehiclePassport).where(VehiclePassport.vehicle_id.in_(ids)))).scalars()}
+    hidden = () if pp.sees_price(user) else ("price", "price_on")
     rows = []
     for v in vs:
         d = dists[v.district_id]
@@ -66,16 +73,21 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
                      "origin": v.origin, "no_gps": v.no_gps, "is_active": v.is_active, "district_id": d.id, "district": d.name,
                      "region_id": d.region_id, "region": regions.get(d.region_id), "server": servers.get(lk.source_id) if lk else None,
                      "last_at": _iso(p.at if p else None), "speed": p.speed if p else None, "in_schedule": v.id in planned,
-                     "status": state(v)})
+                     "status": state(v), "passport": len(pp.FIELDS) - len(hidden) - sum(k not in hidden for k in pp.missing(pas.get(v.id))),
+                     "passport_of": len(pp.FIELDS) - len(hidden)} | ({"firm_id": v.firm_id, "firm": firms.get(v.firm_id)} if see else {}))
     sel = [r for r in rows if (region_id is None or r["region_id"] == region_id) and (district_id is None or r["district_id"] == district_id)]
     if q and q.strip():
         k, low = plate_key(q), q.strip().lower()
         sel = [r for r in sel if (k and k in plate_key(r["plate"])) or low in r["plate"].lower() or low in (r["gps_name"] or "").lower()]
+    if firm is not None:  # 0 — firmasi belgilanmagan
+        sel = [r for r in sel if (r["firm_id"] or 0) == firm]
+    if passport == "missing":
+        sel = [r for r in sel if r["is_active"] and r["passport"] < r["passport_of"]]
     counts = {"all": len(sel), **{s: sum(1 for r in sel if r["status"] == s) for s in STATUSES}}
     if status in STATUSES:
         sel = [r for r in sel if r["status"] == status]
     if sort:
-        if sort not in SORTS:
+        if sort not in SORTS or (sort == "firm" and not see):
             raise invalid("bad_sort", "Tartib: " + ", ".join(SORTS))
         val = (lambda r: STATUSES.index(r["status"])) if sort == "status" else (lambda r: r[sort].lower() if isinstance(r[sort], str) else r[sort])
         sel = sorted((r for r in sel if r[sort] is not None), key=val, reverse=desc) + [r for r in sel if r[sort] is None]

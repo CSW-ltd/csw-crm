@@ -54,6 +54,18 @@ export type FleetStatus = "online" | "nosignal" | "nogps" | "unlinked" | "inacti
 export interface FleetVehicle extends AdminVehicle {
   gps_name: string | null; origin: "manual" | "gps"; no_gps: boolean; district: string; region_id: number; region: string | null; server: string | null;
   last_at: string | null; speed: number | null; in_schedule: boolean; status: FleetStatus;
+  passport: number; passport_of: number; firm_id?: number | null; firm?: string | null;  // firma — faqat GPS rahbari va admin
+}
+export interface VehicleFirm { id: number; name: string; stir: string; vehicles: number }
+export interface FirmList { items: VehicleFirm[]; none: number }
+export type VehicleFileKind = "tech" | "photo";
+export interface PassportBody { kind: string | null; fuel: string | null; year: number | null; engine_no: string | null; chassis_no: string | null;
+  tech_no: string | null; camera: boolean | null; price: string | null; price_on: string | null }
+export interface VehiclePassport extends Omit<PassportBody, "price"> {
+  id: number; plate: string; model: string | null; gps_name: string | null; district_id: number; district: string | null; is_active: boolean; has_gps: boolean;
+  broken: { from_day: string; reason: string } | null; missing: string[]; price: number | null; sees_price: boolean; firm?: { id: number; name: string } | null;
+  files: Partial<Record<VehicleFileKind, { id: number; name: string; ctype: string; at: string }>>; events: { at: string; by: string | null; summary: string }[];
+  fuels: string[]; kinds: string[]; max_mb: number;
 }
 export interface FleetList {
   items: FleetVehicle[]; total: number; page: number; page_size: number; counts: Record<"all" | FleetStatus, number>;
