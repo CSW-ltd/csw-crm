@@ -6,7 +6,6 @@ import { gpsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { Pager, usePageSize } from "@/components/Pager";
 import { SortLabel, sortQuery, useSort } from "@/components/ListTools";
-import { PassportDialog } from "@/components/gps/Passport";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { formatDateTime } from "@/lib/format";
@@ -18,12 +17,12 @@ const COLOR: Record<FleetStatus, "success" | "warning" | "default" | "error" | "
 
 /** «Mening mashinalarim»: SmartGPS «Мониторинг» ro'yxatidan sinxron kelgan mashinalar — doira bo'yicha (GPS xodimi / manager —
  * o'z tumanlari, rol rahbari / admin — hammasi), viloyat → tuman filtri. Faqat o'qish; admin'da `actions` — qo'lda tahrir (zaxira). */
-export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps, canPassport }: {
+export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps, onOpen, onEdit }: {
   district?: number; onMap?: (id: number) => void; actions?: (v: FleetVehicle) => ReactNode; toolbar?: ReactNode; reload?: number;
   /** GPS o'rnatilmagan mashina qo'shish / belgilash (GPS xodimi, admin) */
   canNoGps?: boolean;
-  /** Texnika pasportini tahrirlash (GPS xodimi); berilmasa — faqat o'qiladi */
-  canPassport?: (district: number) => boolean;
+  /** Davlat raqami — texnika kartasi; to'liqlik belgisi («5/9») — pasport oynasi */
+  onOpen: (id: number) => void; onEdit: (id: number) => void;
 }) {
   const { t, tErr } = useI18n();
   const [data, setData] = useState<FleetList | null>(null);
@@ -33,7 +32,6 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<FleetStatus | "">("");
   const [gaps, setGaps] = useState(false);  // faqat pasporti to'liq emaslar
-  const [card, setCard] = useState<number | null>(null);
   const [page, setPage] = useState(0);
   const size = usePageSize();
   const srt = useSort();
@@ -105,7 +103,7 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
           <TableBody>
             {(data?.items ?? []).map((v) => (
               <TableRow key={v.id} sx={{ opacity: v.is_active ? 1 : 0.55 }}>
-                <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}><Link component="button" data-passport={v.id} onClick={() => setCard(v.id)} sx={{ font: "inherit" }}>{v.plate}</Link></TableCell>
+                <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}><Link component="button" data-passport={v.id} onClick={() => onOpen(v.id)} sx={{ font: "inherit" }}>{v.plate}</Link></TableCell>
                 <TableCell>{v.gps_name ?? "—"}</TableCell>
                 {many && <TableCell>{v.district}{v.region && <Typography variant="caption" color="text.secondary" display="block">{v.region}</Typography>}</TableCell>}
                 <TableCell><Chip size="small" color={COLOR[v.status]} label={t(`mv_st_${v.status}` as MessageKey)} /></TableCell>
@@ -115,7 +113,7 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
                 <TableCell>{t(v.origin === "gps" ? "mv_origin_gps" : "mv_origin_manual")}
                   {v.server && <Typography variant="caption" color="text.secondary" display="block">{v.server}</Typography>}</TableCell>
                 <TableCell><Chip size="small" variant="outlined" clickable color={v.passport === v.passport_of ? "success" : "warning"}
-                  label={`${v.passport}/${v.passport_of}`} onClick={() => setCard(v.id)} /></TableCell>
+                  label={`${v.passport}/${v.passport_of}`} onClick={() => onEdit(v.id)} /></TableCell>
                 <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                   {onMap && v.status !== "unlinked" && v.is_active && <Button size="small" onClick={() => onMap(v.id)}>{t("mv_on_map")}</Button>}
                   {canNoGps && v.origin === "manual" && v.status !== "online" && v.status !== "nosignal" && v.is_active
@@ -129,7 +127,6 @@ export function MyVehicles({ district, onMap, actions, toolbar, reload, canNoGps
         </Table>
       </TableContainer>}
       {data && <Pager id="mv-pager" total={data.total} page={page} onPage={setPage} />}
-      {card != null && <PassportDialog key={card} id={card} canEdit={canPassport ?? (() => false)} onClose={() => setCard(null)} onSaved={() => setBump((x) => x + 1)} />}
       <Dialog open={!!add} onClose={() => setAdd(null)} fullWidth maxWidth="xs">
         <DialogTitle>{t("mv_add_nogps")}</DialogTitle>
         {add && <DialogContent>

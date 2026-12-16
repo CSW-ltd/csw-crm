@@ -24,6 +24,7 @@ DEFAULTS = {
     "alert_nogps_min": 30,      # ... jadvaldagi mashinadan shuncha daqiqa GPS signali yo'q
     "alert_entry": "09:00",     # ... shu vaqtgacha mahallaga texnika kirmagan
     "alert_same": True,         # ... nazorat soatida qamrov o'zgarmagan
+    "year_from": "2027-01",     # «Mening mashinalarim» yillik hisobi shu oydan boshlanadi
     # ТЕХ СВОДКА «Йўналиш»: shu so'zlar bilan boshlansa — mahalla emas, maxsus topshiriq (agent NOT_MFY)
     "special_prefixes": ["НАРЯ", "ТУНГИ", "ЮРИДИК", "ЗАХИРА", "РЕМОНТ", "ТАМИР", "ШАРТНОМА", "ХИЗМАТ"],
 }
@@ -94,6 +95,9 @@ def clean(data: dict) -> dict:
                 assert 5 <= out[k] <= 600
         if "alert_entry" in data:
             out["alert_entry"] = "%02d:%02d" % hm(data["alert_entry"])
+        if "year_from" in data:
+            assert re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", data["year_from"])
+            out["year_from"] = data["year_from"]
         if "special_prefixes" in data:
             from app.services.gps.names import prefix_key
             raw = data["special_prefixes"]

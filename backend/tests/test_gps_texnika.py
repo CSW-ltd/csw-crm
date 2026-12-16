@@ -109,6 +109,12 @@ async def test_worker_report_and_api(world, client_factory, sessionmaker):
     async with sessionmaker() as db:
         await runner.run_day(db, a, TUE, utc(TUE, 19))
     await runner.poller.close()
+    async with sessionmaker() as db:  # 5-bosqich: oylik yig'indi worker'da darhol yangilanadi
+        import json
+        from sqlalchemy import select
+        from app.models import VehicleMonth
+        m = (await db.execute(select(VehicleMonth).where(VehicleMonth.vehicle_id == v1))).scalar_one()
+        assert m.month == MON.replace(day=1) and m.last_day == TUE and json.loads(m.data)["n"] == 1  # seshanba yurmagan
 
     r = (await gps.get("/api/v1/gps/texnika", params={"day": MON.isoformat()})).json()
     rows = {x["plate"]: x for x in r["rows"]}

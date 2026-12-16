@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import get_settings
 from app.core.errors import conflict, forbidden, invalid, not_found
 from app.db.base import utcnow
-from app.models import District, User, Vehicle, VehicleEvent, VehicleFile, VehicleFirm, VehicleLink, VehiclePassport
+from app.models import District, DriverProfile, User, Vehicle, VehicleEvent, VehicleFile, VehicleFirm, VehicleLink, VehiclePassport
 from app.models.enums import Role
 from app.services import access, schedule, situation
 from app.services.storage import Storage
@@ -78,8 +78,8 @@ def _event(db: AsyncSession, vehicle_id: int, actor: User, action: str, summary:
 
 
 # ---------------- pasport ----------------
-async def detail(db: AsyncSession, user: User, vehicle_id: int) -> dict:
-    from app.services.gps import repairs
+async def detail(db: AsyncSession, user: User, vehicle_id: int, year: int | None = None) -> dict:
+    from app.services.gps import repairs, yearly
     v = await _vehicle(db, user, vehicle_id)
     p = await db.get(VehiclePassport, v.id)
     price, firm = sees_price(user), sees_firm(user)
@@ -102,7 +102,11 @@ async def detail(db: AsyncSession, user: User, vehicle_id: int) -> dict:
         out["price"] = out["price_on"] = None
     if firm:
         f = await db.get(VehicleFirm, v.firm_id) if v.firm_id else None
-        out["firm"] = {"id": f.id, "name": f.name} if f else None
+        out["firm"] = {"id": f.id, "name": f.name, "stir": f.stir} if f else None
+    drv = (await db.execute(select(User.full_name, User.phone).join(DriverProfile, DriverProfile.user_id == User.id).where(
+        DriverProfile.vehicle_id == v.id, DriverProfile.archived_at.is_(None)))).first()
+    out["driver"] = {"name": drv[0], "phone": drv[1]} if drv else None
+    out["total"] = await yearly.vehicle(db, v.id, year)
     kinds = (await db.execute(select(VehiclePassport.kind).where(VehiclePassport.kind.is_not(None)).distinct().limit(50))).scalars()
     out["kinds"] = sorted(kinds)
     return out

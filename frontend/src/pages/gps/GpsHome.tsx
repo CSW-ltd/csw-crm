@@ -14,7 +14,7 @@ import FirmsIcon from "@mui/icons-material/Business";
 import DriversIcon from "@mui/icons-material/Badge";
 import { Drivers } from "@/components/gps/Drivers";
 import { Firms } from "@/components/gps/Firms";
-import { MyVehicles } from "@/components/gps/MyVehicles";
+import { MyFleet } from "@/components/gps/MyFleet";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
 import RedIcon from "@mui/icons-material/AssignmentLate";
@@ -274,7 +274,7 @@ export function GpsHome() {
           : <ScheduleSection key={sel} district={sel} />}
       </Box>}
       {tab === "vehicles" && sel != null && <Box sx={{ maxWidth: 1400 }}>
-        <MyVehicles key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
+        <MyFleet key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
           canNoGps={user?.role === "gps" && !closed("gps_vehicles_edit")} canPassport={(d) => user?.role === "gps" && !closed("gps_passport_edit", d)} />
       </Box>}
       {tab === "drivers" && sel != null && districts && <Box sx={{ maxWidth: 1400 }}>

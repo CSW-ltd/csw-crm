@@ -38,7 +38,7 @@ FUNCTIONS: dict[Role, list[Fn]] = {
                                                            "POST /gps/mahalla-groups*", "PUT /gps/mahalla-groups*", "DELETE /gps/mahalla-groups*"),
            "gps_schedule"),
         Fn("gps_tex", "section", "nav_g_plans", _r("GET /gps/texnika*", "PUT /gps/texnika*")),
-        Fn("gps_vehicles", "section", "nav_g_plans", _r("GET /gps/vehicles", "GET /gps/vehicles/{vehicle_id}/passport", "GET /gps/vehicles/{vehicle_id}/files/{file_id}")),
+        Fn("gps_vehicles", "section", "nav_g_plans", _r("GET /gps/vehicles", "GET /gps/vehicles/year*", "GET /gps/vehicles/{vehicle_id}/passport", "GET /gps/vehicles/{vehicle_id}/files/{file_id}")),
         Fn("gps_vehicles_edit", "action", "nav_g_plans", _r("POST /gps/vehicles", "PATCH /gps/vehicles/{vehicle_id}", "POST /gps/schedule/unmatched/add-vehicle"), "gps_vehicles"),
         Fn("gps_passport_edit", "action", "nav_g_plans", _r("PUT /gps/vehicles/{vehicle_id}/passport", "POST /gps/vehicles/{vehicle_id}/files"), "gps_vehicles"),
         Fn("gps_drivers", "section", "nav_g_plans", _r("GET /gps/drivers*")),

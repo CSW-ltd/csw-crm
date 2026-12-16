@@ -56,6 +56,12 @@ export interface FleetVehicle extends AdminVehicle {
   last_at: string | null; speed: number | null; in_schedule: boolean; status: FleetStatus;
   passport: number; passport_of: number; firm_id?: number | null; firm?: string | null;  // firma — faqat GPS rahbari va admin
 }
+/** «Жами» ustunlari (lib/fleet JAMI_COLS) */
+export type YearValues = Record<string, number | null>;
+export interface YearVehicle { id: number; plate: string; model: string | null; gps_name: string | null; is_active: boolean; district_id: number; district: string | null;
+  passport: number; passport_of: number; values: YearValues; firm_id?: number | null }
+export interface FleetYearData { year: number; years: number[]; from: string; to: string; started: boolean; updated_at: string | null; items: YearVehicle[];
+  districts: { id: number; name: string; region: string | null }[]; firms?: { id: number; name: string }[] }
 export interface VehicleFirm { id: number; name: string; stir: string; vehicles: number }
 export interface FirmList { items: VehicleFirm[]; none: number }
 export type VehicleFileKind = "tech" | "photo";
@@ -63,7 +69,9 @@ export interface PassportBody { kind: string | null; fuel: string | null; year: 
   tech_no: string | null; camera: boolean | null; price: string | null; price_on: string | null }
 export interface VehiclePassport extends Omit<PassportBody, "price"> {
   id: number; plate: string; model: string | null; gps_name: string | null; district_id: number; district: string | null; is_active: boolean; has_gps: boolean;
-  broken: { from_day: string; reason: string } | null; missing: string[]; price: number | null; sees_price: boolean; firm?: { id: number; name: string } | null;
+  broken: { from_day: string; reason: string } | null; missing: string[]; price: number | null; sees_price: boolean; firm?: { id: number; name: string; stir: string } | null;
+  driver: { name: string; phone: string | null } | null;
+  total: { year: number; from: string; to: string; started: boolean; values: YearValues; km_months: (number | null)[] };
   files: Partial<Record<VehicleFileKind, { id: number; name: string; ctype: string; at: string }>>; events: { at: string; by: string | null; summary: string }[];
   fuels: string[]; kinds: string[]; max_mb: number;
 }
@@ -591,7 +599,7 @@ export interface ObjectsStatusData { day: string; district_id: number; final: bo
   rule: { min_s: number; day_start: string }; kinds: Record<GpsObjectKind, ObjectKindData> }
 export interface CoverageSettings { vmax: number; checkpoints: string[]; workday: string; gap_s: number; visit_min_s: number; visit_day: string;
   final_at: string; tex_min_km: number; tex_hours: string; alert_out_min: number; alert_nogps_min: number; alert_entry: string;
-  alert_same: boolean; special_prefixes?: string[] }
+  alert_same: boolean; year_from: string; special_prefixes?: string[] }
 
 // --- W4: «GPS nazorat — bugun» ---
 export type TodayCellSt = "ok" | "same" | "no_entry" | "wait";

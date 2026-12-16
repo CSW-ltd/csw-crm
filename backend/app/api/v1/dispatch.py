@@ -96,6 +96,7 @@ class CoverageSettingsIn(BaseModel):
     alert_nogps_min: int | None = None
     alert_entry: str | None = Field(default=None, max_length=5)
     alert_same: bool | None = None
+    year_from: str | None = Field(default=None, max_length=7)
     special_prefixes: list[str] | None = Field(default=None, max_length=40)
 
 

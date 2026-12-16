@@ -34,26 +34,37 @@ def _vals(r: VehicleDay) -> dict:
         return {}
 
 
-def _sums(rows: list[VehicleDay]) -> dict:
-    """Chiqqan va GPS'i bor kunlar yig'indisi + «Битта қатнов» (poligonga bo'lib)."""
-    s = defaultdict(float)
-    band = [0, 0, 0]
-    n = 0
+def raw_sums(rows: list[VehicleDay]) -> dict:
+    """Chiqqan va GPS'i bor kunlarning xom yig'indisi (qo'shsa bo'ladigan qiymatlar; vehicle_months ham shuni saqlaydi)."""
+    s = {"n": 0, **dict.fromkeys(SUM_KEYS, 0), "band": [0, 0, 0]}
     for r in rows:
         if not (r.went and r.has_gps):
             continue
-        n += 1
+        s["n"] += 1
         v = _vals(r)
         for k in SUM_KEYS:
             s[k] += v.get(k) or 0
         for i, x in enumerate((v.get("tezlik_oraliq") or [])[:3]):
-            band[i] += x
-    o = s["poligon"]
-    return {"days": n, "km": round(s["probeg"], 1), "poligon": int(round(o)), "gaz": int(round(s["gaz"])), "fuel": round(s["yoqilgi"], 1),
+            s["band"][i] += x
+    return s
+
+
+def merge(parts: list[dict]) -> dict:
+    return {k: sum(p.get(k) or 0 for p in parts) for k in ("n", *SUM_KEYS)} | {"band": [sum(p["band"][i] for p in parts) for i in range(3)]}
+
+
+def derive(s: dict) -> dict:
+    """Xom yig'indi → «Жами» ustunlari + «Битта қатнов» (poligonga bo'lib)."""
+    o, band = s["poligon"], s["band"]
+    return {"days": s["n"], "km": round(s["probeg"], 1), "poligon": int(round(o)), "gaz": int(round(s["gaz"])), "fuel": round(s["yoqilgi"], 1),
             "t_total": int(s["umumiy"]), "t_stop": int(s["turish"]), "t_motor": int(s["motor"]), "t_move": int(s["harakat"]),
             "t_idle": int(s["xolostoy"]), "trip_time": int(s["umumiy"] / o) if o else None, "trip_km": round(s["probeg"] / o, 1) if o else None,
             "trip_fuel": round(s["yoqilgi"] / o, 1) if o else None, "stop_n": int(round(s["toxtash_soni"])), "stop_t": int(s["toxtash_vaqt"]),
             "speed_n": int(round(s["tezlik_soni"])), "sp1": band[0], "sp2": band[1], "sp3": band[2]}
+
+
+def _sums(rows: list[VehicleDay]) -> dict:
+    return derive(raw_sums(rows))
 
 
 async def _fleet(db: AsyncSession, scope) -> list[Vehicle]:

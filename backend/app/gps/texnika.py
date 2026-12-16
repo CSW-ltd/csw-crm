@@ -24,7 +24,7 @@ from app.db.base import utcnow
 from app.gps import alerts, objects, tokens
 from app.gps.client import GpsError, WialonClient
 from app.models import GpsSource, Vehicle, VehicleDay, VehicleDayTrack, VehicleIdle, VehicleLink, WorkSchedule
-from app.services.gps import cov_settings
+from app.services.gps import cov_settings, yearly
 
 log = logging.getLogger("gps_worker.texnika")
 TZ = timezone(timedelta(hours=5))
@@ -479,6 +479,7 @@ class Runner:
     def __init__(self, poller):
         self.poller = poller
         self.ran: dict[tuple[int, date], int] = {}  # (tuman, kun) → oxirgi hisob soati (-1 — yakunlangan)
+        self.year_from: str | None = None  # yillik hisob shu boshlanish oyi bilan to'liq yig'ilgan
         self.traced: set[tuple[int, date, bool]] = set()  # izi to'ldirilgan (yoki urinib ko'rilgan) o'tgan kunlar
         self.tried: set[tuple[int, date]] = set()  # G2: avtomatik to'ldirishda olingan o'tgan kunlar
 
@@ -564,6 +565,8 @@ class Runner:
                 stats["went"] += 1
             db.add(row)
             stats["vehicles"] += 1
+        await db.flush()
+        await yearly.refresh(db, [v.id for v in vehicles], day)  # oylik yig'indi («Mening mashinalarim» yillik hisobi)
         await db.commit()
         stats["final"] = final
         return stats
@@ -688,6 +691,14 @@ async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime |
         st = await cov_settings.get(db)
         districts = sorted({s.district_id for s in (await db.execute(select(GpsSource).where(
             GpsSource.is_active.is_(True), GpsSource.district_id.is_not(None)))).scalars() if tokens.candidates(s)})
+    if runner.year_from != st["year_from"]:  # ishga tushganda va boshlanish oyi o'zgarganda — barcha oylar
+        async with sessionmaker() as db:
+            try:
+                log.info("yillik hisob: %s oy yig'ildi", await yearly.fill(db))
+                runner.year_from = st["year_from"]
+            except Exception as e:  # noqa: BLE001
+                log.warning("yillik hisob: %s", e)
+                await db.rollback()
     runner.ran = {k: v for k, v in runner.ran.items() if k[1] >= today - timedelta(days=1)}
     fin = cov_settings.hm(st["final_at"])
     n = 0

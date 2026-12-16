@@ -1457,3 +1457,14 @@ class VehicleEvent(Base):
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     action: Mapped[str] = mapped_column(String(10))
     summary: Mapped[str] = mapped_column(Text)
+
+
+class VehicleMonth(Base):
+    """Mashinaning bir oylik yig'indisi (data — stats_tex.raw_sums JSON), vehicle_days'dan; gps-worker har texnika hisobida yangilaydi
+    (services/gps/yearly.py). Yillik jami — oylar yig'indisi. Tuman yozilmaydi: hisob mashina bilan yuradi."""
+    __tablename__ = "vehicle_months"
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), primary_key=True)
+    month: Mapped[date] = mapped_column(Date, primary_key=True, index=True)  # oyning 1-kuni
+    data: Mapped[str] = mapped_column(Text)
+    last_day: Mapped[date] = mapped_column(Date)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

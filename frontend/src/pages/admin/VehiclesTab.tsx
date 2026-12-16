@@ -5,7 +5,7 @@ import { errorCode, errorMessage } from "@/api/client";
 import { useCan } from "@/hooks/useCan";
 import { useAppSelector } from "@/store";
 import { Firms } from "@/components/gps/Firms";
-import { MyVehicles } from "@/components/gps/MyVehicles";
+import { MyFleet } from "@/components/gps/MyFleet";
 import { useI18n } from "@/i18n/I18nContext";
 import { confirmDialog, toast } from "@/lib/alerts";
 import type { AdminVehicle } from "@/types";
@@ -44,7 +44,7 @@ export function VehiclesTab({ districts }: RefData) {
     <>
       {role === "admin" && <Tabs value={view} onChange={(_, v) => setView(v)} sx={{ mb: 1.5 }}>
         <Tab id="v-tab-list" value="list" label={t("mv_nav_all")} /><Tab id="v-tab-firms" value="firms" label={t("fm_title")} /></Tabs>}
-      {view === "firms" && role === "admin" ? <Firms /> : <MyVehicles reload={reload} canNoGps={role === "admin"}
+      {view === "firms" && role === "admin" ? <Firms /> : <MyFleet reload={reload} canNoGps={role === "admin"}
         toolbar={canCreate && <Button variant="outlined" id="v-new" onClick={() => setForm({ plate: "", model: "", district_id: "" })}>{t("mv_manual_add")}</Button>}
         actions={canEdit || canDeactivate ? (v) => <>
           {canEdit && <Button size="small" onClick={() => setForm({ id: v.id, plate: v.plate, model: v.model ?? "", district_id: v.district_id })}>{t("edit")}</Button>}

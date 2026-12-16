@@ -10,7 +10,7 @@ type Form = Omit<CoverageSettings, "checkpoints" | "special_prefixes"> & { check
 /** Windows agentidagi qiymatlar (backend cov_settings.DEFAULTS bilan bir xil). */
 const DEFAULTS: CoverageSettings = { vmax: 15, checkpoints: ["09:00", "10:00", "12:00", "15:00", "18:00"], workday: "07:00-18:00",
   gap_s: 600, visit_min_s: 120, visit_day: "05:00", final_at: "10:05", tex_min_km: 1, tex_hours: "06:05-18:05",
-  alert_out_min: 60, alert_nogps_min: 30, alert_entry: "09:00", alert_same: true,
+  alert_out_min: 60, alert_nogps_min: 30, alert_entry: "09:00", alert_same: true, year_from: "2027-01",
   special_prefixes: ["НАРЯ", "ТУНГИ", "ЮРИДИК", "ЗАХИРА", "РЕМОНТ", "ТАМИР", "ШАРТНОМА", "ХИЗМАТ"] };
 
 /** Qamrov sozlamalari (GPS PR-E): standart qiymatlar — Windows agentidagidek. O'zgarish keyingi 5 daqiqalik hisobdan amal qiladi. */
@@ -52,6 +52,7 @@ export function CoverageSettingsCard() {
         {field("final_at", t("covs_final"), t("covs_h_std", { d: d.final_at }), 190, false)}
         {field("tex_min_km", t("covs_tex_min_km"), t("covs_h_km", { d: d.tex_min_km }), 190)}
         {field("tex_hours", t("covs_tex_hours"), t("covs_h_std", { d: d.tex_hours }), 190, false)}
+        {field("year_from", t("covs_year_from"), t("covs_h_std", { d: d.year_from }), 220, false)}
       </Stack>
       <Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>{t("covs_alerts_title")}</Typography>
       <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" alignItems="flex-start" data-cov-alerts>

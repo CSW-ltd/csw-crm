@@ -112,6 +112,6 @@ async def test_firms(world, client_factory, sessionmaker):
     assert (await head.put(f"{G}/firms/{f2}", json={"name": "Test-3 MChJ", "stir": "300000002"})).json()["items"][0]["name"] == "Test-3 MChJ"
     # firma — rahbarga ko'rinadi, dispetcher va managerga yo'q (jurnalda ham)
     d = (await head.get(f"{G}/vehicles/{v1}/passport")).json()
-    assert d["firm"] == {"id": f2, "name": "Test-3 MChJ"} and "Test-1 MChJ → Test-2 MChJ" in d["events"][0]["summary"]
+    assert d["firm"] == {"id": f2, "name": "Test-3 MChJ", "stir": "300000002"} and "Test-1 MChJ → Test-2 MChJ" in d["events"][0]["summary"]
     for c in (gps, manager):
         assert "MChJ" not in (await c.get(f"{G}/vehicles/{v1}/passport")).text and "MChJ" not in (await c.get(f"{G}/vehicles")).text

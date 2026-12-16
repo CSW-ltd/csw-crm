@@ -18,7 +18,7 @@ from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
 from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view,
-                              recalc, repairs, vehicles_view, visits_view, waybills)
+                              recalc, repairs, vehicles_view, visits_view, waybills, yearly)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -666,10 +666,23 @@ async def vehicle_flags(vehicle_id: int, body: VehicleFlagsIn, user: User = Gps,
     return await vehicles_view.set_no_gps(db, user, vehicle_id, body.no_gps, body.is_active)
 
 
+@router.get("/vehicles/year")
+async def vehicles_year(year: int | None = None, district_id: int | None = None, user: User = Book, db: AsyncSession = DB) -> dict:
+    """«Mening mashinalarim» — yil boshidan jami («Жами» ustunlari); firmalar faqat GPS rahbari va adminga."""
+    return await yearly.listing(db, user, year=year, district_id=district_id)
+
+
+@router.get("/vehicles/year/export")
+async def vehicles_year_export(year: int | None = None, district_id: int | None = None, user: User = Book, db: AsyncSession = DB) -> Response:
+    data, y = await yearly.export(db, user, year=year, district_id=district_id)
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="texnika-{y}.xlsx"'})
+
+
 # --- Texnika pasporti va firmalar (4-bosqich) ---
 @router.get("/vehicles/{vehicle_id}/passport")
-async def vehicle_passport(vehicle_id: int, user: User = Book, db: AsyncSession = DB) -> dict:
-    return await passport.detail(db, user, vehicle_id)
+async def vehicle_passport(vehicle_id: int, year: int | None = None, user: User = Book, db: AsyncSession = DB) -> dict:
+    return await passport.detail(db, user, vehicle_id, year)
 
 
 @router.put("/vehicles/{vehicle_id}/passport")
