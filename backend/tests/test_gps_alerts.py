@@ -1,5 +1,6 @@
 """GPS PR-G1: ogohlantirishlar — holat oraliqlari, out_long / no_gps / no_entry / cov_same, Vaziyat paneli xulosalari,
-o'qish API'si va «Ko'rdim». Faqat sun'iy ma'lumot (soxta SmartGPS, «Test MFY-1» chegarasi 70.50–70.52 × 40.50–40.52)."""
+o'qish API'si, manager «Ko'rdim»i va oylik hisobot. Faqat sun'iy ma'lumot (soxta SmartGPS, «Test MFY-1» chegarasi 70.50–70.52 × 40.50–40.52)."""
+import io
 import json
 
 import pytest
@@ -7,7 +8,7 @@ from sqlalchemy import select
 
 from app.gps import alerts, coverage, geometry, mock_server
 from app.gps.live import LivePoller
-from app.models import Geozone, GpsAlert, SituationEvent, VehiclePosition
+from app.models import Geozone, GpsAlert, SituationEvent, User, VehiclePosition
 from app.services.gps import alerts_view
 from tests.test_gps_coverage import MON, T, _setup, fresh_mock, msg, ts, utc  # noqa: F401 — fixture
 
@@ -107,22 +108,59 @@ async def test_worker_alerts_and_api(world, client_factory, sessionmaker, monkey
     out = next(x for x in lst["items"] if x["kind"] == "out_long")
     assert (out["plate"], out["started"], out["ended"], out["minutes"]) == ("60 101 AB", "10:00", "11:30", 90)
     assert (await manager.get("/api/v1/gps/alerts", params={**day, "district_id": a})).status_code == 200
-    assert (await manager.post(f"/api/v1/gps/alerts/{e['id']}/ack", json={})).status_code == 403
+    # texnika va obyekt doim ko'rinadi: mahalla ogohlantirishida — biriktirilgan mashina, mashinanikida — mahallasi
+    assert (e["vehicles"], e["places"]) == (["60 101 AB"], ["Test MFY-1"])
+    assert (out["vehicles"], out["places"]) == (["60 101 AB"], ["Test MFY-1", "Test МСП-1"])
+    # «Ko'rdim» — faqat manager, izoh majburiy
+    for c in (gps, admin):
+        assert (await c.post(f"/api/v1/gps/alerts/{e['id']}/ack", json={"note": "haydovchi kasal"})).status_code == 403
+    for bad in ({}, {"note": "  qisqa   "}):
+        r = await manager.post(f"/api/v1/gps/alerts/{e['id']}/ack", json=bad)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "alert_note_required"
     assert (await gps.get("/api/v1/gps/alerts", params={"district_id": world["districts"]["b"]})).status_code == 403
 
     monkeypatch.setattr(alerts_view.schedule, "today", lambda: MON)
     feed = alerts_view.Feed()
     async with sessionmaker() as db:
         assert await feed.changes(db) == {}  # birinchi chaqiriq — faqat eslab qoladi
-    r = await gps.post(f"/api/v1/gps/alerts/{e['id']}/ack", json={"note": "  haydovchi kasal  "})
+    r = await manager.post(f"/api/v1/gps/alerts/{e['id']}/ack", json={"note": "  haydovchi kasal  "})
     assert r.status_code == 200 and r.json()["ack"]["note"] == "haydovchi kasal" and r.json()["ack"]["at"]
-    r2 = await gps.post(f"/api/v1/gps/alerts/{e['id']}/ack", json={"note": "boshqa"})
+    r2 = await manager.post(f"/api/v1/gps/alerts/{e['id']}/ack", json={"note": "boshqa izoh yozildi"})
     assert r2.json()["ack"]["note"] == "haydovchi kasal"  # takror bosish o'zgartirmaydi
     async with sessionmaker() as db:
         assert await feed.changes(db) == {a: 3}
         assert await feed.changes(db) == {}
     lst = (await gps.get("/api/v1/gps/alerts", params=day)).json()
     assert lst["open"] == 3 and lst["items"][-1]["id"] == e["id"]  # ko'rilgani pastda
+
+    # oylik hisobot: admin va GPS rahbari; oddiy GPS xodimi va manager — rad
+    url, mon = "/api/v1/gps/alerts/report", {"month": MON.strftime("%Y-%m")}
+    for c in (gps, manager):
+        for tail in ("", "/items", "/export"):
+            assert (await c.get(url + tail, params=mon)).status_code == 403
+    assert (await admin.get(url, params={"month": "2026-13"})).status_code == 422
+    rep = (await admin.get(url, params=mon)).json()
+    assert (rep["total"]["total"], rep["total"]["seen"], rep["total"]["unseen"]) == (6, 1, 5)
+    assert rep["districts"][0]["district_id"] == a and rep["districts"][0]["kinds"]["cov_same"] == 3
+    me = next(p for p in rep["managers"] if p["seen"])
+    assert (me["manager"], me["total"], me["unseen"]) == (True, 6, 5) and me["name"] in rep["districts"][0]["managers"]
+    it = (await admin.get(f"{url}/items", params={**mon, "state": "seen"})).json()
+    assert it["total"] == 1 and it["items"][0]["ack"]["note"] == "haydovchi kasal" and it["items"][0]["minutes_to_ack"] is not None
+    for p, n in (({"q": "ҳайдовчи касал"}, 1), ({"q": "60 101"}, 6), ({"state": "unseen"}, 5), ({"manager_id": me["user_id"]}, 1),
+                 ({"district_id": world["districts"]["b"]}, 0)):
+        assert (await admin.get(f"{url}/items", params={**mon, **p})).json()["total"] == n, p
+    for s in ("day", "district", "kind", "vehicles", "places", "minutes_to_ack", "by", "note"):
+        for d in ("false", "true"):
+            assert (await admin.get(f"{url}/items", params={**mon, "sort": s, "desc": d})).json()["total"] == 6
+    assert (await admin.get(f"{url}/items", params={**mon, "sort": "x"})).json()["error"]["code"] == "bad_sort"
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO((await admin.get(f"{url}/export", params=mon)).content))
+    assert wb.sheetnames == ["Tumanlar", "Managerlar", "Izohlar"] and wb["Izohlar"].max_row == 7
+    async with sessionmaker() as db:
+        u = (await db.execute(select(User).where(User.username == "gps"))).scalar_one()
+        u.is_head = True
+        await db.commit()
+    assert (await gps.get(url, params=mon)).json()["total"]["total"] == 6
 
 
 POL = (70.7, 40.7)
@@ -214,7 +252,7 @@ async def test_compare(world, client_factory, sessionmaker):
     assert [w["pct"] for w in d["week"]] == [None] * 6 + [50.0] and d["yesterday"] is None and d["stale"] is False
     assert (await manager.get("/api/v1/gps/compare", params={"day": MON.isoformat()})).json()["districts"][0]["district_id"] == a
     assert (await gps.get("/api/v1/gps/compare")).status_code == 403
-    # manager tuman paneli — faqat o'qish (ochiq), «Ko'rdim» — rad
+    # manager tuman paneli
     r = await manager.get("/api/v1/gps/today", params={"day": MON.isoformat(), "district_id": a})
     assert r.status_code == 200
     t = r.json()

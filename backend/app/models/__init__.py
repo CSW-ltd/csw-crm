@@ -927,7 +927,7 @@ class CoverageVehicle(Base):
 
 
 class GpsAlert(Base):
-    """GPS ogohlantirishi (PR-G): gps-worker yozadi, GPS xodimi «Ko'rdim» bosadi. Turlar: out_long (mahallalardan uzoq
+    """GPS ogohlantirishi (PR-G): gps-worker yozadi, hudud manageri «Ko'rdim» bosadi (izoh majburiy, 2026-12-16). Turlar: out_long (mahallalardan uzoq
     tashqarida), no_gps (signal yo'q), no_entry (nazorat vaqtigacha mahallaga kirilmagan), cov_same (nazorat soatida qamrov
     o'zgarmagan), gps_missing (grafikdagi mashina GPS tizimida topilmadi), sv_missing / sv_letters (ТЕХ СВОДКА raqami
     topilmadi / harflari mos emas — raqam bo'yicha olindi). `key` — takror yozilmasligi uchun (tur + obyekt + boshlanish); ended_at — holat tugagan vaqt (ochiq — null)."""
@@ -947,6 +947,7 @@ class GpsAlert(Base):
     acked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     acked_at: Mapped[datetime | None] = mapped_column(DateTime)
     ack_note: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow)  # javob vaqti shundan (eski yozuv — started_at)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 

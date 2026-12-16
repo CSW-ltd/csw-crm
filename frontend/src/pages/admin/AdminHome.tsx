@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import StatsIcon from "@mui/icons-material/Insights";
 import SituationIcon from "@mui/icons-material/NotificationImportant";
+import AlertsIcon from "@mui/icons-material/NotificationsActive";
 import GpsWatchIcon from "@mui/icons-material/SatelliteAlt";
 import AppealsIcon from "@mui/icons-material/AssignmentLate";
 import CompaniesIcon from "@mui/icons-material/Business";
@@ -39,6 +40,8 @@ import { UsersTab } from "./UsersTab";
 import { VehiclesTab } from "./VehiclesTab";
 import { GeozonesTab } from "./GeozonesTab";
 import { GpsWatchTab } from "./GpsWatchTab";
+import { AlertReport } from "@/components/gps/AlertReport";
+import { AlertsBoard, useManagerAlerts } from "@/components/gps/AlertsBoard";
 import { HeadCleanupView, HeadFunctions, HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
 import FunctionsIcon from "@mui/icons-material/ToggleOff";
 import { useClosed } from "@/hooks/useClosed";
@@ -46,13 +49,13 @@ import HeadStaffIcon from "@mui/icons-material/ManageAccounts";
 import CleanupIcon from "@mui/icons-material/DeleteSweep";
 import JournalIcon from "@mui/icons-material/History";
 
-const TABS = ["stats", "situation", "gpswatch", "appeals", "companies", "customers", "contracts", "orderforms", "invoices", "payments", "users", "districts", "vehicles", "geozones", "settings", "headstaff", "headfunctions", "headjournal", "headcleanup"] as const;
+const TABS = ["stats", "situation", "gpswatch", "gpsalerts", "appeals", "companies", "customers", "contracts", "orderforms", "invoices", "payments", "users", "districts", "vehicles", "geozones", "settings", "headstaff", "headfunctions", "headjournal", "headcleanup"] as const;
 type TabId = (typeof TABS)[number];
 
 // Chap menyu: guruh va ikonka (Nazorat · Ish · Moliya · Ma'lumotnoma · Tizim)
 const NAV_META: Record<TabId, [MessageKey, JSX.Element]> = {
   stats: ["nav_g_control", <StatsIcon fontSize="small" />], situation: ["nav_g_control", <SituationIcon fontSize="small" />],
-  gpswatch: ["nav_g_control", <GpsWatchIcon fontSize="small" />], appeals: ["nav_g_work", <AppealsIcon fontSize="small" />],
+  gpswatch: ["nav_g_control", <GpsWatchIcon fontSize="small" />], gpsalerts: ["nav_g_control", <AlertsIcon fontSize="small" />], appeals: ["nav_g_work", <AppealsIcon fontSize="small" />],
   companies: ["nav_g_work", <CompaniesIcon fontSize="small" />], customers: ["nav_g_work", <CompaniesIcon fontSize="small" />],
   contracts: ["nav_g_work", <ContractsIcon fontSize="small" />], orderforms: ["nav_g_work", <OrderFormsIcon fontSize="small" />],
   invoices: ["nav_g_finance", <InvoicesIcon fontSize="small" />], payments: ["nav_g_finance", <PaymentsIcon fontSize="small" />],
@@ -66,7 +69,7 @@ export interface RefData { regions: Region[]; districts: District[]; reload: () 
 
 // Yorliq → uni ko'rsatadigan ruxsat ("admin" — faqat admin)
 const TAB_PERM: Record<TabId, string[] | "admin"> = {
-  situation: "admin", gpswatch: "admin", stats: ["stats.view"], appeals: ["appeals.view", "orders.view", "requests.view"], customers: ["customers.view"], companies: ["accounting.view"], contracts: ["customers.contract", "accounting.payments"], orderforms: ["accounting.payments"], invoices: ["accounting.payments"], payments: ["accounting.payments"], users: ["staff.view"], districts: "admin",
+  situation: "admin", gpswatch: "admin", gpsalerts: "admin", stats: ["stats.view"], appeals: ["appeals.view", "orders.view", "requests.view"], customers: ["customers.view"], companies: ["accounting.view"], contracts: ["customers.contract", "accounting.payments"], orderforms: ["accounting.payments"], invoices: ["accounting.payments"], payments: ["accounting.payments"], users: ["staff.view"], districts: "admin",
   vehicles: ["vehicles.view"], geozones: ["dispatch.import"], settings: ["settings.view", "settings.radius_edit"],
   headstaff: "admin", headfunctions: "admin", headjournal: "admin", headcleanup: "admin",  // R2a: aslida — faqat rol rahbari (pastda)
 };
@@ -85,7 +88,7 @@ export function AdminHome() {
     .filter((x) => x === "headcleanup" ? isHead && role === "legal"  // T: faqat yuridik bo'lim rahbari
       : x === "headstaff" || x === "headfunctions" || x === "headjournal" ? isHead  // R2a: rol rahbari (legal / buxgalter)
       : x === "situation" ? role === "admin" || role === "manager" || role === "accountant"  // o'z tumanlari
-      : x === "gpswatch" ? role === "admin" || role === "manager"  // GPS nazorat (PR-G3) — manager o'z tumanlari
+      : x === "gpswatch" || x === "gpsalerts" ? role === "admin" || role === "manager"  // GPS nazorat (PR-G3); ogohlantirishlar: manager — javob, admin — hisobot
       : x === "stats" ? statsOnly || can("stats.view")  // Statistika v3: legal — Shartnomalar, Murojaatlar; buxgalter — Tushum (o'z mavzulari)
       : x === "contracts" && (role === "admin" || (role === "manager" && can("stats.view"))) ? false  // S8b: Statistika › Shartnomalar ichida
       : x === "vehicles" ? role === "admin" || role === "manager"  // «Mening mashinalarim» (SmartGPS «Мониторинг»), o'z doirasi
@@ -94,6 +97,7 @@ export function AdminHome() {
   const loc = useLocation();
   const nav = useNavigate();
   const situation = useSituation();
+  const alertOpen = useManagerAlerts(role === "manager");
   // "#companies" (legal/buxgalter) ↔ "#customers" (admin/manager) — ikkalasi ham «Korxonalar»
   const hash = loc.hash === "#companies" && !statsOnly ? "#customers" : loc.hash === "#customers" && statsOnly ? "#companies" : loc.hash;
   // Legal/buxgalter uchun Statistika — qo'shimcha; kirganda avvalgidek ish bo'limi ochiladi
@@ -119,7 +123,7 @@ export function AdminHome() {
   // Yorliq URL'dagi #hash'da: qo'ng'iroqcha "/admin#situation" ga o'tkazadi
   const pick = (v: TabId) => nav({ hash: `#${v}` }, { replace: true });
   const items: SideNavItem<TabId>[] = tabs.map((x) => ({ id: x, label: t(`tab_${x}`), icon: NAV_META[x][1], group: t(NAV_META[x][0]),
-    testId: `admin-tab-${x}`, badge: x === "situation" && situation?.unread ? [situation.unread, "error"] : undefined }));
+    testId: `admin-tab-${x}`, badge: x === "situation" && situation?.unread ? [situation.unread, "error"] : x === "gpsalerts" && alertOpen ? [alertOpen, "error"] : undefined }));
 
   if (!tabs.length) return <Alert severity="info">{t("no_panels")}</Alert>;
   return (
@@ -137,6 +141,7 @@ export function AdminHome() {
       {tab === "situation" && <SituationTab {...ref} />}
       {tab === "stats" && <StatsTab {...ref} />}
       {tab === "gpswatch" && <GpsWatchTab />}
+      {tab === "gpsalerts" && (role === "manager" ? <AlertsBoard onGo={() => pick("gpswatch")} /> : <AlertReport />)}
       {tab === "headstaff" && <HeadStaff />}
       {tab === "headfunctions" && <HeadFunctions />}
       {tab === "headjournal" && <HeadJournalView />}

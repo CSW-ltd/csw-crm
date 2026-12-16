@@ -11,14 +11,17 @@ import type { GpsAlertItem, GpsAlertKind, GpsAlertList } from "@/types";
 
 export const todayLocal = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
+const NOTE_MIN = 10;
+/** Shundan ko'p obyekt bo'lsa — «+N» bilan qisqartiriladi */
+const PLACES = 6;
 /** Rang ma'nosi wireframe v3 dagidek: kirmagan / o'zgarmagan — qizil, tashqarida — sariq, GPS yo'q — kulrang. */
 const COLOR: Record<GpsAlertKind, string> = { no_entry: "error.main", cov_same: "error.main", out_long: "warning.main", no_gps: "grey.500",
   gps_missing: "warning.main", sv_missing: "warning.main", sv_letters: "info.main" };
 
 /**
- * «Ogohlantirishlar» (GPS PR-G1): gps-worker yozgan kun ogohlantirishlari. Ochiq va ko'rilmaganlar yuqorida; «Ko'rdim» (izoh
- * ixtiyoriy) bosilgani pastga tushadi, kulrang, jurnalda qoladi. Bugun — socket `gps:alerts` bilan yangilanadi.
- * G2'da shu ro'yxat «Jonli panel»ning o'ng tomoniga ko'chadi.
+ * «Ogohlantirishlar» (GPS PR-G1): gps-worker yozgan kun ogohlantirishlari. Ochiq va ko'rilmaganlar yuqorida; «Ko'rdim»ni hudud
+ * manageri bosadi (izoh majburiy, oylik hisobotga tushadi) — pastga tushadi, kulrang, jurnalda qoladi. GPS xodimi va admin faqat ko'radi.
+ * Har birida texnika raqami va obyekt (mahalla / МСП / konteyner). Bugun — socket `gps:alerts` bilan yangilanadi.
  */
 export function AlertsTab({ district, title, canAck, onGo, compact, day: fixedDay }: { district: number; title?: string; canAck: boolean;
   onGo: (target: "mahalla" | "vehicle") => void; compact?: boolean; day?: string }) {
@@ -40,7 +43,7 @@ export function AlertsTab({ district, title, canAck, onGo, compact, day: fixedDa
 
   const acked = (x: GpsAlertItem) => setData((d) => d && { ...d, items: [...d.items.filter((i) => i.id !== x.id), x],
     open: d.items.filter((i) => i.id !== x.id && i.active && !i.ack).length });
-  const pg = useList(data?.items, { cols: {}, text: (x) => [x.plate, x.mahalla, x.note, t(`al_kind_${x.kind}` as MessageKey)] });
+  const pg = useList(data?.items, { cols: {}, text: (x) => [x.plate, x.mahalla, x.note, ...x.vehicles, ...x.places, t(`al_kind_${x.kind}` as MessageKey)] });
 
   return (
     <Paper variant="outlined" sx={{ p: compact ? 1.5 : 2, ...(compact ? { maxHeight: 560, overflow: "auto" } : {}) }} data-alerts={district}>
@@ -53,7 +56,7 @@ export function AlertsTab({ district, title, canAck, onGo, compact, day: fixedDa
       {!data ? <CircularProgress size={24} /> : data.items.length === 0
         ? <Typography color="text.secondary">{t("al_none")}</Typography>
         : <>{!compact && <Box sx={{ mb: 1 }}>{pg.search}</Box>}<Stack spacing={1}>{pg.rows.map((x) => <AlertRow key={x.id} x={x} canAck={canAck} onAcked={acked} onGo={onGo} fail={fail} />)}</Stack>{pg.pager}</>}
-      {!compact && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>{t("al_hint")}</Typography>}
+      {!compact && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>{t(canAck ? "al_hint_ack" : "al_hint")}</Typography>}
     </Paper>
   );
 }
@@ -63,6 +66,7 @@ function AlertRow({ x, canAck, onAcked, onGo, fail }: { x: GpsAlertItem; canAck:
   const { t } = useI18n();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [all, setAll] = useState(false);
   const dim = !!x.ack || !x.active;
   const who = x.mahalla ?? x.note ?? x.plate ?? "";
   const text = t(`al_${x.kind}` as MessageKey, { who, t: x.started, min: x.minutes ?? 0, pct: x.pct ?? 0, plate: x.plate ?? "" });
@@ -81,12 +85,18 @@ function AlertRow({ x, canAck, onAcked, onGo, fail }: { x: GpsAlertItem; canAck:
         <Typography variant="caption" color="text.secondary" component="div">
           {t(`al_kind_${x.kind}` as MessageKey)} · {x.active ? t("al_active") : x.ended ? t("al_ended", { t: x.ended }) : ""}
         </Typography>
+        <Typography variant="body2" component="div" data-alert-vehicles sx={{ mt: 0.25 }}><Box component="span" sx={{ color: "text.secondary" }}>{t("al_vehicle")}: </Box>
+          <Box component="span" sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 600 }}>{x.vehicles.join(", ") || "—"}</Box></Typography>
+        <Typography variant="body2" component="div" data-alert-places><Box component="span" sx={{ color: "text.secondary" }}>{t("al_place")}: </Box>
+          {x.places.length > PLACES && !all ? <>{x.places.slice(0, PLACES).join(", ")} <Link component="button" onClick={() => setAll(true)}>+{x.places.length - PLACES}</Link></>
+            : x.places.join(", ") || "—"}</Typography>
         {x.ack && <Typography variant="caption" color="text.secondary" component="div" data-alert-ack>
           {t("al_acked", { by: x.ack.by, t: x.ack.at })}{x.ack.note ? ` — ${x.ack.note}` : ""}</Typography>}
         {!x.ack && canAck && <Stack direction="row" spacing={1} sx={{ mt: 0.75 }}>
           <TextField size="small" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("al_note")}
+            helperText={note.trim() && note.trim().length < NOTE_MIN ? t("gr_reason_min", { n: NOTE_MIN - note.trim().length }) : undefined}
             inputProps={{ maxLength: 300, "aria-label": t("al_note") }} sx={{ flex: 1, maxWidth: 360 }} />
-          <Button size="small" variant="outlined" onClick={ack} disabled={busy} data-alert-ack-btn>{t("al_ack")}</Button>
+          <Button size="small" variant="outlined" onClick={ack} disabled={busy || note.trim().length < NOTE_MIN} data-alert-ack-btn sx={{ alignSelf: "flex-start", minHeight: 40 }}>{t("al_ack")}</Button>
         </Stack>}
       </Box>
       <Typography variant="caption" sx={{ fontFamily: "monospace", color: "text.secondary", pr: 1 }}>{x.started}</Typography>

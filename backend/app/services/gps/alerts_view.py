@@ -1,17 +1,23 @@
 """GPS ogohlantirishlari (PR-G1) — o'qish va «Ko'rdim». Yozadi gps-worker (app/gps/alerts.py).
+«Ko'rdim»ni faqat hudud manageri bosadi, izoh majburiy (qaror 2026-12-16; oylik hisobot — alert_report.py); GPS xodimi / admin ko'radi.
+Har ogohlantirishda texnika va obyekt: `vehicles` — davlat raqamlari, `places` — mahalla / МСП / konteyner nomlari (o'sha kun grafigidan).
 Tartib: ko'rilmaganlar yuqorida; turi bo'yicha (kirmagan / o'zgarmagan → tashqarida → GPS yo'q); yangisi oldin."""
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.core.errors import not_found
+from app.core.errors import invalid, not_found
 from app.db.base import utcnow
-from app.models import GpsAlert, Mahalla, User, Vehicle
+from app.models import GpsAlert, GpsObject, Mahalla, User, Vehicle, WorkSchedule, WorkScheduleUnmatched
 from app.services import access, schedule
 
 TZ = timezone(timedelta(hours=5))
 ORDER = {"no_entry": 1, "cov_same": 1, "out_long": 2, "no_gps": 3, "gps_missing": 3, "sv_missing": 4, "sv_letters": 5}
+
+
+NOTE_MIN = 10
 
 
 def _local(d: datetime | None) -> str | None:
@@ -30,6 +36,39 @@ def item(a: GpsAlert, plates: dict[int, str], names: dict[int, str], users: dict
             "ack": {"by": users.get(a.acked_by, ""), "at": _local(a.acked_at), "note": a.ack_note} if a.acked_at else None}
 
 
+async def _context(db: AsyncSession, alerts: list[GpsAlert]) -> dict[int, tuple[list[str], list[str]]]:
+    """{ogohlantirish id: (texnika raqamlari, obyekt nomlari)} — o'sha kungi grafik va ТЕХ СВОДКАning bog'lanmagan qatorlaridan."""
+    if not alerts:
+        return {}
+    dids, days = {a.district_id for a in alerts}, {a.day for a in alerts}
+    rows = list((await db.execute(select(WorkSchedule).where(WorkSchedule.district_id.in_(dids), WorkSchedule.day.in_(days))
+                                  .options(selectinload(WorkSchedule.vehicle)))).scalars())
+    loose = {(u.district_id, u.day, u.plate_key): u for u in (await db.execute(select(WorkScheduleUnmatched).where(
+        WorkScheduleUnmatched.district_id.in_(dids), WorkScheduleUnmatched.day.in_(days)))).scalars()}
+    mnames = dict((await db.execute(select(Mahalla.id, Mahalla.name).where(Mahalla.district_id.in_(dids)))).all())
+    oids = {o for r in rows for o in r.object_ids} or {-1}
+    onames = dict((await db.execute(select(GpsObject.id, GpsObject.name).where(GpsObject.id.in_(oids)))).all())
+    by_v = {(r.day, r.vehicle_id): r for r in rows}
+    by_m: dict[tuple, list[str]] = {}
+    for r in rows:
+        for m in r.mahalla_ids:
+            by_m.setdefault((r.day, m), []).append(r.vehicle.plate)
+    plates = dict((await db.execute(select(Vehicle.id, Vehicle.plate).where(
+        Vehicle.id.in_({a.vehicle_id for a in alerts if a.vehicle_id} or {-1})))).all())
+    out = {}
+    for a in alerts:
+        if a.mahalla_id:
+            out[a.id] = (sorted(by_m.get((a.day, a.mahalla_id), [])), [mnames[a.mahalla_id]] if a.mahalla_id in mnames else [])
+            continue
+        r = by_v.get((a.day, a.vehicle_id)) if a.vehicle_id else None
+        u = loose.get((a.district_id, a.day, a.key.partition(":")[2])) if r is None and a.kind == "sv_missing" else None
+        places = [mnames[m] for m in (r.mahalla_ids if r else u.ids if u else []) if m in mnames]
+        places += [onames[o] for o in (r.object_ids if r else []) if o in onames]
+        text = (r.task or r.mahallas) if r else (u.task or u.mahallas) if u else None
+        out[a.id] = ([plates[a.vehicle_id]] if a.vehicle_id in plates else [a.note] if a.note else [], places or ([text] if text else []))
+    return out
+
+
 async def _items(db: AsyncSession, alerts: list[GpsAlert]) -> list[dict]:
     vids = {a.vehicle_id for a in alerts if a.vehicle_id} or {-1}
     mids = {a.mahalla_id for a in alerts if a.mahalla_id} or {-1}
@@ -38,7 +77,8 @@ async def _items(db: AsyncSession, alerts: list[GpsAlert]) -> list[dict]:
     names = dict((await db.execute(select(Mahalla.id, Mahalla.name).where(Mahalla.id.in_(mids)))).all())
     users = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_(uids)))).all())
     now = utcnow()
-    return [item(a, plates, names, users, now) for a in alerts]
+    ctx = await _context(db, alerts)
+    return [item(a, plates, names, users, now) | {"vehicles": ctx[a.id][0], "places": ctx[a.id][1]} for a in alerts]
 
 
 async def list_day(db: AsyncSession, district_id: int, day: date) -> dict:
@@ -55,7 +95,10 @@ async def ack(db: AsyncSession, user: User, alert_id: int, note: str | None) -> 
         raise not_found("alert")
     access.check_scope(user, a.district_id)
     if a.acked_at is None:
-        a.acked_by, a.acked_at, a.ack_note = user.id, utcnow(), (note or "").strip()[:300] or None
+        text = (note or "").strip()
+        if len(text) < NOTE_MIN:
+            raise invalid("alert_note_required", f"Izoh kamida {NOTE_MIN} belgi")
+        a.acked_by, a.acked_at, a.ack_note = user.id, utcnow(), text[:300]
         await db.commit()
     return (await _items(db, [a]))[0]
 

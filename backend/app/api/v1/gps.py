@@ -9,19 +9,31 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DB, require_perm, require_roles
-from app.core.errors import invalid
+from app.core.errors import forbidden, invalid
 from app.models import User
 from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
-from app.services.gps import (alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, tex_kpi, texnika_view, today_view,
+from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, tex_kpi, texnika_view, today_view,
                               recalc, repairs, vehicles_view, visits_view, waybills)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
 Live = Depends(require_roles(Role.gps, Role.admin, Role.manager))  # jonli xarita — faqat o'qish
 Watch = Depends(require_roles(Role.admin, Role.manager))  # «GPS nazorat» — tumanlar solishtiruvi (PR-G3)
+Manager = Depends(require_roles(Role.manager))
+MONTH = Query(..., pattern=r"^20\d\d-(0[1-9]|1[0-2])$")
+
+
+def _report_user(user: User = Depends(require_roles(Role.admin, Role.gps))) -> User:
+    """Oylik ogohlantirishlar hisoboti — admin va GPS rol rahbari."""
+    if user.role != Role.admin and not access.is_head(user):
+        raise forbidden("Hisobot admin va GPS rol rahbariga ochiq")
+    return user
+
+
+Report = Depends(_report_user)
 Book = Depends(require_roles(Role.admin, Role.manager, Role.gps))
 Edit = Depends(require_roles(Role.gps))  # W3a: Grafik (ish jadvali) — faqat GPS xodimi tahrirlaydi; admin/manager ko'radi  # W1: qamrov matritsasi — admin Statistika va dispatch'da bir xil
 PERIOD = Query("week", pattern="^(today|week|month|year|range)$")
@@ -185,7 +197,6 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
             "repairs": [repairs.out(r) for r in (await repairs.active(db, d, day)).values()],  # G2 «Nosoz»
             "too_old": repairs.too_old(day) and not await repairs.unlocked(db, d, day), "window_days": repairs.WINDOW_DAYS,
             "can_unlock": user.role == Role.admin,
-            "facts": {str(k): v for k, v in (await grafik.facts(db, d, day)).items()},
             "mahallas": [{"id": i, "name": n} for i, n in names.items()],
             "mahalla_groups": [mahalla_groups.out(g, names) for g in await mahalla_groups.list_(db, d)],
             "objects": [{"id": o.id, "kind": o.kind, "name": o.name, "group": o.group_name, "mahalla_id": o.mahalla_id}
@@ -408,12 +419,34 @@ async def alerts(day: date | None = None, district_id: int | None = Query(None),
     return await alerts_view.list_day(db, _district(user, district_id), day or schedule.today())
 
 
+@router.get("/alerts/report")
+async def alerts_report(month: str = MONTH, user: User = Report, db: AsyncSession = DB) -> dict:
+    """Oylik hisobot: tumanlar va managerlar kesimida — jami, ko'rilgan / ko'rilmagan, o'rtacha javob vaqti."""
+    return await alert_report.report(db, user, month)
+
+
+@router.get("/alerts/report/items")
+async def alerts_report_items(month: str = MONTH, district_id: int | None = None, manager_id: int | None = None,
+                              state: str = Query("all", pattern="^(all|seen|unseen)$"), q: str | None = Query(None, max_length=100),
+                              sort: str | None = None, desc: bool = False, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50),
+                              user: User = Report, db: AsyncSession = DB) -> dict:
+    return await alert_report.items(db, user, month, district_id, manager_id, state, q, sort, desc, page, page_size)
+
+
+@router.get("/alerts/report/export")
+async def alerts_report_export(month: str = MONTH, user: User = Report, db: AsyncSession = DB) -> Response:
+    content = await alert_report.export(db, user, month)
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="ogohlantirishlar-{month}.xlsx"'})
+
+
 class AckIn(BaseModel):
     note: str | None = Field(None, max_length=300)
 
 
 @router.post("/alerts/{alert_id}/ack")
-async def alert_ack(alert_id: int, body: AckIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+async def alert_ack(alert_id: int, body: AckIn, user: User = Manager, db: AsyncSession = DB) -> dict:
+    """«Ko'rdim» — faqat hudud manageri, izoh majburiy (≥10 belgi)."""
     return await alerts_view.ack(db, user, alert_id, body.note)
 
 

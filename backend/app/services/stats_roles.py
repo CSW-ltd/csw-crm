@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import not_found
-from app.models import (Appeal, Contract, ContractEvent, Customer, GpsAlert, OrderForm, Payment, Request, RequestEvent, User,
+from app.models import (Appeal, Contract, ContractEvent, Customer, OrderForm, Payment, Request, RequestEvent, User,
                         WorkSchedule)
 from app.models.enums import DONE_STATUSES, RequestStatus, Role
 
@@ -26,7 +26,7 @@ READY = frozenset({"r_all", "r_gps", "r_legal", "r_operator", "r_accountant"})
 ROLE = {"r_gps": Role.gps, "r_legal": Role.legal, "r_operator": Role.operator, "r_accountant": Role.accountant}
 # ustunlar: (kalit, birlik, ko'payishi yaxshimi); birinchisi — asosiy (seriya va trend)
 COLS: dict[str, list[tuple[str, str, bool]]] = {
-    "r_gps": [("g_assigned", "cnt", True), ("g_printed", "cnt", True), ("g_closed72", "pct", True), ("g_acked", "cnt", True),
+    "r_gps": [("g_assigned", "cnt", True), ("g_printed", "cnt", True), ("g_closed72", "pct", True),
               ("g_sched_days", "cnt", True), ("g_loc", "cnt", True)],
     "r_legal": [("l_created", "cnt", True), ("l_review", "cnt", True), ("l_sent", "cnt", True), ("l_approved", "cnt", True),
                 ("l_returned", "cnt", False), ("l_paper", "cnt", False), ("l_days", "day", False), ("l_deleted", "cnt", False)],
@@ -78,11 +78,6 @@ async def _gps(db: AsyncSession, scope, w, now) -> list[dict]:
         q = q.where(Request.district_id.in_(scope))
     for o, r, cname in (await db.execute(q)).all():
         out.append(_f(r.district_id, o.printed_by_id, "g_printed", o.printed_at, o.number or r.number, (r.customer_id, cname)))
-    q = select(GpsAlert).where(GpsAlert.acked_by.is_not(None), GpsAlert.acked_at >= w.since, GpsAlert.acked_at < w.until)
-    if scope is not None:
-        q = q.where(GpsAlert.district_id.in_(scope))
-    for a in (await db.execute(q)).scalars():
-        out.append(_f(a.district_id, a.acked_by, "g_acked", a.acked_at, a.kind))
     q = select(WorkSchedule.district_id, WorkSchedule.created_by_id, WorkSchedule.day).where(
         WorkSchedule.created_by_id.is_not(None), WorkSchedule.day >= w.d0, WorkSchedule.day < w.d1).distinct()
     if scope is not None:

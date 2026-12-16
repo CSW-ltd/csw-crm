@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Box, Button, Chip, CircularProgress, Divider, ListItemText, Menu, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { SideNav, type SideNavItem } from "@/components/SideNav";
 import AlertsIcon from "@mui/icons-material/NotificationsActive";
@@ -21,10 +21,9 @@ import ArrowDownIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpIcon from "@mui/icons-material/ArrowUpward";
 import ExpandIcon from "@mui/icons-material/ExpandMore";
 import PrintIcon from "@mui/icons-material/Print";
-import VolumeOffIcon from "@mui/icons-material/VolumeOff";
-import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import { locationsApi, gpsApi, requestsApi } from "@/api/endpoints";
-import { AlertsTab, todayLocal } from "./AlertsTab";
+import { AlertReport } from "@/components/gps/AlertReport";
+import { useOpenAlerts } from "@/components/gps/AlertsBoard";
 import { LiveTab } from "./LiveTab";
 import { ScheduleSection } from "./ScheduleSection";
 import { CovBook } from "@/components/gps/CovBook";
@@ -36,7 +35,7 @@ import { LocationsTab } from "./LocationsTab";
 import { SitesTab } from "./SitesTab";
 import { errorCode, errorMessage } from "@/api/client";
 import { OrderPaperDialog } from "@/components/OrderPaper";
-import { beep, SoundToggle, useAlertSound, useNewItemsSignal, useNow } from "@/components/Stage";
+import { SoundToggle, useAlertSound, useNewItemsSignal, useNow } from "@/components/Stage";
 import { RedCard, YellowCard } from "@/components/StageCards";
 import { useOnline } from "@/hooks/useOnline";
 import { useI18n } from "@/i18n/I18nContext";
@@ -54,14 +53,13 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "tex" | "alerts" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "tex" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
-  // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); «Ogohlantirishlar» — sana bo'yicha tarix
+  // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); ogohlantirishlarga hudud manageri javob beradi
   { id: "today", label: "tw_nav", icon: <TodayIcon fontSize="small" />, group: "nav_g_control" },
   // W2b: «Qamrov» — bitta kitob (MFY, МСП, konteyner, texnika, guruhlar); 2+ tumanli xodimda avval matritsa
   { id: "book", label: "bk_nav", icon: <CoverageIcon fontSize="small" />, group: "nav_g_control" },
-  { id: "alerts", label: "gps_tab_alerts", icon: <AlertsIcon fontSize="small" />, group: "nav_g_control" },
   { id: "red", label: "gps_tab_red", icon: <RedIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "yellow", label: "gps_tab_yellow", icon: <YellowIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "schedule", label: "gps_tab_schedule", icon: <ScheduleIcon fontSize="small" />, group: "nav_g_plans" },
@@ -75,10 +73,11 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "headstaff", label: "hd_nav_staff", icon: <HeadStaffIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headfunctions", label: "hd_nav_functions", icon: <FunctionsIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headjournal", label: "hd_nav_journal", icon: <JournalIcon fontSize="small" />, group: "nav_g_head" },
+  { id: "headalerts", label: "alr_nav", icon: <AlertsIcon fontSize="small" />, group: "nav_g_head" },
 ];
-const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal"]);
+const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal", "headalerts"]);
 // R2b: menyu bo'limi → rahbar yopa oladigan funksiya
-const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", alerts: "gps_alerts", red: "gps_requests",
+const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", red: "gps_requests",
   yellow: "gps_requests", schedule: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
@@ -114,34 +113,13 @@ export function GpsHome() {
   // W1: 2+ tumanli xodim — kirganda «Qamrov (umumiy)» matritsasi; bitta tumanli — matritsa yo'q, darhol o'z tumani
   const dName = useCallback((id: number) => districts?.find((d) => d.id === id)?.name ?? "", [districts]);
 
-  // Ogohlantirishlar (PR-G1): tanlangan tuman(lar)ning bugungi ochiq soni — tab badge'i; yangisi qo'shilsa ovoz (sukut — o'chiq)
-  const [alertOpen, setAlertOpen] = useState(0);
   const [liveVehicle, setLiveVehicle] = useState<number | null>(null);  // «MFY qamrovi» vaqt chizig'idan → jonli xaritada shu mashina
   const setTab = (v: GpsSection) => { setTabRaw(v); };
   const canAck = user?.role === "gps" || user?.role === "admin";
   const closed = useClosed();
-  const [alertSound, setAlertSound] = usePersisted<boolean>("gps.alerts.sound", false);
-  const alertIds = useMemo(() => (sel == null || !districts ? [] : sel === "all" ? districts.map((d) => d.id) : [sel]), [sel, districts]);
-  const prevOpen = useRef<number | null>(null);
-  const soundRef = useRef(alertSound);
-  soundRef.current = alertSound;
-  const loadAlerts = useCallback(async () => {
-    if (!alertIds.length) return;
-    const rs = await Promise.all(alertIds.map((id) => gpsApi.alerts(todayLocal(), id)));
-    const n = rs.reduce((a, r) => a + r.open, 0);
-    if (prevOpen.current != null && n > prevOpen.current && soundRef.current) beep("red");
-    prevOpen.current = n;
-    setAlertOpen(n);
-  }, [alertIds]);
-  useEffect(() => {
-    prevOpen.current = null;
-    loadAlerts().catch(() => undefined);
-    const s = getSocket();
-    const on = (ev: { district_id: number }) => { if (alertIds.includes(ev.district_id)) loadAlerts().catch(() => undefined); };
-    s.on("gps:alerts", on);
-    const poll = window.setInterval(() => { loadAlerts().catch(() => undefined); }, 60_000);
-    return () => { s.off("gps:alerts", on); window.clearInterval(poll); };
-  }, [alertIds, loadAlerts]);
+  // Bugungi ochiq ogohlantirishlar soni — «Bugun» belgisi; rahbarda (respublika) tuman tanlanmaguncha so'ralmaydi
+  const alertIds = useMemo(() => (sel == null || !districts ? [] : sel !== "all" ? [sel] : user?.is_head ? [] : districts.map((d) => d.id)), [sel, districts, user?.is_head]);
+  const alertOpen = useOpenAlerts(alertIds);
 
   const load = useCallback(async () => {
     if (!scope) return;
@@ -181,7 +159,7 @@ export function GpsHome() {
     if (res.order_form) setPaper(res.order_form.id);
   };
 
-  const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { alerts: [alertOpen, "error"], red: [red.length, "error"],
+  const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { today: [alertOpen, "error"], red: [red.length, "error"],
     yellow: [yellow.length, "warning"], locations: [locCount, "warning"] };
   // R2b: rahbar yopgan bo'lim — butun rolda / barcha tumanlarida yopiq bo'lsa menyuda yo'q; tanlangan tumanda yopiq bo'lsa — izoh
   const shownNav = NAV.filter((n) => (user?.is_head || !HEAD_ONLY.has(n.id)) && !(SECTION_FN[n.id] && closed(SECTION_FN[n.id]!)));
@@ -272,12 +250,13 @@ export function GpsHome() {
           ? <Paper variant="outlined" sx={{ p: 2 }} id="today-pick"><Typography sx={{ mb: 1 }}>{t("gr_pick_district")}</Typography>
             <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">{districts!.map((d) =>
               <Chip key={d.id} label={d.name} clickable onClick={() => setPicked(d.id)} />)}</Stack></Paper>
-          : <TodayWatch key={sel} district={sel} title={many ? dName(sel) : undefined} canAck={canAck && !closed("gps_alerts_ack", sel)}
+          : <TodayWatch key={sel} district={sel} title={many ? dName(sel) : undefined} canAck={false}
             onStats={() => setTab("book")} onFullMap={() => setTab("live")} />}
       </Box>}
       {tab === "headstaff" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadStaff /></Box>}
       {tab === "headfunctions" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadFunctions /></Box>}
       {tab === "headjournal" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadJournalView /></Box>}
+      {tab === "headalerts" && user?.is_head && <AlertReport />}
       {tab === "schedule" && sel != null && <Box data-schedule-wide sx={{ maxWidth: 1680 }}>
         {sel === "all" && districts!.length > 5  // rol rahbari (respublika): avval tuman tanlanadi
           ? <Paper variant="outlined" sx={{ p: 2 }} id="schedule-pick"><Typography sx={{ mb: 1 }}>{t("gr_pick_district")}</Typography>
@@ -287,17 +266,6 @@ export function GpsHome() {
           ? <Stack spacing={2}>{districts!.map((d) => <ScheduleSection key={d.id} district={d.id} title={d.name} />)}</Stack>
           : <ScheduleSection key={sel} district={sel} />}
       </Box>}
-      {tab === "alerts" && sel != null && <Stack spacing={2} id="gps-alerts" sx={{ maxWidth: 1100 }}>
-        <Stack direction="row" justifyContent="flex-end">
-          <Chip id="alert-sound" clickable onClick={() => { const n = !alertSound; setAlertSound(n); if (n) beep("red"); }}
-            variant={alertSound ? "filled" : "outlined"} color={alertSound ? "primary" : "default"}
-            icon={alertSound ? <VolumeUpIcon /> : <VolumeOffIcon />} label={t(alertSound ? "al_sound_on" : "al_sound_off")} />
-        </Stack>
-        {(sel === "all" ? districts! : districts!.filter((d) => d.id === sel).concat(districts!.some((d) => d.id === sel) ? [] : [{ id: sel, name: "" }]))
-          .map((d) => <AlertsTab key={d.id} district={d.id} title={sel === "all" ? d.name : undefined}
-            canAck={canAck && !closed("gps_alerts_ack", d.id)}
-            onGo={(to) => setTab(to === "mahalla" ? "book" : "live")} />)}
-      </Stack>}
       {tab === "vehicles" && sel != null && <Box sx={{ maxWidth: 1400 }}>
         <MyVehicles key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
           canNoGps={user?.role === "gps" && !closed("gps_vehicles_edit")} />

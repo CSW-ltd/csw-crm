@@ -29,10 +29,8 @@ def _r(*items: str) -> tuple[tuple[str, str], ...]:
 
 FUNCTIONS: dict[Role, list[Fn]] = {
     Role.gps: [
-        Fn("gps_today", "section", "nav_g_control", _r("GET /gps/today")),
+        Fn("gps_today", "section", "nav_g_control", _r("GET /gps/today", "GET /gps/alerts")),
         Fn("gps_book", "section", "nav_g_control", _r("GET /gps/book*", "PUT /gps/book*", "GET /gps/coverage*", "GET /gps/objects*")),
-        Fn("gps_alerts", "section", "nav_g_control", _r("GET /gps/alerts")),
-        Fn("gps_alerts_ack", "action", "nav_g_control", _r("POST /gps/alerts/{alert_id}/ack"), "gps_alerts"),
         Fn("gps_requests", "section", "nav_g_appeals", _r("GET /gps/requests", "GET /gps/requests/{request_id}/vehicles")),
         Fn("gps_assign", "action", "nav_g_appeals", _r("POST /gps/requests/{request_id}/assign"), "gps_requests"),
         Fn("gps_schedule", "section", "nav_g_plans", _r("GET /gps/schedule", "GET /gps/schedule/week", "GET /gps/schedule/recalc", "GET /gps/waybills")),
@@ -76,8 +74,6 @@ FUNCTIONS: dict[Role, list[Fn]] = {
 NAME_UZ: dict[str, str] = {
     "gps_today": "Bugun (GPS nazorat)",
     "gps_book": "Qamrov kitobi",
-    "gps_alerts": "Ogohlantirishlar",
-    "gps_alerts_ack": "«Ko'rdim» belgisi",
     "gps_requests": "Murojaatlar (qizil / sariq)",
     "gps_assign": "Murojaatga mashina biriktirish",
     "gps_schedule": "Kunlik ish jadvali",

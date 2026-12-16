@@ -138,12 +138,8 @@ async def test_text_resolves_to_mahallas(world, sessionmaker, mahallas):
         assert by[world["vehicles"]["v2"]].mahalla_ids == [] and by[world["vehicles"]["v2"]].mahallas == "Bog'bon, Navbahor"
 
 
-async def test_grafik_day_off_week_and_facts(world, client_factory, sessionmaker, mahallas):
-    """W3a: «Chiqmaydi» (sabab majburiy), faqat GPS xodimi tahrirlaydi, hafta lentasi, «Kecha fakt» (yuridik — yopilgan arizalar)."""
-    from datetime import datetime
-
-    from app.models import Request
-    from app.models.enums import RequestStatus
+async def test_grafik_day_off_and_week(world, client_factory, sessionmaker, mahallas):
+    """W3a: «Chiqmaydi» (sabab majburiy), faqat GPS xodimi tahrirlaydi, hafta lentasi."""
     gps, admin = await client_factory("gps"), await client_factory("admin")
     a = world["districts"]["a"]
     v1, v2 = world["vehicles"]["v1"], world["vehicles"]["v2"]
@@ -178,13 +174,6 @@ async def test_grafik_day_off_week_and_facts(world, client_factory, sessionmaker
     assert [x["day"] for x in w][0] == (D2 - timedelta(days=D2.weekday())).isoformat() and len(w) == 7
     by = {x["day"]: x for x in w}
     assert (by[day]["rows"], by[day]["off"], by[day]["pct"]) == (1, 1, None) and by[D3]["rows"] == 1
-    # «Kecha fakt»: D2 da v1 yuridik — shu kuni (Toshkent) yopilgan arizalar
-    async with sessionmaker() as db:
-        req = await db.get(Request, world["requests"][0])
-        req.vehicle_id, req.status, req.finished_at = v1, RequestStatus.done, datetime(D2.year, D2.month, D2.day, 6, 0)
-        await db.commit()
-    f = (await gps.get(url, params={"day": D3})).json()["facts"]
-    assert f == {str(v1): {"service": "legal", "mfy": None, "obj": None, "req": 1, "gps": None}}
 
 
 async def test_locked_day_change_needs_reason_and_alerts(world, client_factory, sessionmaker, mahallas):

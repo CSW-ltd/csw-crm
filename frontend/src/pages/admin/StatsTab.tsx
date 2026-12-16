@@ -40,7 +40,7 @@ const TOPIC_COLOR: Record<StatTopic, string> = { cov: "#2e7d32", pay: "#8d5b00",
   r_all: "#1a4e8a", r_gps: "#b71c1c", r_legal: "#00796b", r_operator: "#6a1b9a", r_accountant: "#8d5b00", r_billing: "#5e35b1", r_hr: "#00838f" };
 // S5 — rol ko'rinishlari ustunlari (services/stats_roles.COLS bilan bir xil)
 const RCOLS: Record<string, [string, StatUnit][]> = {
-  r_gps: [["g_assigned", "cnt"], ["g_printed", "cnt"], ["g_closed72", "pct"], ["g_acked", "cnt"], ["g_sched_days", "cnt"], ["g_loc", "cnt"]],
+  r_gps: [["g_assigned", "cnt"], ["g_printed", "cnt"], ["g_closed72", "pct"], ["g_sched_days", "cnt"], ["g_loc", "cnt"]],
   r_legal: [["l_created", "cnt"], ["l_approved", "cnt"], ["l_returned", "cnt"], ["l_days", "day"], ["l_deleted", "cnt"]],
   r_operator: [["o_received", "cnt"], ["o_repeat", "cnt"], ["o_overdue", "cnt"], ["o_done", "cnt"], ["o_new_company", "cnt"]],
   r_accountant: [["a_payments", "cnt"], ["a_imported", "cnt"], ["a_sum", "som"], ["a_approved", "cnt"], ["a_pid", "cnt"], ["a_returned", "cnt"]],

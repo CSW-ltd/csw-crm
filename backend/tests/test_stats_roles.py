@@ -47,7 +47,7 @@ async def test_role_views(world, client_factory, sessionmaker):
 
     k = lambda d: {x["key"]: x["value"] for x in d["kpis"]}  # noqa: E731
     g = (await admin.get("/api/v1/stats/topics/r_gps", params=p)).json()
-    assert k(g) == {"g_assigned": 1, "g_printed": 1, "g_closed72": 100.0, "g_acked": 1, "g_sched_days": 1, "g_loc": 0}
+    assert k(g) == {"g_assigned": 1, "g_printed": 1, "g_closed72": 100.0, "g_sched_days": 1, "g_loc": 0}
     assert g["cols"][0] == "g_assigned" and sum(g["series"]["cur"]) == 1
     lg = (await admin.get("/api/v1/stats/topics/r_legal", params=p)).json()
     assert k(lg) == {"l_created": 1, "l_review": 2, "l_sent": 1, "l_approved": 1, "l_returned": 1, "l_paper": 0, "l_days": 3.0, "l_deleted": 0}
@@ -64,7 +64,7 @@ async def test_role_views(world, client_factory, sessionmaker):
     s = (await admin.get("/api/v1/stats/topics/r_gps/drill", params={**p, "district_id": a})).json()
     assert [(x["user_id"], x["values"]["g_assigned"], x["values"]["g_closed72"]) for x in s["rows"]] == [(u["gps"], 1, 100.0)]
     r = (await admin.get("/api/v1/stats/topics/r_gps/drill", params={**p, "district_id": a, "staff_id": u["gps"]})).json()
-    assert sorted(x["m"] for x in r["rows"]) == ["g_acked", "g_assigned", "g_closed72", "g_printed", "g_sched_days"]
+    assert sorted(x["m"] for x in r["rows"]) == ["g_assigned", "g_closed72", "g_printed", "g_sched_days"]
     assert next(x for x in r["rows"] if x["m"] == "g_printed")["ref"] == "V-1"
     s = (await admin.get("/api/v1/stats/topics/r_all/drill", params={**p, "district_id": a})).json()
     roles = {x["role"] for x in s["rows"]}

@@ -20,7 +20,7 @@ const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 
 /**
  * «GPS nazorat» (GPS PR-G3, qaror №34): admin — barcha GPS ulangan tumanlar, manager — o'z tumanlari. Faqat o'qish.
- * Sukut — eng past qamrov yuqorida. Qator bosilsa — shu tumanning «GPS nazorat — bugun» sahifasi (W4; «Ko'rdim» — faqat admin).
+ * Sukut — eng past qamrov yuqorida. Qator bosilsa — shu tumanning «GPS nazorat — bugun» sahifasi (W4; «Ko'rdim» — hudud manageri).
  */
 export function GpsWatchTab() {
   const { t, tErr } = useI18n();
@@ -53,7 +53,7 @@ export function GpsWatchTab() {
   if (open) return (
     <Stack spacing={1.5} data-gps-watch-district={open.district_id}>
       <Box><Button startIcon={<ArrowBackIcon />} onClick={() => { setOpen(null); load(); }} id="gps-watch-back">{t("gw_back")}</Button></Box>
-      <TodayWatch district={open.district_id} title={open.name} canAck={role === "admin"}
+      <TodayWatch district={open.district_id} title={open.name} canAck={role === "manager"}
         onStats={() => nav({ hash: "#stats" }, { replace: true })} />
     </Stack>
   );

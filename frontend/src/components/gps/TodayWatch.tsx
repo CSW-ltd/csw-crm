@@ -1,5 +1,5 @@
 /** «GPS nazorat — bugun» (W4, wireframe «Nazorat») — admin, manager va dispatch uchun yagona komponent (faqat o'qish;
- * «Ko'rdim» — GPS xodimi / admin). 4 KPI, ogohlantirishlar, «Соатлик» lentasi (MFY × nazorat soati), jonli xarita.
+ * «Ko'rdim» — faqat hudud manageri). 4 KPI, ogohlantirishlar, «Соатлик» lentasi (MFY × nazorat soati), jonli xarita.
  * Ma'lumot — bitta so'rov `GET /gps/today`; har daqiqa va `gps:alerts` kelganda yangilanadi, xarita — socket (har 15 s). */
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Alert, Box, Button, CircularProgress, Dialog, IconButton, Paper, Stack, Table, TableBody, TableCell, TableContainer,

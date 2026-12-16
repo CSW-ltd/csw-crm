@@ -41,7 +41,7 @@ KPI = {"received": "Qabul qilingan", "repeat": "Takroriy, %", "pending": "Kutilm
        "loc_changed": "Joylashuv o'zgartirilgan", "pid_pct": "Platforma ID kiritilgan, %", "pid_missing": "Platforma ID'siz shartnomalar",
        # Xodimlar bo'yicha (S5)
        "g_assigned": "GPS: murojaat biriktirdi", "g_printed": "GPS: varaqa chop etdi", "g_closed72": "GPS: 72 soatda yopildi, %",
-       "g_acked": "GPS: ogohlantirish «Ko'rdim»", "g_sched_days": "GPS: ish jadvali to'ldirilgan kunlar", "g_loc": "GPS: joylashuv tasdiqladi",
+       "g_sched_days": "GPS: ish jadvali to'ldirilgan kunlar", "g_loc": "GPS: joylashuv tasdiqladi",
        "l_created": "Legal: shartnoma tuzdi", "l_approved": "Legal: tasdiqlandi", "l_returned": "Legal: qaytarildi",
        "l_days": "Legal: tekshiruvdan tasdiqqacha o'rtacha kun",
        "l_review": "Legal: tekshiruvga yubordi", "l_sent": "Legal: Didox'ga yubordi", "l_paper": "Legal: qog'oz imzo (istisno)", "l_deleted": "Legal: o'chirildi (izoh bilan)",

@@ -279,8 +279,8 @@ export interface MahallaGroup { id: number; name: string; mahalla_ids: number[] 
 export interface ScheduleDay { day: string; district_id: number; rows: ScheduleRow[]; unlinked?: UnlinkedRow[]; mahallas: { id: number; name: string }[];
   mahalla_groups: MahallaGroup[]; objects: GpsObjectItem[];
   vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[];
-  /** W3a Grafik: tahrir — faqat GPS xodimi; «Chiqmaydi» (sabab bilan); «Kecha fakt» — mashina id → kechagi ko'rsatkich */
-  can_edit?: boolean; closed_reason?: string | null; off?: DayOff[]; facts?: Record<string, ScheduleFact>;
+  /** W3a Grafik: tahrir — faqat GPS xodimi; «Chiqmaydi» (sabab bilan) */
+  can_edit?: boolean; closed_reason?: string | null; off?: DayOff[];
   /** G1: bugungi / o'tgan kun saqlangan — o'zgarish izoh bilan; shu kun o'zgarishlari tarixi */
   locked?: boolean; changes?: ScheduleChangeItem[];
   /** G2: «Nosoz» (davom etadi), 15 kundan eski kun — faqat ko'rish (admin ochadi) */
@@ -297,7 +297,6 @@ export interface RecalcState { candidates: string[]; window_days: number;
     result: { days: number; errors: number } | null } | null }
 export interface ScheduleChangeItem { at: string; by: string; reason: string; summary: string }
 export interface DayOff { vehicle_id: number; reason: string }
-export interface ScheduleFact { service: Service; mfy: number | null; obj: [number, number] | null; req: number | null; gps: boolean | null }
 export interface ScheduleWeekDay { day: string; rows: number; off: number; pct: number | null; today: boolean;
   repair?: number; old?: boolean; missed?: boolean }
 export interface VehicleOption { vehicle_id: number; plate: string; model: string | null; service: Service | null; driver_id: number | null;
@@ -710,7 +709,14 @@ export interface GpsCompare { day: string; districts: GpsCompareRow[] }
 export type GpsAlertKind = "no_entry" | "cov_same" | "out_long" | "no_gps" | "gps_missing" | "sv_missing" | "sv_letters";
 export interface GpsAlertItem { id: number; kind: GpsAlertKind; district_id: number; day: string; vehicle_id: number | null;
   plate: string | null; note?: string | null; mahalla_id: number | null; mahalla: string | null; started: string; ended: string | null; active: boolean;
-  minutes: number | null; pct: number | null; ack: { by: string; at: string; note: string | null } | null }
+  minutes: number | null; pct: number | null; ack: { by: string; at: string; note: string | null } | null;
+  /** Ogohlantirishga sabab bo'lgan texnika raqamlari va obyektlar (mahalla / МСП / konteyner) */
+  vehicles: string[]; places: string[] }
+export interface AlertStat { total: number; seen: number; unseen: number; avg_min: number | null; kinds: Record<GpsAlertKind, number> }
+export interface AlertReport { month: string; total: AlertStat;
+  districts: (AlertStat & { district_id: number; name: string; region: string | null; managers: string[] })[];
+  managers: { user_id: number; name: string; manager: boolean; districts: string[]; total: number | null; unseen: number | null; seen: number; avg_min: number | null }[] }
+export interface AlertReportItem extends GpsAlertItem { district: string; minutes_to_ack: number | null; acked_at: string | null }
 export interface GpsAlertList { day: string; district_id: number; items: GpsAlertItem[]; open: number }
 
 // --- GPS PR-F: texnika kunlik hisoboti ---
