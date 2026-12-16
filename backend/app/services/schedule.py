@@ -202,6 +202,8 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
                 raise conflict("vehicle_in_repair", f"{v.plate if v else r['vehicle_id']}: nosoz — avval «Nosozdan chiqarish»")
     drivers = {u.id: u for u in (await db.execute(select(User).where(User.role == Role.driver, User.district_id == district_id))).scalars()}
     seen_v, seen_d = set(), set()
+    old_rows = await day_rows(db, district_id, day)
+    was = {w.driver_id for w in old_rows}  # o'sha kuni yozilgan haydovchi keyin arxivga o'tgan bo'lsa ham saqlanadi
     for r in rows:
         v = vehicles.get(r["vehicle_id"])
         if not v or not v.is_active:
@@ -211,7 +213,7 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
         seen_v.add(r["vehicle_id"])
         d = r.get("driver_id")
         if d is not None:
-            if d not in drivers or not drivers[d].is_active:
+            if d not in drivers or not (drivers[d].is_active or d in was):
                 raise invalid("bad_driver", "Haydovchi shu tumanga tegishli emas yoki faol emas")
             if d in seen_d:
                 raise conflict("driver_twice", f"{drivers[d].full_name} bir kunda ikki mashinada")
@@ -244,7 +246,6 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
         if ids and r.get("service", "legal") != "individual":
             raise invalid("mahalla_for_legal", "Mahalla faqat jismoniy xizmatdagi mashinaga biriktiriladi")
         prepared.append((r, ids, note))
-    old_rows = await day_rows(db, district_id, day)
     old_objs = {w.vehicle_id: w.object_ids for w in old_rows}
     old_extra = {w.vehicle_id: (w.driver_text, w.task) for w in old_rows}  # UI yubormaydi — svodkadagi matn saqlanadi
     objs = {o.id for o in await object_list(db, district_id)}

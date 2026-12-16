@@ -3,19 +3,21 @@ jonli xarita (PR-C). GPS xodimi bir nechta tumanga biriktirilishi mumkin — `di
 import hashlib
 import json
 from datetime import date, timedelta
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, File, Form, Path, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import DB, require_perm, require_roles
+from app.api.deps import DB, get_storage, require_perm, require_roles
 from app.core.errors import forbidden, invalid
 from app.models import User
 from app.models.enums import Role
 from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
-from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, grafik, live_view, svodka, tex_kpi, texnika_view, today_view,
+from app.services.storage import Storage
+from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, svodka, tex_kpi, texnika_view, today_view,
                               recalc, repairs, vehicles_view, visits_view, waybills)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -185,11 +187,18 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
     from app.models import User as U, Vehicle
     day = day or schedule.today()
     vehicles = (await db.execute(select(Vehicle).where(Vehicle.district_id == d, Vehicle.is_active).order_by(Vehicle.plate))).scalars()
-    drivers = (await db.execute(select(U).where(U.role == Role.driver, U.district_id == d, U.is_active).order_by(U.full_name))).scalars()
+    drivers_ = (await db.execute(select(U).where(U.role == Role.driver, U.district_id == d, U.is_active).order_by(U.full_name))).scalars()
     names = await schedule.mahalla_map(db, d)
+    rows = await schedule.day_rows(db, d, day)
+    staff = list(drivers_)
+    have = {u.id for u in staff}
+    for r in rows:  # o'sha kuni ishlagan, keyin arxivga o'tgan haydovchi ham ko'rinsin
+        if r.driver and r.driver.id not in have:
+            have.add(r.driver.id)
+            staff.append(r.driver)
     closed_reason = await closures.reason_if_closed(db, user, "gps_schedule_edit", d)
     from app.services.gps import unmatched
-    return {"day": day, "district_id": d, "rows": [schedule.row_out(r, names) for r in await schedule.day_rows(db, d, day)],
+    return {"day": day, "district_id": d, "rows": [schedule.row_out(r, names) for r in rows],
             "unlinked": await unmatched.day_items(db, d, day),
             "can_edit": user.role == Role.gps and not closed_reason, "closed_reason": closed_reason,  # R2b: rahbar yopgan bo'lsa
             "locked": await schedule.is_locked(db, d, day), "changes": await schedule.changes(db, d, day),
@@ -202,7 +211,8 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
             "objects": [{"id": o.id, "kind": o.kind, "name": o.name, "group": o.group_name, "mahalla_id": o.mahalla_id}
                         for o in await schedule.object_list(db, d)],
             "vehicles": [{"id": v.id, "plate": v.plate, "model": v.model} for v in vehicles],
-            "drivers": [{"id": u.id, "full_name": u.full_name, "phone": u.phone} for u in drivers]}
+            "drivers": [{"id": u.id, "full_name": u.full_name, "phone": u.phone} for u in staff],
+            "defaults": {str(k): v for k, v in (await drivers.defaults(db, d)).items()}}
 
 
 @router.put("/schedule")
@@ -410,6 +420,61 @@ async def texnika_idle(vehicle_id: int, body: IdleIn, district_id: int | None = 
     """GPS tarixi bo'lmagan mashina uchun to'xtagan sanani qo'lda kiritish."""
     await texnika_view.set_idle(db, _district(user, district_id), vehicle_id, body.stopped)
     return {"ok": True}
+
+
+# --- Haydovchilar (2026-12-16): GPS xodimi kiritadi; admin API orqali faqat o'qiydi ---
+@router.get("/drivers")
+async def driver_list(district_id: int | None = Query(None), all_districts: bool = False, user: User = Gps, db: AsyncSession = DB) -> list[dict]:
+    return await drivers.listing(db, await live_view.pick_districts(db, user, district_id, all_districts))
+
+
+@router.get("/drivers/options")
+async def driver_options(district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Biriktirish uchun tuman texnikalari va mahallalari."""
+    return await drivers.options(db, _district(user, district_id))
+
+
+@router.get("/drivers/files/{file_id}")
+async def driver_file(file_id: int, user: User = Gps, db: AsyncSession = DB, storage: Storage = Depends(get_storage)) -> Response:
+    data, name = await drivers.file(db, storage, user, file_id)
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/drivers/files", status_code=201)
+async def driver_file_upload(kind: str = Form(..., max_length=20), file: UploadFile = File(...), user: User = Edit, db: AsyncSession = DB,
+                             storage: Storage = Depends(get_storage)) -> dict:
+    """Hujjat (PDF) — avval yuklanadi, karta saqlanganda id'si bilan biriktiriladi."""
+    return await drivers.upload(db, storage, user, kind, await file.read(), file.filename or "")
+
+
+@router.post("/drivers", status_code=201)
+async def driver_create(body: drivers.DriverIn, district_id: int | None = Query(None), user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await drivers.create(db, user, _district(user, district_id), body)
+
+
+@router.get("/drivers/{driver_id}")
+async def driver_detail(driver_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await drivers.detail(db, user, driver_id)
+
+
+@router.put("/drivers/{driver_id}")
+async def driver_update(driver_id: int, body: drivers.DriverIn, user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await drivers.update(db, user, driver_id, body)
+
+
+class ArchiveIn(BaseModel):
+    reason: str = Field(max_length=1000)
+
+
+@router.post("/drivers/{driver_id}/archive")
+async def driver_archive(driver_id: int, body: ArchiveIn, user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await drivers.archive(db, user, driver_id, body.reason)
+
+
+@router.post("/drivers/{driver_id}/restore")
+async def driver_restore(driver_id: int, user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await drivers.restore(db, user, driver_id)
 
 
 # --- Ogohlantirishlar (PR-G1): gps-worker yozadi ---

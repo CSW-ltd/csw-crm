@@ -98,6 +98,8 @@ async def request_district(db: AsyncSession, request: Request) -> int | None:
                                  .where(Invoice.id == int(params["invoice_id"])))
         if "vehicle_id" in params:
             return await _scalar(db, select(Vehicle.district_id).where(Vehicle.id == int(params["vehicle_id"])))
+        if "driver_id" in params:
+            return await _scalar(db, select(User.district_id).where(User.id == int(params["driver_id"])))
         if "alert_id" in params:
             return await _scalar(db, select(GpsAlert.district_id).where(GpsAlert.id == int(params["alert_id"])))
         if "customer_id" in params:

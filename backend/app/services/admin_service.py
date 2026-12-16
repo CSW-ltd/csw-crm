@@ -212,6 +212,9 @@ async def update_user(db: AsyncSession, actor: User, user_id: int, body: UserUpd
     if user.role != old_role:
         _set_permissions(user, template(user.role), actor)  # yangi rol — yangi andoza
 
+    if old_role == Role.driver:
+        from app.services.gps import drivers
+        await drivers.on_user_change(db, actor, user, sorted(old_districts) != user.district_ids)
     params = {"name": user.full_name, "username": user.username}
     if user.is_active != was_active:
         kind = "user_activated" if user.is_active else "user_deactivated"

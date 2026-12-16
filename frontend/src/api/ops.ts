@@ -17,6 +17,7 @@ const OPS: [RegExp, MessageKey, string?][] = [
   [/^\/customers/, "op_customer"],
   [/^\/auth\/login/, "op_login"],
   [/^\/gps\/schedule/, "op_schedule"],
+  [/^\/gps\/drivers/, "op_drivers"],
   [/^\/gps/, "op_gps"],
   [/^\/stats/, "op_stats"],
   [/^\/(users|head|admin\/users)/, "op_users"],

@@ -10,6 +10,8 @@ import { useClosed } from "@/hooks/useClosed";
 import CoverageIcon from "@mui/icons-material/Insights";
 import TruckIcon from "@mui/icons-material/LocalShipping";
 import FleetIcon from "@mui/icons-material/DirectionsCar";
+import DriversIcon from "@mui/icons-material/Badge";
+import { Drivers } from "@/components/gps/Drivers";
 import { MyVehicles } from "@/components/gps/MyVehicles";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
@@ -53,7 +55,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "tex" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "drivers" | "tex" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); ogohlantirishlarga hudud manageri javob beradi
@@ -66,6 +68,7 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" />, group: "nav_g_plans" },  // Qamrovdan alohida panel
   // SmartGPS «Мониторинг» ro'yxatidan avtomatik kelgan mashinalar (doira bo'yicha)
   { id: "vehicles", label: "mv_nav", icon: <FleetIcon fontSize="small" />, group: "nav_g_plans" },
+  { id: "drivers", label: "drv_nav", icon: <DriversIcon fontSize="small" />, group: "nav_g_plans" },
   { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, group: "nav_g_map" },
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
   { id: "sites", label: "site_title", icon: <SiteIcon fontSize="small" />, group: "nav_g_map" },
@@ -78,7 +81,7 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
 const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal", "headalerts"]);
 // R2b: menyu bo'limi → rahbar yopa oladigan funksiya
 const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", red: "gps_requests",
-  yellow: "gps_requests", schedule: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
+  yellow: "gps_requests", schedule: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", drivers: "gps_drivers", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
 /**
@@ -269,6 +272,13 @@ export function GpsHome() {
       {tab === "vehicles" && sel != null && <Box sx={{ maxWidth: 1400 }}>
         <MyVehicles key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
           canNoGps={user?.role === "gps" && !closed("gps_vehicles_edit")} />
+      </Box>}
+      {tab === "drivers" && sel != null && districts && <Box sx={{ maxWidth: 1400 }}>
+        {sel === "all" && districts.length > 5  // rol rahbari (respublika): avval tuman tanlanadi
+          ? <Paper variant="outlined" sx={{ p: 2 }} id="drivers-pick"><Typography sx={{ mb: 1 }}>{t("gr_pick_district")}</Typography>
+            <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">{districts.map((d) =>
+              <Chip key={d.id} label={d.name} clickable onClick={() => setPicked(d.id)} />)}</Stack></Paper>
+          : <Drivers key={String(sel)} districts={districts} sel={sel} canEdit={(d) => user?.role === "gps" && !closed("gps_drivers_edit", d)} />}
       </Box>}
       {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
         initialSelected={liveVehicle} />}

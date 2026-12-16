@@ -281,6 +281,8 @@ export interface ScheduleDay { day: string; district_id: number; rows: ScheduleR
   vehicles: { id: number; plate: string; model: string | null }[]; drivers: { id: number; full_name: string; phone: string | null }[];
   /** W3a Grafik: tahrir — faqat GPS xodimi; «Chiqmaydi» (sabab bilan) */
   can_edit?: boolean; closed_reason?: string | null; off?: DayOff[];
+  /** Haydovchilarning doimiy biriktirishi: mashina id → haydovchi va mahallalar (bo'sh kunga tayyor qo'yiladi) */
+  defaults?: Record<string, { driver_id: number; mahalla_ids: number[] }>;
   /** G1: bugungi / o'tgan kun saqlangan — o'zgarish izoh bilan; shu kun o'zgarishlari tarixi */
   locked?: boolean; changes?: ScheduleChangeItem[];
   /** G2: «Nosoz» (davom etadi), 15 kundan eski kun — faqat ko'rish (admin ochadi) */
@@ -712,6 +714,18 @@ export interface GpsAlertItem { id: number; kind: GpsAlertKind; district_id: num
   minutes: number | null; pct: number | null; ack: { by: string; at: string; note: string | null } | null;
   /** Ogohlantirishga sabab bo'lgan texnika raqamlari va obyektlar (mahalla / МСП / konteyner) */
   vehicles: string[]; places: string[] }
+export type DriverFileKind = "license" | "vehicle_doc" | "hire_order" | "application";
+export interface Driver { id: number; full_name: string; last_name: string; first_name: string; middle_name: string; phone: string | null; district_id: number;
+  district: string | null; is_active: boolean; username: string; has_login: boolean; has_card: boolean; license_no: string | null; license_categories: string[];
+  license_issued_on: string | null; license_expires_on: string | null; license_state: "ok" | "soon" | "expired" | null;
+  vehicle: { id: number; plate: string; model: string | null } | null; mahallas: { id: number; name: string }[];
+  files: Partial<Record<DriverFileKind, { id: number; name: string; size: number; at: string; vehicle_id: number | null }>>; missing: DriverFileKind[];
+  archived_at: string | null; archive_reason: string | null }
+export interface DriverDetail extends Driver { events: { at: string; by: string | null; action: string; summary: string }[] }
+export interface DriverOptions { vehicles: { id: number; plate: string; model: string | null; driver_id: number | null; driver: string | null }[];
+  mahallas: { id: number; name: string; drivers: number }[]; categories: string[]; max_mb: number }
+export interface DriverBody { last_name: string; first_name: string; middle_name: string; phone: string; license_no: string; license_categories: string[];
+  license_issued_on: string; license_expires_on: string; vehicle_id: number | null; mahalla_ids: number[]; files: Record<string, number> }
 export interface AlertStat { total: number; seen: number; unseen: number; avg_min: number | null; kinds: Record<GpsAlertKind, number> }
 export interface AlertReport { month: string; total: AlertStat;
   districts: (AlertStat & { district_id: number; name: string; region: string | null; managers: string[] })[];

@@ -1340,3 +1340,54 @@ _event.listen(_Session, "before_flush", _assign_customer_codes)
 from app.services import registry_sync as _registry_sync  # noqa: E402  (R2: korxona → reestr)
 
 _event.listen(_Session, "after_flush", _registry_sync._after_flush)
+
+
+class DriverProfile(TimestampMixin, Base):
+    """Haydovchi kartasi (qaror 2026-12-16, services/gps/drivers.py): GPS xodimi kiritadi. Bitta haydovchi ↔ bitta texnika (ikkala
+    tomondan yagona). Kartasi yo'q haydovchi (avval «Xodimlar»da ochilgan) — «hujjat yetishmaydi» bilan ishlayveradi."""
+    __tablename__ = "driver_profiles"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    last_name: Mapped[str] = mapped_column(String(60))
+    first_name: Mapped[str] = mapped_column(String(60))
+    middle_name: Mapped[str] = mapped_column(String(60))
+    license_no: Mapped[str] = mapped_column(String(20), unique=True)  # bo'sh joysiz, katta harf
+    license_categories: Mapped[str] = mapped_column(String(40))  # vergul bilan: "B,C"
+    license_issued_on: Mapped[date] = mapped_column(Date)
+    license_expires_on: Mapped[date] = mapped_column(Date)
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id", ondelete="SET NULL"), unique=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime)
+    archive_reason: Mapped[str | None] = mapped_column(String(300))
+
+
+class DriverMahalla(Base):
+    """Haydovchiga biriktirilgan mahalla (bitta mahalla bir nechta haydovchida bo'lishi mumkin)."""
+    __tablename__ = "driver_mahallas"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    mahalla_id: Mapped[int] = mapped_column(ForeignKey("mahallas.id", ondelete="CASCADE"), primary_key=True)
+
+
+class DriverFile(Base):
+    """Haydovchi hujjati (PDF): license | vehicle_doc | hire_order | application. Avval yuklanadi (user_id — null), karta
+    saqlanganda biriktiriladi; yangisi kelsa eskisi `replaced_at` bilan qoladi. vehicle_doc qaysi texnikaga — vehicle_id."""
+    __tablename__ = "driver_files"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id", ondelete="SET NULL"))
+    file_key: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(150))
+    size: Mapped[int] = mapped_column(Integer)
+    uploaded_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    replaced_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class DriverEvent(Base):
+    """Haydovchi kartasi tarixi: yaratildi, texnika / mahalla almashdi, arxiv — kim va qachon."""
+    __tablename__ = "driver_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(20))
+    summary: Mapped[str] = mapped_column(Text)

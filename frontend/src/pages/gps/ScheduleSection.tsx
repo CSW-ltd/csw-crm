@@ -61,6 +61,13 @@ function toLines(d: ScheduleDay): Line[] {
   });
 }
 
+/** Hali to'ldirilmagan bugungi / kelgusi kun: «Haydovchilar»dagi doimiy biriktirish tayyor qo'yiladi (saqlanmagan o'zgarish sifatida). */
+function withDefaults(d: ScheduleDay, ls: Line[]): Line[] {
+  if (!d.can_edit || d.too_old || d.rows.length || d.day < localDay()) return ls;
+  return ls.map((l) => { const x = d.defaults?.[String(l.vehicle_id)];
+    return x && l.mode === "none" && x.mahalla_ids.length ? { ...l, mode: "individual", driver_id: x.driver_id, mahalla_ids: x.mahalla_ids } : l; });
+}
+
 // mavzu ranglari — yorug' va qorong'i mavzuda ham o'qiladi
 const MODE_COLOR: Record<Mode, string> = { individual: "success.main", legal: "info.main", off: "text.secondary", repair: "warning.main",
   none: "text.disabled" };
@@ -100,7 +107,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const [why, setWhy] = useState<string | null>(null);  // G1: saqlangan kunni o'zgartirish izohi (oyna ochiq — string)
   const [hist, setHist] = useState(false);
   const fail = (e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error");
-  const reset = (d: ScheduleDay) => { const ls = toLines(d); setData(d); setLines(ls); setOrig(new Map(ls.map((l) => [l.vehicle_id, snap(l)]))); };
+  const reset = (d: ScheduleDay) => { const ls = toLines(d); setData(d); setLines(withDefaults(d, ls)); setOrig(new Map(ls.map((l) => [l.vehicle_id, snap(l)]))); };
   const load = useCallback(async () => {
     try { reset(await gpsApi.schedule(day, district)); } catch (e) { fail(e); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,8 +151,16 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const dirty = lines.some(changed);
   const nChanged = lines.filter(changed).length;
   const set = (vid: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.vehicle_id === vid ? { ...l, ...patch } : l)));
-  const setMode = (vid: number, mode: Mode) => set(vid, mode === "individual" ? { mode }
-    : mode === "legal" ? { mode, mahalla_ids: [] } : { mode, mahalla_ids: [], object_ids: [], driver_id: null,
+  /** Ishga qo'yilgan mashinaga doimiy haydovchisi (boshqa qatorda bo'lmasa) va mahallalari qo'yiladi — bo'sh maydonlargagina. */
+  const usual = (vid: number, mode: Service): Partial<Line> => {
+    const x = data?.defaults?.[String(vid)], l = lines.find((y) => y.vehicle_id === vid);
+    if (!x || !l) return {};
+    const free = !lines.some((y) => y.vehicle_id !== vid && working(y) && y.driver_id === x.driver_id);
+    return { ...(l.driver_id == null && !l.driver_text && free ? { driver_id: x.driver_id } : {}),
+      ...(mode === "individual" && !l.mahalla_ids.length ? { mahalla_ids: x.mahalla_ids } : {}) };
+  };
+  const setMode = (vid: number, mode: Mode) => set(vid, mode === "individual" ? { mode, ...usual(vid, mode) }
+    : mode === "legal" ? { mode, ...usual(vid, mode), mahalla_ids: [] } : { mode, mahalla_ids: [], object_ids: [], driver_id: null,
       ...(mode === "repair" ? { reason: lines.find((l) => l.vehicle_id === vid)?.wasRepair
         ? (data?.repairs ?? []).find((r) => r.vehicle_id === vid)?.reason ?? "" : "" } : {}) });
   const drivers = data?.drivers ?? [];
