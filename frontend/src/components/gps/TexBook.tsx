@@ -14,6 +14,7 @@ import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
 import type { BookMatrix, BookTex, BookTexDay, TexReport, TexRow } from "@/types";
 import { IdleDialog, SheetStrip, TexDayPanel, TexDaySheet, TexJami } from "./BookTex";
+import { type Drill, TexDetailDialog } from "./TexDetail";
 import { TexKpis } from "./TexKpi";
 import { useStatFmt } from "./statFmt";
 
@@ -70,6 +71,8 @@ export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVe
     setExporting(true);
     try { await gpsApi.texnikaExport(tex?.to ?? todayIso(), district); } catch (e) { fail(e); } finally { setExporting(false); }
   };
+  const [drill, setDrill] = useState<Drill | null>(null);
+  const dq = sheet === "jami" ? q : { day: sheet };
   const panel = sheet !== "jami" && veh != null;
   return <Stack spacing={1.5} id="tex-book">
     <Head crumbs={crumbs} name={name}>
@@ -78,17 +81,17 @@ export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVe
         onClick={doExport} id="tex-xlsx">{t("bk_xlsx")}</Button></span></Tooltip>
     </Head>
     {tex && <SheetStrip d={tex} sel={sheet} onSel={setSheet} />}
-    {tex && !noKpi && <TexKpis key={`${sheet}-${rel}`} district={district} q={sheet === "jami" ? q : { day: sheet }} />}
+    {tex && !noKpi && <TexKpis key={`${sheet}-${rel}`} district={district} q={dq} />}
     <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", lg: panel ? "minmax(0,1fr) 360px" : "minmax(0,1fr)" } }}>
       <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
-        {!tex ? <CircularProgress size={24} /> : sheet === "jami" ? <TexJami d={tex} /> : !rep ? <CircularProgress size={24} /> : <Stack spacing={1}>
+        {!tex ? <CircularProgress size={24} /> : sheet === "jami" ? <TexJami d={tex} onDrill={setDrill} /> : !rep ? <CircularProgress size={24} /> : <Stack spacing={1}>
           <Stack direction="row" spacing={1} alignItems="center">
             <Typography sx={{ fontWeight: 800 }}>{sheet.split("-").reverse().join(".")}</Typography>
             {rep.rows.some((x) => x.computed) && <Chip size="small" id="tex-day-final" color={rep.final ? "success" : "warning"} variant="outlined"
               label={t(rep.final ? "obj_final" : "obj_not_final")} />}
             <Typography variant="caption" color="text.secondary">{t("tx_day_hint")}</Typography>
           </Stack>
-          <TexDaySheet rep={rep} sel={veh} onSel={setVeh} />
+          <TexDaySheet rep={rep} sel={veh} onSel={setVeh} onDrill={setDrill} />
         </Stack>}
       </Paper>
       {panel && <Paper variant="outlined" id="book-panel" sx={{ p: 1.5, position: { lg: "sticky" }, top: { lg: 80 } }}>
@@ -99,6 +102,7 @@ export function TexBook({ district, name, crumbs = [], canEdit = false, onOpenVe
         <TexDayPanel x={day} canEdit={canEdit} onEditIdle={setIdleEdit} onOpenVehicle={onOpenVehicle} />
       </Paper>}
     </Box>
+    {drill && dq && <TexDetailDialog key={JSON.stringify(drill)} district={district} q={dq} drill={drill} onClose={() => setDrill(null)} />}
     {idleEdit && <IdleDialog row={idleEdit} onClose={() => setIdleEdit(null)} onSave={async (dd) => {
       try { await gpsApi.setIdle(idleEdit.vehicle_id, dd, district); setIdleEdit(null); toast(t("saved")); setRel((x) => x + 1); } catch (e) { fail(e); }
     }} />}

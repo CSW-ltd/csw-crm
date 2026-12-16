@@ -633,6 +633,13 @@ export interface TexKpi { mode: "day" | "period"; from: string; to: string; flee
   speed: { bands: number[]; no_times: boolean; events: { vehicle_id: number; plate: string; day: string; t: string; v: number; band: number; driver: TexPerson | null }[] };
   long_idle: (TexKpiVeh & { since: string | null; days: number | null })[]; long_idle_on?: string; long_idle_days: number; nogps: number;
   dispatchers: TexPerson[] }
+export interface TexDetailItem { vehicle_id: number; plate: string; day: string; driver: TexPerson | null;
+  at?: number; t?: string; v?: number; band?: number; lat?: number | null; lng?: number | null;
+  n?: number; from?: number; to?: number; start?: string; enter?: string; left?: string; travel_s?: number; inside_s?: number; km?: number }
+export interface TexDetail { kind: "speed" | "poligon" | "km"; from: string; to: string; total: number; items: TexDetailItem[];
+  /** izi hali to'ldirilmagan mashina-kunlar */ pending: number; poligon_set: boolean }
+export interface TexTrack { vehicle_id: number; plate: string; day: string; exact: boolean; points: [number, number, number | null, number][];
+  start: string | null; end: string | null }
 export interface TexPoligon { vehicle_id: number; plate: string; day: string; report_n: number; trips: { n: number; from: string; to: string; points: [number, number][] }[] }
 export interface BookTexDay { day: string; row: TexRow; segs: [number, number, "mv" | "st"][]; final: boolean }
 export interface BookGroups { district_id: number; kind: "msp" | "kon"; gps_ok: boolean; from: string; to: string; days: { date: string; wd: string }[];

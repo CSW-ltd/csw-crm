@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link,
   Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { XTable, XTd, XTh } from "@/components/XTable";
+import { type Drill, DrillNum } from "./TexDetail";
 import { todayIso } from "@/components/PeriodFilter";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
@@ -51,13 +52,18 @@ const JAMI: [string, "cnt" | "km" | "l" | "dur"][] = [["days", "cnt"], ["km", "k
   ["stop_n", "cnt"], ["stop_t", "dur"], ["speed_n", "cnt"], ["sp1", "cnt"], ["sp2", "cnt"], ["sp3", "cnt"], ["stuck", "cnt"]];
 
 /** «Жами» varag'i: davr bo'yicha har bir texnika (agent «Жами» varag'i ustunlari); KPI kartalari — TexKpi. */
-export function TexJami({ d }: { d: BookTex }) {
+const DRILL: Record<string, Pick<Drill, "kind" | "band">> = { km: { kind: "km" }, poligon: { kind: "poligon" }, speed_n: { kind: "speed" },
+  sp1: { kind: "speed", band: 0 }, sp2: { kind: "speed", band: 1 }, sp3: { kind: "speed", band: 2 } };
+
+export function TexJami({ d, onDrill }: { d: BookTex; onDrill?: (x: Drill) => void }) {
   const { t } = useI18n();
   const sum = (key: string) => d.rows.reduce((a, r) => a + (r.values[key] ?? 0), 0);
   const pol = sum("poligon");
   const total: Record<string, number | null> = Object.fromEntries(JAMI.map(([key]) => [key, sum(key)]));
   Object.assign(total, { trip_time: pol ? sum("t_total") / pol : null, trip_km: pol ? sum("km") / pol : null, trip_fuel: pol ? sum("fuel") / pol : null,
     stuck: d.rows.filter((r) => (r.values.stuck ?? 0) > 0).length });
+  const num = (key: string, v: number | null | undefined, u: string, vehicle?: Drill["vehicle"]) => <DrillNum n={v} k={key}
+    onClick={onDrill && DRILL[key] ? () => onDrill({ ...DRILL[key], vehicle }) : undefined}>{cell(v, u)}</DrillNum>;
   const cell = (v: number | null | undefined, u: string) => (u === "dur" ? hms(v) : u === "cnt" ? int(v) : n1e(v));
   return <Stack spacing={1.5} id="tex-jami">
     <Typography variant="caption" color="text.secondary">{t("tx_jami_hint", { a: dmy(d.from), b: dmy(d.to) })}</Typography>
@@ -72,10 +78,10 @@ export function TexJami({ d }: { d: BookTex }) {
           <XTd><Typography sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, fontSize: 14 }}>{r.plate}</Typography>
             {r.model && <Typography variant="caption" color="text.secondary">{r.model}</Typography>}</XTd>
           {JAMI.map(([key, u]) => <XTd key={key} num sx={(key === "stuck" || key === "sp3") && (r.values[key] ?? 0) > 0 ? { color: IDLE, fontWeight: 700 } : undefined}>
-            {cell(r.values[key], u)}</XTd>)}
+            {num(key, r.values[key], u, { id: r.vehicle_id, plate: r.plate })}</XTd>)}
         </tr>)}
         <tr className="xt-total"><XTd /><XTd>{t("st3_total")}</XTd>
-          {JAMI.map(([key, u]) => <XTd key={key} num>{cell(total[key], u)}</XTd>)}</tr>
+          {JAMI.map(([key, u]) => <XTd key={key} num>{num(key, total[key], u)}</XTd>)}</tr>
       </tbody>
     </XTable>
   </Stack>;
@@ -84,7 +90,7 @@ export function TexJami({ d }: { d: BookTex }) {
 const DAY_COLS = 28;
 
 /** Kun varag'i — agent kunlik varag'i (A–AD): «Ишламаган техника» / «Ишлаган техника» bloklari, «Жами» qatori; qator bosilsa — o'ng panel. */
-export function TexDaySheet({ rep, sel, onSel }: { rep: TexReport; sel: number | null; onSel: (vehicleId: number) => void }) {
+export function TexDaySheet({ rep, sel, onSel, onDrill }: { rep: TexReport; sel: number | null; onSel: (vehicleId: number) => void; onDrill?: (x: Drill) => void }) {
   const { t } = useI18n();
   const idle = rep.rows.filter((x) => !x.went), work = rep.rows.filter((x) => x.went);
   if (!rep.rows.some((x) => x.computed)) return <Typography color="text.secondary" id="tex-day-empty">{t("tx_day_empty")}</Typography>;
@@ -92,6 +98,8 @@ export function TexDaySheet({ rep, sel, onSel }: { rep: TexReport; sel: number |
   const S = (key: keyof TexValues) => ok.reduce((a, v) => a + (Number(v[key]) || 0), 0);
   const band = (i: number) => ok.reduce((a, v) => a + ((v.tezlik_oraliq ?? [])[i] ?? 0), 0);
   const block = (label: string, color: string, bg: string) => <tr><XTd cs={DAY_COLS} sx={{ color, bgcolor: bg, fontWeight: 800 }}>{label}</XTd></tr>;
+  const num = (n: number | null | undefined, text: React.ReactNode, x: Pick<Drill, "kind" | "band">, r?: TexRow) => <DrillNum n={n} k={`${x.kind}${x.band ?? ""}`}
+    onClick={onDrill && (() => onDrill({ ...x, vehicle: r && { id: r.vehicle_id, plate: r.plate } }))}>{text}</DrillNum>;
   const row = (x: TexRow, n: number) => {
     const v = x.v, full = x.went && x.has_gps, O = Math.round(v.poligon ?? 0);
     const P = v.probeg ?? 0, Q = v.yoqilgi ?? 0, I = v.umumiy ?? 0, b = v.tezlik_oraliq ?? [];
@@ -107,11 +115,11 @@ export function TexDaySheet({ rep, sel, onSel }: { rep: TexReport; sel: number |
       <XTd sx={{ fontSize: 13, minWidth: 160 }}>{place}</XTd>
       <XTd num>{full ? x.shift?.start ?? "" : ""}</XTd><XTd num>{full ? (x.shift?.open ? "…" : x.shift?.end ?? "") : ""}</XTd>
       {(["umumiy", "turish", "motor", "harakat", "xolostoy"] as const).map((key) => <XTd key={key} num>{full ? hms(v[key]) : ""}</XTd>)}
-      <XTd num>{full ? int(v.gaz) : ""}</XTd><XTd num>{full ? O : ""}</XTd><XTd num>{full ? n1e(P) : ""}</XTd><XTd num>{full ? n1e(Q) : ""}</XTd>
+      <XTd num>{full ? int(v.gaz) : ""}</XTd><XTd num>{full ? num(O, O, { kind: "poligon" }, x) : ""}</XTd><XTd num>{full ? num(P, n1e(P), { kind: "km" }, x) : ""}</XTd><XTd num>{full ? n1e(Q) : ""}</XTd>
       <XTd num>{full ? hms(O ? I / O : 0) : ""}</XTd><XTd num>{full ? n1e(O ? P / O : 0) : ""}</XTd><XTd num>{full ? n1e(O ? Q / O : 0) : ""}</XTd>
       <XTd num>{full ? int(v.toxtash_soni) : ""}</XTd><XTd num>{full ? hms(v.toxtash_vaqt ?? 0) : ""}</XTd>
-      <XTd num>{full ? int(v.tezlik_soni) : ""}</XTd>
-      {[0, 1, 2].map((i) => <XTd key={i} num sx={i === 2 && (b[i] ?? 0) > 0 ? { color: IDLE, fontWeight: 700 } : undefined}>{full ? b[i] ?? 0 : ""}</XTd>)}
+      <XTd num>{full ? num(v.tezlik_soni, int(v.tezlik_soni), { kind: "speed" }, x) : ""}</XTd>
+      {[0, 1, 2].map((i) => <XTd key={i} num sx={i === 2 && (b[i] ?? 0) > 0 ? { color: IDLE, fontWeight: 700 } : undefined}>{full ? num(b[i], b[i] ?? 0, { kind: "speed", band: i }, x) : ""}</XTd>)}
       <XTd num sx={x.idle ? { color: IDLE } : undefined}>{x.idle ? (x.idle.since ? dmy(x.idle.since) : t("tex_no_history")) : ""}</XTd>
       <XTd num sx={x.idle ? { color: IDLE, fontWeight: 700 } : undefined}>{x.idle?.days ?? ""}</XTd>
       <XTd sx={{ fontSize: 12, color: "text.secondary" }}>{note}</XTd>
@@ -145,10 +153,10 @@ export function TexDaySheet({ rep, sel, onSel }: { rep: TexReport; sel: number |
       <tr className="xt-total">
         <XTd /><XTd>{t("st3_total")}</XTd><XTd num>{work.length}</XTd><XTd /><XTd /><XTd /><XTd />
         {(["umumiy", "turish", "motor", "harakat", "xolostoy"] as const).map((key) => <XTd key={key} num>{hms(S(key))}</XTd>)}
-        <XTd num>{int(S("gaz"))}</XTd><XTd num>{int(S("poligon"))}</XTd><XTd num>{n1e(S("probeg"))}</XTd><XTd num>{n1e(S("yoqilgi"))}</XTd>
+        <XTd num>{int(S("gaz"))}</XTd><XTd num>{num(S("poligon"), int(S("poligon")), { kind: "poligon" })}</XTd><XTd num>{num(S("probeg"), n1e(S("probeg")), { kind: "km" })}</XTd><XTd num>{n1e(S("yoqilgi"))}</XTd>
         <XTd /><XTd /><XTd />
-        <XTd num>{int(S("toxtash_soni"))}</XTd><XTd num>{hms(S("toxtash_vaqt"))}</XTd><XTd num>{int(S("tezlik_soni"))}</XTd>
-        {[0, 1, 2].map((i) => <XTd key={i} num>{band(i)}</XTd>)}
+        <XTd num>{int(S("toxtash_soni"))}</XTd><XTd num>{hms(S("toxtash_vaqt"))}</XTd><XTd num>{num(S("tezlik_soni"), int(S("tezlik_soni")), { kind: "speed" })}</XTd>
+        {[0, 1, 2].map((i) => <XTd key={i} num>{num(band(i), band(i), { kind: "speed", band: i })}</XTd>)}
         <XTd /><XTd num>{idle.length}</XTd><XTd />
       </tr>
     </tbody>

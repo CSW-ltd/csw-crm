@@ -1,7 +1,7 @@
 /** Texnika KPI kartalari (2026-12-11): kun varag'i — tanlangan kun, «Жами» — davr (oy boshidan). Har karta bosilsa — oyna:
  * chiqqan / chiqmagan (haydovchi, telefon, km, mahalla qamrovi; harakatsiz kunlar, dispetcher), km va poligon (hover — xaritada iz),
- * tezlik 65–75 / 76–90 / 91+ (vaqtlari, haydovchi), uzoq turib qolganlar (dispetcher), GPS o'rnatilmagan — faqat son. */
-import { Fragment, lazy, Suspense, useEffect, useState } from "react";
+ * tezlik 65–75 / 76–90 / 91+ (TexDetail: ro'yxat va nuqta xaritada), uzoq turib qolganlar (dispetcher), GPS o'rnatilmagan — faqat son. */
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Box, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, Link, Paper, Stack, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import PhoneIcon from "@mui/icons-material/Phone";
@@ -11,6 +11,7 @@ import { Pct, XTable, XTd, XTh } from "@/components/XTable";
 import type { TrackLine } from "@/components/TrackMap";
 import { useI18n } from "@/i18n/I18nContext";
 import { toast } from "@/lib/alerts";
+import { TexDetailDialog } from "./TexDetail";
 import type { TexKpi, TexPerson } from "@/types";
 
 const TrackMap = lazy(() => import("@/components/TrackMap"));  // Leaflet — alohida bo'lak
@@ -100,7 +101,7 @@ export function TexKpis({ district, q }: { district: number; q: Record<string, s
     </Box>
     {open === "went" && <WentDialog k={k} onClose={() => setOpen(null)} />}
     {(open === "km" || open === "pol") && <TableMapDialog k={k} kind={open} district={district} onClose={() => setOpen(null)} />}
-    {open && typeof open === "object" && <SpeedDialog k={k} band={open.band} onClose={() => setOpen(null)} />}
+    {open && typeof open === "object" && <TexDetailDialog district={district} q={q ?? {}} drill={{ kind: "speed", band: open.band }} onClose={() => setOpen(null)} />}
     {open === "idle" && <IdleDialog k={k} onClose={() => setOpen(null)} />}
   </>;
 }
@@ -183,7 +184,7 @@ function TableMapDialog({ k, kind, district, onClose }: { k: TexKpi; kind: "km" 
     setLoading(true);
     const done = (l: TrackLine[], n = "") => { if (on) { setLines(l); setNote(n); setLoading(false); } };
     const fail = () => on && (setLines([]), setLoading(false));
-    if (kind === "km") gpsApi.track(hov, k.from).then((r) => done([{ points: r.points.map((p) => [p[0], p[1]] as [number, number]), color: "#1565c0" }])).catch(fail);
+    if (kind === "km") gpsApi.bookTexTrack(district, hov, k.from).then((r) => done([{ points: r.points.map((p) => [p[0], p[1]] as [number, number]), color: "#1565c0" }])).catch(fail);
     else gpsApi.bookTexPoligon(district, hov, k.from).then((r) => done(r.trips.map((x, i) => ({ points: x.points, color: TRIP_COLORS[i % TRIP_COLORS.length],
       label: `${x.n} · ${x.from}–${x.to}` })), r.trips.length !== r.report_n ? t("tk_trips_diff", { a: r.trips.length, b: r.report_n }) : "")).catch(fail);
     return () => { on = false; };
@@ -211,27 +212,6 @@ function TableMapDialog({ k, kind, district, onClose }: { k: TexKpi; kind: "km" 
         {note && !loading && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{note}</Typography>}
       </Box>}
     </Box>
-  </Shell>;
-}
-
-function SpeedDialog({ k, band, onClose }: { k: TexKpi; band: number; onClose: () => void }) {
-  const { t } = useI18n();
-  const [sel, setSel] = useState<number | null>(null);
-  const ev = k.speed.events.filter((e) => e.band === band);
-  return <Shell id="tk-speed-dlg" onClose={onClose} title={`${t("tk_speed")} ${BANDS[band]} km/h · ${period(k)} · ${k.speed.bands[band] ?? 0} ${t("tk_times")}`}>
-    {k.speed.no_times && <Typography variant="body2" color="warning.dark" sx={{ mb: 1 }}>{t("tk_no_times")}</Typography>}
-    {!ev.length ? <Typography color="text.secondary">—</Typography> : <XTable big maxHeight="60vh" id="tk-speed-table">
-      <thead><tr><XTh w={36}>№</XTh><XTh>{t("bk_t_vehicle")}</XTh><XTh num>{t("tk_time")}</XTh><XTh num>{t("tk_speed_v")}</XTh></tr></thead>
-      <tbody>
-        {ev.map((e, i) => <Fragment key={i}>
-          <tr data-veh={e.plate} onClick={() => setSel(sel === i ? null : i)} style={{ cursor: "pointer" }}>
-            <XTd num>{i + 1}</XTd><XTd><Link component="button" underline="hover" sx={mono}>{e.plate}</Link></XTd>
-            <XTd num>{e.t}</XTd><XTd num sx={{ fontWeight: 700, color: band === 2 ? RED : undefined }}>{e.v}</XTd>
-          </tr>
-          {sel === i && <tr><XTd cs={4} sx={{ bgcolor: "action.hover" }}><Person p={e.driver} label={t("f_driver")} /></XTd></tr>}
-        </Fragment>)}
-      </tbody>
-    </XTable>}
   </Shell>;
 }
 

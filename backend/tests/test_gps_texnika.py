@@ -212,3 +212,94 @@ async def test_speed_bands_from_track_and_agent_file(world, client_factory, sess
     assert "Asaka tumani" in names and "Termiz shahri" in names  # doiradagi barcha tumanlar bloklari
     legal = await client_factory("legal")
     assert (await legal.get("/api/v1/stats/topics/tex/agent-export", params={"period": "month"})).status_code == 403
+
+
+async def test_trace_detail_and_backfill(world, client_factory, sessionmaker):
+    """3-bosqich: tezlik nuqtasi, poligon reysi va aniq iz; eski kun — raqamlariga tegmasdan to'ldiriladi."""
+    import json
+
+    from sqlalchemy import delete, select, update
+
+    from app.gps.live import purge_tracks
+    from app.models import Geozone, GpsSource, VehicleDay, VehicleDayTrack
+    admin, gps, legal = await client_factory("admin"), await client_factory("gps"), await client_factory("legal")
+    a, v1 = await _setup(admin, sessionmaker, world), world["vehicles"]["v1"]
+    msgs = mock_server.STATE["messages"][9002]
+    at = {m["t"]: m["pos"] for m in msgs}
+    fast, stop = at[ts(MON, 9, 30)], at[ts(MON, 8)]
+    fast["s"] = 97
+    async with sessionmaker() as db:
+        src = (await db.execute(select(GpsSource).where(GpsSource.district_id == a))).scalar_one()
+        z = Geozone(source_id=src.id, ext_resource_id=1, ext_id=99001, kind="circle", name="Test poligon", radius_m=1200,
+                    coords=json.dumps([stop["x"], stop["y"]]), min_lat=40, max_lat=41, min_lng=70, max_lng=71, hash="t")
+        db.add(z)
+        await db.flush()
+        src.settings = json.dumps(json.loads(src.settings or "{}") | {"poligon": [z.id]})
+        await db.commit()
+    mock_server.STATE["report_values"] = {"tezlik_qator": [97]}
+    runner = texnika.Runner(LivePoller(transport=T))
+    async with sessionmaker() as db:
+        await runner.run_day(db, a, MON, utc(TUE, 11))
+    url = f"/api/v1/gps/book/{a}/tex"
+    q = {"day": MON.isoformat()}
+
+    async def get(path, **kw):
+        r = await gps.get(f"{url}/{path}", params=q | kw)
+        assert r.status_code == 200, r.text
+        return r.json()
+    s = await get("detail", kind="speed", vehicle_id=v1, band=2)
+    assert s["total"] == 1 and s["pending"] == 0
+    e = s["items"][0]
+    assert (e["plate"], e["t"], e["v"], e["lat"], e["lng"]) == ("60 101 AB", "09:30", 97, fast["y"], fast["x"])
+    assert (await get("detail", kind="speed", band=0))["items"] == []
+    p = await get("detail", kind="poligon", vehicle_id=v1)
+    assert p["poligon_set"] and p["total"] == 3 and len(p["items"]) == 1  # hisobotda 3, izda 1 — ikkalasi ham ko'rinadi
+    t = p["items"][0]
+    assert t["start"] == "07:00" and "07:5" in t["enter"] and t["travel_s"] > 3000 and 60 <= t["inside_s"] <= 600
+    trip = await get(f"{v1}/track", t0=t["from"], t1=t["to"])
+    whole = await get(f"{v1}/track")
+    assert whole["exact"] and trip["exact"] and 50 < len(trip["points"]) < len(whole["points"])
+    assert trip["points"][0][3] == t["from"] and trip["points"][-1][3] <= t["to"] and whole["start"] == "07:00"
+    m = await get("detail", kind="km")
+    assert m["total"] == 42.5 and [i["km"] for i in m["items"]] == [42.5]
+    y = (await gps.get(f"{url}/detail", params={"kind": "poligon", "period": "range", "from": "2026-03-01", "to": "2026-03-31"})).json()
+    assert len(y["items"]) == 1
+    # ruxsat
+    assert (await legal.get(f"{url}/detail", params=q | {"kind": "km"})).status_code == 403
+    assert (await gps.get(f"/api/v1/gps/book/{world['districts']['b']}/tex/detail", params=q | {"kind": "km"})).status_code == 403
+    assert (await gps.get(f"{url}/{world['vehicles']['vb']}/track", params=q)).status_code == 404
+
+    # eski versiyada hisoblangan kun: hisobot raqamlari o'zgarmaydi, iz qo'shiladi; SmartGPS hisoboti bajarilmaydi
+    old = json.dumps({"probeg": 11.1, "poligon": 1, "tezlik_soni": 1, "tezlik_oraliq": [0, 0, 1], "tezlik_manba": "iz", "tezlik_list": [[1, 97]]})
+    async with sessionmaker() as db:
+        await db.execute(update(VehicleDay).where(VehicleDay.vehicle_id == v1).values(report=old))
+        await db.execute(delete(VehicleDayTrack))
+        await db.commit()
+    assert (await get("detail", kind="poligon"))["pending"] == 1 and (await get(f"{v1}/track"))["exact"] is False
+    mock_server.STATE["calls"].clear()
+    runner.ran = {(a, TUE): 10, (a, MON): -1}
+    assert await texnika.tick(sessionmaker, runner, utc(TUE, 10, 40)) == 0
+    assert "report/exec_report" not in mock_server.STATE["calls"]
+    assert (await get("detail", kind="km"))["total"] == 11.1 and (await get("detail", kind="speed"))["items"][0]["lat"] == fast["y"]
+    assert (await get(f"{v1}/track"))["exact"] is True and len((await get("detail", kind="poligon"))["items"]) == 1
+    # poligon keyinroq tanlangan: iz bor, reyslar yo'q — shu kun reyslari ham to'ldiriladi (runner.traced to'sib qo'ymaydi)
+    async with sessionmaker() as db:
+        row = (await db.execute(select(VehicleDay).where(VehicleDay.vehicle_id == v1, VehicleDay.day == MON))).scalar_one()
+        row.report = json.dumps({k: v for k, v in json.loads(row.report).items() if k != "reyslar"}, separators=(",", ":"))
+        await db.commit()
+    runner.traced = {(a, MON, False)}
+    await texnika.tick(sessionmaker, runner, utc(TUE, 10, 45))
+    assert len((await get("detail", kind="poligon"))["items"]) == 1
+    # GPS tarixi qolmagan kun — raqamlar saqlanadi, qayta urinilmaydi
+    async with sessionmaker() as db:
+        await db.execute(update(VehicleDay).where(VehicleDay.vehicle_id == v1).values(report=old))
+        await db.commit()
+    mock_server.STATE["messages"][9002] = []
+    runner.traced.clear()
+    await texnika.tick(sessionmaker, runner, utc(TUE, 10, 50))
+    async with sessionmaker() as db:
+        rep = json.loads((await db.execute(select(VehicleDay.report).where(VehicleDay.vehicle_id == v1, VehicleDay.day == MON))).scalar_one())
+        assert rep["probeg"] == 11.1 and rep["iz"] == 0
+        await purge_tracks(db, utc(date(2026, 12, 1), 0))  # 6 oydan eski izlar o'chadi
+        assert (await db.execute(select(VehicleDayTrack))).first() is None
+    await runner.poller.close()

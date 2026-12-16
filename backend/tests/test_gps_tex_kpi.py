@@ -8,17 +8,18 @@ from app.services.gps.tex_kpi import trips_of
 
 def test_speed_events_match_bands():
     # (t, lon, lat, km/soat): 3 ta buzilish — 70 (65–75), 88 (76–90), 95 (91+); 120 s dan uzun uzilish — yangi buzilish
-    msgs = [(0, 0, 0, 40), (10, 0, 0, 70), (20, 0, 0, 68), (30, 0, 0, 50), (40, 0, 0, 80), (50, 0, 0, 88), (400, 0, 0, 95), (410, 0, 0, 30)]
+    msgs = [(0, 0, 0, 40), (10, 0, 0, 70), (20, 0, 0, 68), (30, 0, 0, 50), (40, 0, 0, 80), (50, 69.5, 41.25, 88), (400, 0, 0, 95), (410, 0, 0, 30)]
     ev = speed_events(msgs, 0, 1000)
-    assert ev == [[10, 70], [40, 88], [400, 95]]
+    assert ev == [[10, 70, 10, 0, 0], [40, 88, 50, 41.25, 69.5], [400, 95, 400, 0, 0]]  # nuqta — eng katta tezlik joyi
     assert bands_from_track(msgs, 0, 1000) == [1, 1, 1]
 
 
 def test_trips_of_segments():
     segs = [[0, 100, "in"], [100, 200, "out"], [200, 300, "pol"], [300, 350, "no"], [350, 400, "pol"],  # uzilish — bitta qatnov
             [400, 500, "out"], [500, 600, "in"], [600, 700, "out"], [700, 800, "pol"]]
-    assert trips_of(segs) == [[100, 400], [600, 800]]
-    assert trips_of([[0, 50, "out"], [50, 90, "pol"]]) == [[50, 90]]  # mahallasiz — poligon boshidan
+    assert trips_of(segs) == [[100, 200, 400, 150], [600, 700, 800, 100]]  # uzilish (50 s) poligonda vaqtiga kirmaydi
+    assert trips_of([[0, 50, "out"], [50, 90, "pol"]]) == [[50, 50, 90, 40]]  # mahallasiz — poligon boshidan
+    assert trips_of([[10, 50, "out"], [50, 90, "pol"]], 10) == [[10, 50, 90, 40]]  # smena boshidan
 
 
 async def test_tex_kpi_day_and_period(world, client_factory, sessionmaker):

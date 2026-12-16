@@ -16,7 +16,7 @@ from app.core import secretbox
 from app.db.base import utcnow
 from app.gps import tokens
 from app.gps.client import GpsError, WialonClient
-from app.models import GpsSource, VehicleLink, VehiclePosition, VehicleTrack
+from app.models import GpsSource, VehicleLink, VehiclePosition, VehicleDayTrack, VehicleTrack
 from app.services.geo import valid_coords
 
 log = logging.getLogger("gps_worker.live")
@@ -75,6 +75,7 @@ async def store(db: AsyncSession, source_id: int, units: list[dict], now: dateti
 
 async def purge_tracks(db: AsyncSession, now: datetime | None = None) -> int:
     res = await db.execute(delete(VehicleTrack).where(VehicleTrack.at < (now or utcnow()) - KEEP_TRACKS))
+    await db.execute(delete(VehicleDayTrack).where(VehicleDayTrack.day < ((now or utcnow()) - KEEP_TRACKS).date()))
     await db.commit()
     return res.rowcount or 0
 

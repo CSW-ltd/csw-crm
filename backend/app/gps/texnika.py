@@ -14,15 +14,16 @@ import json
 import logging
 import math
 import re
+import zlib
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.base import utcnow
-from app.gps import objects, tokens
+from app.gps import alerts, objects, tokens
 from app.gps.client import GpsError, WialonClient
-from app.models import GpsSource, Vehicle, VehicleDay, VehicleIdle, VehicleLink, WorkSchedule
+from app.models import GpsSource, Vehicle, VehicleDay, VehicleDayTrack, VehicleIdle, VehicleLink, WorkSchedule
 from app.services.gps import cov_settings
 
 log = logging.getLogger("gps_worker.texnika")
@@ -236,24 +237,74 @@ def bands_from_track(msgs, t0, t1, limit=65, gap=120):
     return out
 
 
-def speed_events(msgs, t0, t1, limit=65, gap=120) -> list[list[int]]:
-    """Har bir tezlik buzilishi: [boshlanish epoch, eng katta tezlik] — bands_from_track bilan aynan bir xil bo'laklash
-    (Texnika KPI «qaysi texnika, qaysi vaqtda»)."""
-    out, peak, start, last_t = [], None, None, None
-    for t, _x, _y, v in msgs:
+def speed_events(msgs, t0, t1, limit=65, gap=120) -> list[list]:
+    """Har bir tezlik buzilishi: [boshlanish epoch, eng katta tezlik, o'sha lahza epoch, lat, lng] — bands_from_track bilan
+    aynan bir xil bo'laklash. Nuqta — eng katta tezlik qayd etilgan joy (xaritada shu ko'rsatiladi)."""
+    out, peak, start, last_t = [], None, None, None  # peak = (tezlik, t, lat, lng)
+
+    def close():
+        if peak is not None:
+            out.append([int(start), int(round(peak[0])), int(peak[1]), round(peak[2], 6), round(peak[3], 6)])
+
+    for t, x, y, v in msgs:
         if t < t0 or t > t1:
             continue
         if v > limit and (peak is None or last_t is None or t - last_t <= gap):
             if peak is None:
                 start = t
-            peak = max(peak or 0, v)
+            if peak is None or v > peak[0]:
+                peak = (v, t, y, x)
         else:
-            if peak is not None:
-                out.append([int(start), int(round(peak))])
-            peak, start = (v, t) if v > limit else (None, None)
+            close()
+            peak, start = ((v, t, y, x), t) if v > limit else (None, None)
         last_t = t
-    if peak is not None:
-        out.append([int(start), int(round(peak))])
+    close()
+    return out
+
+
+TRIP_JOIN_S = 900  # poligon bo'laklari orasida mahallaga kirmagan ≤15 daq — bitta qatnov
+
+
+def trips_of(segs: list, t0: int | None = None) -> list[list[int]]:
+    """Holat oraliqlari ([a, b, in|pol|out|no]) → poligon reyslari [yo'lga chiqqan, poligonga kirgan, poligondan chiqqan, poligonda s].
+    Yo'lga chiqqan — biriktirilgan mahalladan oxirgi chiqqan vaqt; mahallaga kirmagan bo'lsa — oldingi poligondan chiqqan yoki
+    smena boshi (t0). Mahallaga kirmay turib keyingi poligon bo'lagi ≤ TRIP_JOIN_S — o'sha reys (GPS uzilishi)."""
+    trips: list[list[int]] = []
+    start, inside_since_trip = t0, True
+    for a, b, s in segs:
+        if s == "in":
+            start, inside_since_trip = b, True
+        elif s == "pol":
+            if trips and not inside_since_trip and a - trips[-1][2] <= TRIP_JOIN_S:
+                trips[-1][2] = b
+                trips[-1][3] += b - a
+            else:
+                trips.append([start if start is not None else a, a, b, b - a])
+            start, inside_since_trip = b, False
+    return trips
+
+
+def pack_track(msgs, t0: int, t1: int) -> tuple[int, bytes]:
+    """Smena izi: (nuqtalar soni, siqilgan farqlar). Turgan joyidagi takror nuqtalar (≤3 km/soat, 15 m ichida) tashlanadi."""
+    pts, last = [], None
+    inside = [m for m in msgs if t0 <= m[0] <= t1]
+    for i, m in enumerate(inside):
+        if last is None or i == len(inside) - 1 or m[3] > STOP_KMH or hav(last, m) > 15:
+            pts.append((int(m[0]), round(m[2] * 1e5), round(m[1] * 1e5), round(m[3])))
+            last = m
+    prev, rows = (0, 0, 0), []
+    for t, la, lo, v in pts:
+        rows.append([t - prev[0], la - prev[1], lo - prev[2], v])
+        prev = (t, la, lo)
+    return len(pts), zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 9)
+
+
+def unpack_track(data: bytes) -> list[tuple[int, float, float, int]]:
+    """[(epoch, lat, lng, km/soat)]"""
+    out, t, la, lo = [], 0, 0, 0
+    for dt, dla, dlo, v in json.loads(zlib.decompress(data)):
+        t, la, lo = t + dt, la + dla, lo + dlo
+        out.append((t, la / 1e5, lo / 1e5, v))
     return out
 
 
@@ -394,12 +445,41 @@ def _templates(resources: list[dict], src: GpsSource) -> tuple[tuple[int, int] |
     return find("texnika"), find("tezlik")
 
 
+class Trace:
+    """GPS izidan olinadigan tafsilotlar (xaritada ko'rsatiladi): buzilish nuqtalari, poligon reyslari, smenaning aniq izi."""
+
+    def __init__(self, borders: dict[int, tuple], poligon: list[tuple], limit: float, gap: int):
+        self.borders, self.poligon, self.limit, self.gap = borders, poligon, limit, gap
+
+    @classmethod
+    async def load(cls, db: AsyncSession, district_id: int, st: dict) -> "Trace":
+        from app.gps import coverage
+        pol = await coverage.poligon_areas(db, district_id)
+        ms = await coverage.structure(db, district_id) if pol else {}
+        return cls({i: m["chegara"] for i, m in ms.items() if m["chegara"]}, pol, float(st["tex_speed_limit"]), int(st["gap_s"]))
+
+    async def apply(self, db: AsyncSession, vehicle_id: int, day: date, msgs, t0: int, t1: int, mahalla_ids: list[int], vals: dict) -> None:
+        vals["tezlik_list"] = speed_events(msgs, t0, t1, self.limit)
+        if self.poligon:  # admin poligon geozonasini tanlagan
+            inside = [m for m in msgs if t0 <= m[0] <= t1]
+            segs = alerts.segments(inside, [self.borders[i] for i in mahalla_ids if i in self.borders], t0, t1, self.gap, self.poligon)
+            vals["reyslar"] = trips_of(segs, t0)
+        n, data = pack_track(msgs, t0, t1)
+        row = await db.get(VehicleDayTrack, (vehicle_id, day))
+        if row is None:
+            db.add(VehicleDayTrack(vehicle_id=vehicle_id, day=day, n=n, data=data))
+        else:
+            row.n, row.data = n, data
+        vals["iz"] = 1
+
+
 class Runner:
     """Har soatlik texnika hisobi. O'z SmartGPS sessiyasi (app.gps.live.LivePoller)."""
 
     def __init__(self, poller):
         self.poller = poller
         self.ran: dict[tuple[int, date], int] = {}  # (tuman, kun) → oxirgi hisob soati (-1 — yakunlangan)
+        self.traced: set[tuple[int, date, bool]] = set()  # izi to'ldirilgan (yoki urinib ko'rilgan) o'tgan kunlar
         self.tried: set[tuple[int, date]] = set()  # G2: avtomatik to'ldirishda olingan o'tgan kunlar
 
     async def run_day(self, db: AsyncSession, district_id: int, day: date, now: datetime | None = None) -> dict:
@@ -426,6 +506,7 @@ class Runner:
         idle = {r.vehicle_id: r for r in (await db.execute(select(VehicleIdle).where(
             VehicleIdle.vehicle_id.in_([v.id for v in vehicles] or [-1])))).scalars()}
         tpl_cache: dict[int, tuple] = {}
+        trace: Trace | None = None
         d0 = day_start(day)
         stats = {"vehicles": 0, "went": 0, "errors": 0}
         for v in vehicles:
@@ -456,8 +537,9 @@ class Runner:
                         if vals and "tezlik_oraliq" not in vals:
                             vals["tezlik_oraliq"] = bands_from_track(msgs, sh[0], sh[1], float(st["tex_speed_limit"]))
                             vals["tezlik_manba"] = "iz"
-                        if vals:
-                            vals["tezlik_list"] = speed_events(msgs, sh[0], sh[1], float(st["tex_speed_limit"]))
+                        if trace is None:
+                            trace = await Trace.load(db, district_id, st)
+                        await trace.apply(db, v.id, day, msgs, sh[0], sh[1], sched[v.id].mahalla_ids if v.id in sched else [], vals)
                         segs = timeline(msgs, sh[0], sh[1], int(st["gap_s"]))
                     km = vals.get("probeg")
                     row.went = bool(sh) and (km is None or km >= min_km)
@@ -485,6 +567,42 @@ class Runner:
         await db.commit()
         stats["final"] = final
         return stats
+
+    async def trace_day(self, db: AsyncSession, district_id: int, day: date) -> int:
+        """Avval hisoblangan kunga faqat iz tafsilotlarini qo'shadi (SmartGPS hisobotlari qayta bajarilmaydi, jami raqamlar va
+        smena o'zgarmaydi). GPS tarixi yo'q bo'lsa — `iz: 0` (qayta urinilmaydi). Qaytaradi: to'ldirilgan mashinalar."""
+        st = await cov_settings.get(db)
+        trace = await Trace.load(db, district_id, st)
+        rows = list((await db.execute(select(VehicleDay).where(VehicleDay.district_id == district_id, VehicleDay.day == day,
+                                                                  *no_trace(bool(trace.poligon))))).scalars())
+        sched = {r.vehicle_id: r for r in (await db.execute(select(WorkSchedule).where(
+            WorkSchedule.district_id == district_id, WorkSchedule.day == day))).scalars()}
+        sources = {s.id: s for s in (await db.execute(select(GpsSource).where(GpsSource.district_id == district_id,
+                                                                              GpsSource.is_active.is_(True)))).scalars() if tokens.candidates(s)}
+        links = {lk.vehicle_id: lk for lk in (await db.execute(select(VehicleLink).where(
+            VehicleLink.vehicle_id.in_([r.vehicle_id for r in rows] or [-1]), VehicleLink.source_id.in_(list(sources) or [-1]),
+            VehicleLink.has_gps.is_(True)))).scalars()}
+        n = 0
+        for r in rows:
+            lk = links.get(r.vehicle_id)
+            if lk is None:
+                continue
+            t0, t1 = (int(x.replace(tzinfo=timezone.utc).timestamp()) for x in (r.shift_start, r.shift_end))
+            try:
+                msgs = await (await self.poller._client(db, sources[lk.source_id])).messages(lk.ext_unit_id, t0, t1)
+            except GpsError as e:
+                await self.poller._drop(lk.source_id)
+                log.warning("iz %s %s mashina %s: %s", district_id, day, r.vehicle_id, e)
+                continue
+            vals = json.loads(r.report or "{}")
+            if msgs:
+                await trace.apply(db, r.vehicle_id, day, msgs, t0, t1, sched[r.vehicle_id].mahalla_ids if r.vehicle_id in sched else [], vals)
+                n += 1
+            else:
+                vals["iz"] = 0
+            r.report = json.dumps(vals, separators=(",", ":"))
+        await db.commit()
+        return n
 
     async def _idle(self, db, c: WialonClient, uid: int, vehicle_id: int, idle: dict, day: date, now_ts: int, min_km: float):
         """Oxirgi harakat sanasi bir marta GPS tarixidan topiladi; keyin har kuni yuritiladi (yurgan kun — run_day'da)."""
@@ -515,6 +633,27 @@ async def _stale_day(sessionmaker: async_sessionmaker, district_id: int, today: 
             VehicleDay.district_id == district_id, VehicleDay.day >= today.replace(day=1), VehicleDay.day < today,
             VehicleDay.went.is_(True), VehicleDay.has_gps.is_(True)).order_by(VehicleDay.day))).all()
     return next((d for d, rep in rows if '"tezlik_oraliq"' not in (rep or "")), None)
+
+
+# Izi hali yozilmagan ishlagan kun (3-bosqichdan oldin hisoblangan)
+def no_trace(poligon: bool) -> tuple:
+    """Poligon geozonasi keyinroq tanlangan bo'lsa — reyslari ajratilmagan kunlar ham (GPS tarixi bor bo'lganlari)."""
+    gap = VehicleDay.report.not_like('%"iz":%')
+    if poligon:
+        gap = or_(gap, and_(VehicleDay.report.like('%"iz":1%'), VehicleDay.report.not_like('%"reyslar":%')))
+    return (VehicleDay.went.is_(True), VehicleDay.has_gps.is_(True), VehicleDay.shift_start.is_not(None), VehicleDay.shift_end.is_not(None), gap)
+
+
+async def _untraced_day(sessionmaker: async_sessionmaker, district_id: int, today: date, traced: set) -> tuple[date, bool] | None:
+    """Izsiz o'tgan kunlardan eng yangisi (oxirgi CATCHUP_DAYS kun) — bir aylanishda bittadan to'ldiriladi."""
+    from app.gps import coverage
+    async with sessionmaker() as db:
+        pol = bool(await coverage.poligon_areas(db, district_id))
+        skip = [d for did, d, p in traced if did == district_id and p == pol]
+        d = (await db.execute(select(func.max(VehicleDay.day)).where(
+            VehicleDay.district_id == district_id, VehicleDay.day >= today - timedelta(days=CATCHUP_DAYS), VehicleDay.day < today,
+            VehicleDay.day.not_in(skip), *no_trace(pol)))).scalar()
+    return (d, pol) if d else None
 
 
 CATCHUP_DAYS = 45  # G2: texnika grafikdan mustaqil — shu kun orqagacha hisoblanmagan kunlar avtomatik to'ldiriladi
@@ -573,6 +712,15 @@ async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime |
         if not jobs and (miss := await _missing_day(sessionmaker, did, today, runner.tried)) is not None:
             runner.tried.add((did, miss))  # mashinasi yo'q / xato kun qayta-qayta olinmasin
             jobs.append((miss, -1))
+        if not jobs and (old := await _untraced_day(sessionmaker, did, today, runner.traced)) is not None:
+            old, pol = old
+            runner.traced.add((did, old, pol))
+            async with sessionmaker() as db:
+                try:
+                    log.info("iz: tuman %s, %s — %s mashina", did, old, await runner.trace_day(db, did, old))
+                except Exception as e:  # noqa: BLE001
+                    log.warning("iz %s %s: %s", did, old, e)
+                    await db.rollback()
         for day, mark in jobs:
             async with sessionmaker() as db:
                 try:

@@ -5,6 +5,8 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
 
+/** Nuqta: yozuvi faqat ustiga kelganda (hover) chiqadi */
+export type TrackDot = { lat: number; lng: number; color: string; label: string };
 export type TrackLine = { points: [number, number][]; color: string; label?: string };
 
 function Fit({ pts, k }: { pts: [number, number][]; k: string }) {
@@ -16,9 +18,9 @@ function Fit({ pts, k }: { pts: [number, number][]; k: string }) {
   return null;
 }
 
-export default function TrackMap({ lines, height = 360 }: { lines: TrackLine[]; height?: number }) {
-  const pts = lines.flatMap((l) => l.points);
-  const k = lines.map((l) => `${l.label}:${l.points.length}:${l.points[0]?.join(",")}`).join("|");
+export default function TrackMap({ lines, dots = [], height = 360 }: { lines: TrackLine[]; dots?: TrackDot[]; height?: number }) {
+  const pts = [...lines.flatMap((l) => l.points), ...dots.map((d) => [d.lat, d.lng] as [number, number])];
+  const k = lines.map((l) => `${l.label}:${l.points.length}:${l.points[0]?.join(",")}`).join("|") + dots.map((d) => `${d.lat},${d.lng}`).join("|");
   return (
     <MapContainer center={pts[0] ?? [41.3, 64.5]} zoom={13} style={{ height, width: "100%", borderRadius: 8 }} scrollWheelZoom>
       <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" maxZoom={19} />
@@ -28,6 +30,8 @@ export default function TrackMap({ lines, height = 360 }: { lines: TrackLine[]; 
         pathOptions={{ color: "#fff", weight: 2, fillColor: l.color, fillOpacity: 1 }}>
         <Tooltip permanent direction="top" offset={[0, -6]}>{l.label}</Tooltip>
       </CircleMarker>)}
+      {dots.map((d, i) => <CircleMarker key={`d${i}-${d.lat}-${d.lng}`} center={[d.lat, d.lng]} radius={9}
+        pathOptions={{ color: "#fff", weight: 3, fillColor: d.color, fillOpacity: 1 }}><Tooltip direction="top" offset={[0, -8]}>{d.label}</Tooltip></CircleMarker>)}
     </MapContainer>
   );
 }

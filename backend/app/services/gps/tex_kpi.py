@@ -12,13 +12,12 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import not_found
-from app.gps.texnika import band_of
-from app.models import CoverageDay, CoverageVehicle, Mahalla, User, UserDistrict, Vehicle, VehicleDay, VehicleTrack, WorkSchedule
+from app.gps.texnika import band_of, trips_of, unpack_track
+from app.models import CoverageDay, CoverageVehicle, Mahalla, User, UserDistrict, Vehicle, VehicleDay, VehicleDayTrack, VehicleTrack, WorkSchedule
 from app.models.enums import Role
 
 LONG_IDLE = 30  # kun — «uzoq vaqtdan beri turib qolgan»
 TZ = timezone(timedelta(hours=5))  # Toshkent
-TRIP_JOIN_S = 900  # poligon bo'laklari orasida mahallaga kirmagan ≤15 daq — bitta qatnov
 
 
 def _hm(t: int | float) -> str:
@@ -57,8 +56,8 @@ async def _drivers(db: AsyncSession, district_id: int, d0: date, d1: date) -> di
 
 
 def _events(vid: int, plate: str, day: date, v: dict, drv: dict | None, with_day: bool) -> list[dict]:
-    return [{"vehicle_id": vid, "plate": plate, "day": day.isoformat(), "t": (day.strftime("%d.%m ") if with_day else "") + _hm(t),
-             "v": sp, "band": band_of(sp), "driver": drv} for t, sp in (v.get("tezlik_list") or [])]
+    return [{"vehicle_id": vid, "plate": plate, "day": day.isoformat(), "t": (day.strftime("%d.%m ") if with_day else "") + _hm(e[2] if len(e) > 2 else e[0]),
+             "v": e[1], "band": band_of(e[1]), "driver": drv} for e in (v.get("tezlik_list") or [])]
 
 
 def _no_times(v: dict) -> bool:
@@ -157,39 +156,26 @@ async def period_kpi(db: AsyncSession, district_id: int, d0: date, d1: date) -> 
             "nogps": sum(1 for v in fleet if v.no_gps), "dispatchers": day["dispatchers"]}
 
 
-def trips_of(segs: list) -> list[list[int]]:
-    """Qamrov holati oraliqlari ([t0, t1, in|pol|out|no]) → poligon qatnovlari [mahalladan chiqqan, poligondan chiqqan].
-    Mahallaga kirmay turib keyingi poligon bo'lagi ≤ TRIP_JOIN_S — o'sha qatnov (GPS uzilishi)."""
-    trips: list[list[int]] = []
-    start, inside_since_trip = None, True
-    for a, b, s in segs:
-        if s == "in":
-            start, inside_since_trip = b, True
-        elif s == "pol":
-            if trips and not inside_since_trip and a - trips[-1][1] <= TRIP_JOIN_S:
-                trips[-1][1] = b
-            else:
-                trips.append([start if start is not None else a, b])
-            start, inside_since_trip = b, False
-    return trips
-
-
 async def poligon_trips(db: AsyncSession, district_id: int, vehicle_id: int, day: date) -> dict:
     v = await db.get(Vehicle, vehicle_id)
     if not v or v.district_id != district_id:
         raise not_found("vehicle")
-    cv = (await db.execute(select(CoverageVehicle).where(CoverageVehicle.district_id == district_id, CoverageVehicle.day == day,
-                                                         CoverageVehicle.vehicle_id == vehicle_id))).scalar_one_or_none()
     vd = (await db.execute(select(VehicleDay).where(VehicleDay.vehicle_id == vehicle_id, VehicleDay.day == day))).scalar_one_or_none()
-    trips = trips_of(json.loads(cv.segments or "[]") if cv else [])
-    pts = []
-    if trips:
-        t0 = datetime.fromtimestamp(trips[0][0], timezone.utc).replace(tzinfo=None)
-        t1 = datetime.fromtimestamp(trips[-1][1], timezone.utc).replace(tzinfo=None)
-        pts = (await db.execute(select(VehicleTrack.at, VehicleTrack.lat, VehicleTrack.lng).where(
-            VehicleTrack.vehicle_id == vehicle_id, VehicleTrack.at >= t0, VehicleTrack.at <= t1).order_by(VehicleTrack.at))).all()
-    ep = lambda at: at.replace(tzinfo=timezone.utc).timestamp()  # noqa: E731
-    out = [{"n": i, "from": _hm(a), "to": _hm(b), "points": [[p.lat, p.lng] for p in pts if a <= ep(p.at) <= b]}
-           for i, (a, b) in enumerate(trips, 1)]
-    return {"vehicle_id": v.id, "plate": v.plate, "day": day.isoformat(),
-            "report_n": int(round(_vals(vd).get("poligon") or 0)) if vd else 0, "trips": out}
+    vals = _vals(vd) if vd else {}
+    trips = vals.get("reyslar")
+    if trips is None:  # iz tafsiloti hali yo'q — qamrov holatlaridan
+        cv = (await db.execute(select(CoverageVehicle).where(CoverageVehicle.district_id == district_id, CoverageVehicle.day == day,
+                                                             CoverageVehicle.vehicle_id == vehicle_id))).scalar_one_or_none()
+        trips = trips_of(json.loads(cv.segments or "[]") if cv else [])
+    pts: list[tuple[float, float, float]] = []
+    tr = await db.get(VehicleDayTrack, (vehicle_id, day)) if trips else None
+    if tr is not None:
+        pts = [(t, la, lo) for t, la, lo, _ in unpack_track(tr.data)]
+    elif trips:
+        t0, t1 = (datetime.fromtimestamp(t, timezone.utc).replace(tzinfo=None) for t in (trips[0][0], trips[-1][2]))
+        pts = [(p.at.replace(tzinfo=timezone.utc).timestamp(), p.lat, p.lng) for p in (await db.execute(
+            select(VehicleTrack.at, VehicleTrack.lat, VehicleTrack.lng).where(VehicleTrack.vehicle_id == vehicle_id, VehicleTrack.at >= t0,
+                                                                              VehicleTrack.at <= t1).order_by(VehicleTrack.at))).all()]
+    out = [{"n": i, "from": _hm(x[0]), "to": _hm(x[2]), "points": [[la, lo] for t, la, lo in pts if x[0] <= t <= x[2]]}
+           for i, x in enumerate(trips, 1)]
+    return {"vehicle_id": v.id, "plate": v.plate, "day": day.isoformat(), "report_n": int(round(vals.get("poligon") or 0)), "trips": out}

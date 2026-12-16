@@ -1,8 +1,8 @@
 """Barcha modellar shu yerdan import qilinadi (Alembic autogenerate ham shuni ishlatadi)."""
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Enum as SAEnum, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, false as sa_false, true as sa_true
-from sqlalchemy.dialects.mysql import MEDIUMTEXT
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Enum as SAEnum, Float, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, false as sa_false, true as sa_true
+from sqlalchemy.dialects.mysql import MEDIUMBLOB, MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, utcnow
@@ -986,7 +986,8 @@ class GpsVisitDay(Base):
 class VehicleDay(Base):
     """Texnika kunlik hisoboti (PR-F): mashina × kun — smena (o'z ish oralig'i), SmartGPS motochas va tezlik shablonlari
     qiymatlari (report JSON: boshi, oxiri, umumiy, turish, motor, harakat, xolostoy, gaz, poligon, probeg, yoqilgi,
-    toxtash_soni, toxtash_vaqt, tezlik_soni, maxv), smena chizig'i (timeline JSON [[t0, t1, "mv"|"st"]])."""
+    toxtash_soni, toxtash_vaqt, tezlik_soni, maxv; GPS izidan: tezlik_list [[boshi, tezlik, t, lat, lng]], reyslar [[chiqqan,
+    poligonga kirgan, chiqqan, poligonda s]], iz 1/0), smena chizig'i (timeline JSON [[t0, t1, "mv"|"st"]])."""
     __tablename__ = "vehicle_days"
     __table_args__ = (UniqueConstraint("day", "vehicle_id", name="uq_vehicle_days_day_vehicle"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -1003,6 +1004,16 @@ class VehicleDay(Base):
     error: Mapped[str | None] = mapped_column(String(300))
     computed_at: Mapped[datetime] = mapped_column(DateTime)
     final: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+
+
+class VehicleDayTrack(Base):
+    """Mashinaning bir kunlik aniq izi (smena ichidagi SmartGPS xabarlari) — zlib + JSON farqlar (app/gps/texnika.pack_track).
+    Jonli iz (vehicle_tracks, daqiqada bitta nuqta) kabi 6 oy saqlanadi; jami ko'rsatkichlar vehicle_days'da qoladi."""
+    __tablename__ = "vehicle_day_tracks"
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True, index=True)
+    n: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"))
 
 
 class VehicleIdle(Base):

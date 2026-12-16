@@ -17,7 +17,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
-from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, svodka, tex_kpi, texnika_view, today_view,
+from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, svodka, tex_detail, tex_kpi, texnika_view, today_view,
                               recalc, repairs, vehicles_view, visits_view, waybills)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -117,6 +117,30 @@ async def book_tex_kpi(district_id: int, day: date | None = None, period: str = 
         return await tex_kpi.day_kpi(db, district_id, day)
     w = st.window(period, d_from, d_to, utcnow())
     return await tex_kpi.period_kpi(db, district_id, w.d0, w.d1)
+
+
+@router.get("/book/{district_id}/tex/detail")
+async def book_tex_detail(district_id: int, kind: str = Query(..., pattern="^(speed|poligon|km)$"), day: date | None = None, period: str = PERIOD,
+                          d_from: date | None = Query(None, alias="from"), d_to: date | None = Query(None, alias="to"),
+                          vehicle_id: int | None = None, band: int | None = Query(None, ge=0, le=2), user: User = Book, db: AsyncSession = DB) -> dict:
+    """Jadvaldagi son bosilganda: tezlik buzilishlari (nuqtasi bilan), poligon reyslari yoki kunlik masofalar."""
+    from app.db.base import utcnow
+    from app.services import stats_topics as st
+    book.check_district(user, district_id)
+    if day:
+        d0, d1 = day, day + timedelta(days=1)
+    else:
+        w = st.window(period, d_from, d_to, utcnow())
+        d0, d1 = w.d0, w.d1
+    return await tex_detail.detail(db, district_id, kind, d0, d1, vehicle_id, band)
+
+
+@router.get("/book/{district_id}/tex/{vehicle_id}/track")
+async def book_tex_track(district_id: int, vehicle_id: int, day: date, t0: int | None = None, t1: int | None = None,
+                         user: User = Book, db: AsyncSession = DB) -> dict:
+    """Mashinaning kunlik aniq izi; t0–t1 (epoch) — bitta reys."""
+    book.check_district(user, district_id)
+    return await tex_detail.track(db, district_id, vehicle_id, day, t0, t1)
 
 
 @router.get("/book/{district_id}/tex/{vehicle_id}/poligon")
