@@ -10,6 +10,7 @@ import { toast } from "@/lib/alerts";
 import type { GpsImportReport, GpsImportSummary } from "@/types";
 import type { RefData } from "./AdminHome";
 import { GpsSourcesPanel } from "./GpsSourcesPanel";
+import { ArchiveCard } from "./ArchiveCard";
 import { CoverageSettingsCard } from "./CoverageSettingsCard";
 
 const MAX_MB = 10;
@@ -72,6 +73,7 @@ export function GeozonesTab({ districts }: RefData) {
     <Stack spacing={2} id="geozones">
       <GpsSourcesPanel districts={districts} />
       <CoverageSettingsCard />
+      <ArchiveCard />
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>{t("gz_summary")}</Typography>
         <Box sx={{ mb: 1 }}>{gz.search}</Box>

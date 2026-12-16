@@ -4,7 +4,7 @@
 
 Qo'llab-quvvatlaydi: login.html (token bilan redirect_uri'ga qaytaradi), token/login, token/list, core/search_items
 (avl_resource zl/zg/rep bilan, avl_unit — 0x400 flagi bilan oxirgi pozitsiya, avl_unit_group), resource/get_zone_data, report/get_report_data,
-messages/load_interval (+unload), report/exec_report (+select_result_rows, cleanup_result), core/search_item,
+messages/load_interval (+unload; loadCount), report/exec_report (+select_result_rows, cleanup_result), core/search_item,
 core/logout.
 Har qanday boshqa svc — xato 5. Pozitsiya: STATE["pos"]da berilgan bo'lsa — o'sha; aks holda mashina «Test MFY-1» chegarasi
 bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun) — faqat sun'iy ish kunida (07:00–15:00, tushlik 12:00–12:30),
@@ -134,8 +134,9 @@ def _messages(uid: int, t0: int, t1: int) -> list[dict]:
     if not STATE["synthetic_messages"] or uid not in STATE["units"]:
         return []
     now = int(time.time())
-    t0, t1 = max(t0, now - 86400), min(t1, now)
-    return [{"t": t, "pos": {k: p[k] for k in ("x", "y", "s", "c")}} for t in range(t0 - t0 % 30, t1 + 1, 30)
+    # bitta kunlik so'rov (GPS arxivi) — 40 kun orqagacha; uzunroq oraliqlar — oxirgi sutka (hisoblar tez bo'lsin)
+    t0, t1 = max(t0, now - (40 * 86400 if t1 - t0 <= 86400 else 86400)), min(t1, now)
+    return [{"t": t, "pos": {k: p[k] for k in ("x", "y", "s", "c")}, "p": {"pwr_ext": 27.6 if p["s"] else 25.1, "io_239": int(p["s"] > 0)}} for t in range(t0 - t0 % 30, t1 + 1, 30)
             if t >= t0 for p in [_pos_at(uid, t)]][:5000]
 
 
@@ -178,7 +179,8 @@ async def ajax(request: Request):
         return JSONResponse({"items": items, "totalItemsCount": len(items)})
     if svc == "messages/load_interval":
         msgs = _messages(int(params.get("itemId") or 0), int(params.get("timeFrom") or 0), int(params.get("timeTo") or 0))
-        return JSONResponse({"count": len(msgs), "messages": msgs})
+        msgs = msgs[:int(params.get("loadCount") or 0)]
+        return JSONResponse({"count": len(msgs) + STATE.get("cut", 0), "messages": msgs})
     if svc == "messages/unload":
         return JSONResponse({})
     if svc == "report/exec_report":

@@ -12,7 +12,8 @@ MFY qamrovi (PR-E, alohida aylanish, o'z sessiyasi bilan): har 5 daqiqada jadval
 xabarlari → coverage_days / coverage_vehicles (app/gps/coverage.py), keyin ogohlantirishlar (app/gps/alerts.py;
 «GPS signali yo'q» — jonli aylanishdan keyin har daqiqada).
 Texnika hisoboti (PR-F, alohida aylanish): soatda bir marta smena va SmartGPS shablonlari → vehicle_days (app/gps/texnika.py).
-МСП/konteyner tashriflari (H3, alohida aylanish): har 30 daqiqada SmartGPS tashrif shablonlari → gps_visits (app/gps/visits.py)."""
+МСП/konteyner tashriflari (H3, alohida aylanish): har 30 daqiqada SmartGPS tashrif shablonlari → gps_visits (app/gps/visits.py).
+GPS arxivi (A bosqich, alohida aylanish): kechasi yakunlangan kunning xom xabarlari → S3 (app/gps/archive.py); standart — o'chiq."""
 import asyncio
 import logging
 import signal
@@ -23,7 +24,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core import secretbox
 from app.core.config import get_settings
 from app.db.base import utcnow
-from app.gps import alerts, coverage, live, texnika, tokens, visits
+from app.gps import alerts, archive, coverage, live, texnika, tokens, visits
 from app.gps.sync import due, sync_source
 from app.models import AppSetting, GpsSource
 
@@ -189,6 +190,30 @@ async def recalc_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> 
             await r.poller.close()
 
 
+async def archive_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
+    """GPS arxivi: faqat admin yoqqanda va tungi oraliqda. Xatosi boshqa aylanishlarga ta'sir qilmaydi."""
+    from app.services.storage import MinioStorage
+    runner = None
+    try:
+        while not stop.is_set():
+            n = 0
+            try:
+                if runner is None:
+                    runner = archive.Runner(live.LivePoller(), MinioStorage(get_settings()))
+                n = await runner.tick(sessionmaker, stop=stop)
+                if n:
+                    log.info("arxiv: %s mashina-kun olindi", n)
+            except Exception:
+                log.exception("arxiv aylanishi xatosi")
+            try:
+                await asyncio.wait_for(stop.wait(), 1 if n else 60)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        if runner is not None:
+            await runner.poller.close()
+
+
 async def visits_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
     """МСП/konteyner tashriflari (H3): har 5 daqiqada tekshiradi, SmartGPS'dan esa har 30 daqiqada (agent msp_qamrov.py)."""
     runner = visits.Runner(live.LivePoller())
@@ -237,6 +262,7 @@ async def main() -> None:
     tex_task = asyncio.create_task(texnika_loop(SessionLocal, stop))
     vis_task = asyncio.create_task(visits_loop(SessionLocal, stop))
     rec_task = asyncio.create_task(recalc_loop(SessionLocal, stop))
+    arc_task = asyncio.create_task(archive_loop(SessionLocal, stop))
     while not stop.is_set():
         try:
             await tick(SessionLocal)
@@ -246,7 +272,7 @@ async def main() -> None:
             await asyncio.wait_for(stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
-    await asyncio.gather(live_task, cov_task, tex_task, vis_task, rec_task, return_exceptions=True)
+    await asyncio.gather(live_task, cov_task, tex_task, vis_task, rec_task, arc_task, return_exceptions=True)
     # Baza ulanishlari sikl yopilishidan OLDIN yopiladi — aks holda to'xtashda «Event loop is closed» traceback chiqadi
     from app.db.session import engine
     await engine.dispose()

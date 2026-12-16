@@ -481,6 +481,8 @@ class Runner:
         self.ran: dict[tuple[int, date], int] = {}  # (tuman, kun) → oxirgi hisob soati (-1 — yakunlangan)
         self.year_from: str | None = None  # yillik hisob shu boshlanish oyi bilan to'liq yig'ilgan
         self.traced: set[tuple[int, date, bool]] = set()  # izi to'ldirilgan (yoki urinib ko'rilgan) o'tgan kunlar
+        self.trace_errors = 0  # oxirgi trace_day'da SmartGPS javob bermagan mashinalar
+        self.retry: dict[tuple[int, date, bool], tuple[int, datetime]] = {}  # xato kun: (urinishlar, keyingi urinish vaqti)
         self.tried: set[tuple[int, date]] = set()  # G2: avtomatik to'ldirishda olingan o'tgan kunlar
 
     async def run_day(self, db: AsyncSession, district_id: int, day: date, now: datetime | None = None) -> dict:
@@ -585,7 +587,7 @@ class Runner:
         links = {lk.vehicle_id: lk for lk in (await db.execute(select(VehicleLink).where(
             VehicleLink.vehicle_id.in_([r.vehicle_id for r in rows] or [-1]), VehicleLink.source_id.in_(list(sources) or [-1]),
             VehicleLink.has_gps.is_(True)))).scalars()}
-        n = 0
+        n = self.trace_errors = 0
         for r in rows:
             lk = links.get(r.vehicle_id)
             if lk is None:
@@ -596,6 +598,7 @@ class Runner:
             except GpsError as e:
                 await self.poller._drop(lk.source_id)
                 log.warning("iz %s %s mashina %s: %s", district_id, day, r.vehicle_id, e)
+                self.trace_errors += 1
                 continue
             vals = json.loads(r.report or "{}")
             if msgs:
@@ -659,6 +662,7 @@ async def _untraced_day(sessionmaker: async_sessionmaker, district_id: int, toda
     return (d, pol) if d else None
 
 
+TRACE_TRIES, TRACE_RETRY = 6, timedelta(minutes=30)
 CATCHUP_DAYS = 45  # G2: texnika grafikdan mustaqil — shu kun orqagacha hisoblanmagan kunlar avtomatik to'ldiriladi
 
 
@@ -723,15 +727,23 @@ async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime |
         if not jobs and (miss := await _missing_day(sessionmaker, did, today, runner.tried)) is not None:
             runner.tried.add((did, miss))  # mashinasi yo'q / xato kun qayta-qayta olinmasin
             jobs.append((miss, -1))
-        if not jobs and (old := await _untraced_day(sessionmaker, did, today, runner.traced)) is not None:
+        if not jobs and (old := await _untraced_day(sessionmaker, did, today, runner.traced | {
+                k for k, (_, at) in runner.retry.items() if at > now})) is not None:
             old, pol = old
-            runner.traced.add((did, old, pol))
             async with sessionmaker() as db:
                 try:
                     log.info("iz: tuman %s, %s — %s mashina", did, old, await runner.trace_day(db, did, old))
+                    bad = runner.trace_errors > 0
                 except Exception as e:  # noqa: BLE001
                     log.warning("iz %s %s: %s", did, old, e)
                     await db.rollback()
+                    bad = True
+            key = (did, old, pol)
+            tries = runner.retry.pop(key, (0, now))[0] + 1
+            if bad and tries < TRACE_TRIES:  # SmartGPS javob bermadi — keyinroq qayta, navbat esa to'xtamaydi
+                runner.retry[key] = (tries, now + TRACE_RETRY * tries)
+            else:
+                runner.traced.add(key)
         for day, mark in jobs:
             async with sessionmaker() as db:
                 try:

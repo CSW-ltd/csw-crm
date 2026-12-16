@@ -18,7 +18,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, invalid
-from app.models import District, Geozone, GpsSource, Mahalla, MahallaGeozone, User, Vehicle, VehicleLink
+from app.db.base import utcnow
+from app.models import District, Geozone, GeozoneVersion, GpsSource, Mahalla, MahallaGeozone, User, Vehicle, VehicleLink
 from app.services import situation
 from app.services.gps.names import match_unit, mfy_key
 
@@ -116,6 +117,7 @@ def zone_from_wialon(z: dict, resource_id: int) -> Zone | None:
 async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, int], Zone]) -> tuple[dict, dict]:
     """Geozonalarni xesh bo'yicha yangilaydi; ro'yxatda yo'qlari is_active=False. Qaytaradi: (sonlar, {kalit: geozone.id})."""
     existing = {(g.ext_resource_id, g.ext_id): g for g in (await db.execute(select(Geozone).where(Geozone.source_id == source_id))).scalars()}
+    first, fresh = not existing, set()
     n = {"new": 0, "changed": 0, "deactivated": 0}
     for k, z in zones.items():
         g = existing.get(k)
@@ -123,6 +125,7 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
             g = Geozone(source_id=source_id, ext_resource_id=z.res, ext_id=z.ext)
             db.add(g)
             existing[k] = g
+            fresh.add(id(g))
             n["new"] += 1
         elif g.hash == z.hash and g.is_active:
             continue
@@ -136,7 +139,29 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
             g.is_active = False
             n["deactivated"] += 1
     await db.flush()
+    await _versions(db, list(existing.values()), fresh, first)
     return n, {k: g.id for k, g in existing.items() if k in zones}
+
+
+async def _versions(db: AsyncSession, zones: list[Geozone], fresh: set[int], first: bool) -> None:
+    """Geozona versiyalari (GPS arxivi): o'zgargani — eski versiya yopiladi, yangisi ochiladi; yo'qolgani — yopiladi.
+    Versiyalash yoqilguncha bor bo'lganlari (va manbaning birinchi sinxroni) — «base», oxirgi o'zgargan vaqtidan."""
+    now = utcnow()
+    open_ = {v.geozone_id: v for v in (await db.execute(select(GeozoneVersion).join(Geozone, Geozone.id == GeozoneVersion.geozone_id).where(
+        Geozone.source_id.in_({g.source_id for g in zones} or {-1}), GeozoneVersion.valid_to.is_(None)))).scalars()}
+    had = set((await db.execute(select(GeozoneVersion.geozone_id).join(Geozone, Geozone.id == GeozoneVersion.geozone_id).where(
+        Geozone.source_id.in_({g.source_id for g in zones} or {-1})).distinct())).scalars())
+    for g in zones:
+        v = open_.get(g.id)
+        if v is not None and g.is_active and v.hash == g.hash:
+            continue
+        if v is not None:
+            v.valid_to = now
+        if g.is_active:
+            reason = "changed" if g.id in had else "new" if id(g) in fresh and not first else "base"
+            db.add(GeozoneVersion(geozone_id=g.id, valid_from=(g.updated_at or now) if reason == "base" else now, reason=reason, hash=g.hash,
+                                  kind=g.kind, name=g.name, width_m=g.width_m, radius_m=g.radius_m, coords=g.coords))
+    await db.flush()
 
 
 def read_zip(content: bytes) -> Bundle:

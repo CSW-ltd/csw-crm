@@ -73,7 +73,8 @@ export function TexDetailDialog({ district, q, drill, onClose }: { district: num
   const th = (k: string, label: string, num = true) => <XTh num={num}><SortLabel s={pg.s} k={k}>{label}</SortLabel></XTh>;
   const name = kind === "speed" ? `${t("tk_speed")}${band == null ? "" : ` ${BANDS[band]} km/h`}` : t(kind === "poligon" ? "td_pol" : "td_km");
   const found = d?.items.length ?? 0;
-  const note = !d || kind === "km" ? null : !d.poligon_set && !found ? t("td_pol_unset") : d.pending ? t("td_pending", { n: d.pending })
+  const note = !d || kind === "km" ? null : !d.poligon_set && !found ? t("td_pol_unset") : d.pending || d.gone
+    ? [d.pending ? t("td_pending", { n: d.pending }) : "", d.gone ? t("td_gone", { n: d.gone }) : ""].filter(Boolean).join(" · ")
     : found !== Math.round(d.total) ? t("td_diff", { a: Math.round(d.total), b: found }) : null;
 
   return <Dialog open onClose={onClose} fullWidth maxWidth="lg" id="tex-detail">

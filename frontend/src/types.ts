@@ -56,6 +56,13 @@ export interface FleetVehicle extends AdminVehicle {
   last_at: string | null; speed: number | null; in_schedule: boolean; status: FleetStatus;
   passport: number; passport_of: number; firm_id?: number | null; firm?: string | null;  // firma — faqat GPS rahbari va admin
 }
+/** GPS arxivi (admin): S3'ga yig'ilgan SmartGPS ma'lumoti holati */
+export interface ArchiveRow { source_id: number; district_id: number; district: string | null; on: boolean; from: string | null; to: string | null;
+  ok: number; empty: number; error: number; messages: number; bytes: number; updated_at: string | null; last_error: string | null; oldest: string | null; depth_known: boolean;
+  ref_day: string | null; ref: { units: number; imei: number; sim: number; sensors: number; hw: Record<string, number>; zones: number; templates: number } | null }
+export interface ArchiveStatus { settings: { enabled: boolean; districts: number[]; days_back: number; window: string }; max_back: number; rows: ArchiveRow[];
+  halted_until: string | null; halt_error: string | null }
+export interface ZoneChange { id: number; geozone_id: number; name: string | null; kind: string; district: string | null; at: string; action: "new" | "changed" | "gone" }
 /** «Жами» ustunlari (lib/fleet JAMI_COLS) */
 export type YearValues = Record<string, number | null>;
 export interface YearVehicle { id: number; plate: string; model: string | null; gps_name: string | null; is_active: boolean; district_id: number; district: string | null;
@@ -657,7 +664,7 @@ export interface TexDetailItem { vehicle_id: number; plate: string; day: string;
   at?: number; t?: string; v?: number; band?: number; lat?: number | null; lng?: number | null;
   n?: number; from?: number; to?: number; start?: string; enter?: string; left?: string; travel_s?: number; inside_s?: number; km?: number }
 export interface TexDetail { kind: "speed" | "poligon" | "km"; from: string; to: string; total: number; items: TexDetailItem[];
-  /** izi hali to'ldirilmagan mashina-kunlar */ pending: number; poligon_set: boolean }
+  /** izi to'ldirilayotgan mashina-kunlar; gone — SmartGPS tarixida yo'q */ pending: number; gone: number; poligon_set: boolean }
 export interface TexTrack { vehicle_id: number; plate: string; day: string; exact: boolean; points: [number, number, number | null, number][];
   start: string | null; end: string | null }
 export interface TexPoligon { vehicle_id: number; plate: string; day: string; report_n: number; trips: { n: number; from: string; to: string; points: [number, number][] }[] }

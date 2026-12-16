@@ -1468,3 +1468,56 @@ class VehicleMonth(Base):
     data: Mapped[str] = mapped_column(Text)
     last_day: Mapped[date] = mapped_column(Date)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GpsArchiveDay(Base):
+    """GPS arxivi (A bosqich): bitta SmartGPS obyekti × kun — S3'dagi xom xabarlar fayli (kaliti — app/gps/archive.raw_key).
+    status: ok | empty (SmartGPS tarixida yo'q) | error (qayta uriniladi). settled — kechikkan xabarlar uchun 7 kundan keyin qayta tekshirilgan."""
+    __tablename__ = "gps_archive_days"
+    __table_args__ = (UniqueConstraint("source_id", "ext_unit_id", "day", name="uq_gps_archive_days_unit_day"),
+                      Index("ix_gps_archive_days_district_day", "district_id", "day"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("gps_sources.id"))
+    ext_unit_id: Mapped[int] = mapped_column(Integer)
+    day: Mapped[date] = mapped_column(Date)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(10))
+    messages: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    bytes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    has_report: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    settled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    tries: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    error: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GpsArchiveRef(Base):
+    """Ma'lumotnomalar nusxasi (S3): geozonalar, guruhlar, obyektlar (datchik sozlamalari bilan), hisobot shablonlari. Faqat o'zgargan kuni yoziladi."""
+    __tablename__ = "gps_archive_refs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("gps_sources.id"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    key: Mapped[str] = mapped_column(String(200))
+    sha256: Mapped[str] = mapped_column(String(64))
+    bytes: Mapped[int] = mapped_column(Integer)
+    stats: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GeozoneVersion(Base):
+    """Geozona versiyasi: shu shakl [valid_from, valid_to) oralig'ida amal qilgan (UTC; valid_to bo'sh — hozirgi).
+    importer.upsert_zones yozadi — SmartGPS sinxroni ham, ZIP importi ham."""
+    __tablename__ = "geozone_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    geozone_id: Mapped[int] = mapped_column(ForeignKey("geozones.id", ondelete="CASCADE"), index=True)
+    valid_from: Mapped[datetime] = mapped_column(DateTime, index=True)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime)
+    reason: Mapped[str] = mapped_column(String(10))  # base (versiyalash yoqilganda bor edi) | new | changed
+    hash: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(10))
+    name: Mapped[str | None] = mapped_column(String(200))
+    width_m: Mapped[float | None] = mapped_column(Float)
+    radius_m: Mapped[float | None] = mapped_column(Float)
+    coords: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))

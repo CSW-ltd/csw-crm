@@ -33,7 +33,8 @@ async def detail(db: AsyncSession, district_id: int, kind: str, d0: date, d1: da
         q = q.where(VehicleDay.vehicle_id == vehicle_id)
     rows = (await db.execute(q)).all()
     drivers = await tex_kpi._drivers(db, district_id, d0, d1)
-    total, items, pending = 0, [], 0
+    total, items, pending, gone = 0, [], 0, 0
+    fill_from = datetime.now(TZ).date() - timedelta(days=texnika.CATCHUP_DAYS)  # bundan eskisi avtomatik to'ldirilmaydi
     for r, plate in rows:
         v = tex_kpi._vals(r)
         base = {"vehicle_id": r.vehicle_id, "plate": plate, "day": r.day.isoformat(), "driver": drivers.get((r.vehicle_id, r.day))}
@@ -49,7 +50,7 @@ async def detail(db: AsyncSession, district_id: int, kind: str, d0: date, d1: da
             for i, (start, enter, left, inside) in enumerate(trips or [], 1):
                 items.append(base | {"n": i, "from": start, "to": left, "start": clock(start, r.day), "enter": clock(enter, r.day),
                                      "left": clock(left, r.day), "travel_s": enter - start, "inside_s": inside})
-            pending += 1 if n and trips is None else 0
+            miss = bool(n) and trips is None
         else:
             bands = (v.get("tezlik_oraliq") or [0, 0, 0])[:3]
             n = int(round(v.get("tezlik_soni") or 0)) if band is None else bands[band]
@@ -61,10 +62,13 @@ async def detail(db: AsyncSession, district_id: int, kind: str, d0: date, d1: da
                 at = e[2] if len(e) > 4 else e[0]
                 items.append(base | {"at": at, "t": clock(at, r.day), "v": e[1], "band": b,
                                      "lat": e[3] if len(e) > 4 else None, "lng": e[4] if len(e) > 4 else None})
-            pending += 1 if n and (ev is None or any(len(e) < 5 for e in ev)) else 0
+            miss = bool(n) and (ev is None or any(len(e) < 5 for e in ev))
         total += n
+        if miss:  # iz: 0 — SmartGPS tarixida xabar yo'q
+            dead = v.get("iz") == 0 or r.day < fill_from
+            gone, pending = gone + dead, pending + (not dead)
     return {"kind": kind, "from": d0.isoformat(), "to": (d1 - timedelta(days=1)).isoformat(), "total": round(total, 1), "items": items,
-            "pending": pending, "poligon_set": bool(await poligon_areas(db, district_id)) if kind == "poligon" else True}
+            "pending": pending, "gone": gone, "poligon_set": bool(await poligon_areas(db, district_id)) if kind == "poligon" else True}
 
 
 async def track(db: AsyncSession, district_id: int, vehicle_id: int, day: date, t0: int | None = None, t1: int | None = None) -> dict:

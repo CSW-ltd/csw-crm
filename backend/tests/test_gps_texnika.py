@@ -281,7 +281,8 @@ async def test_trace_detail_and_backfill(world, client_factory, sessionmaker):
         await db.execute(update(VehicleDay).where(VehicleDay.vehicle_id == v1).values(report=old))
         await db.execute(delete(VehicleDayTrack))
         await db.commit()
-    assert (await get("detail", kind="poligon"))["pending"] == 1 and (await get(f"{v1}/track"))["exact"] is False
+    x = await get("detail", kind="poligon")
+    assert x["pending"] + x["gone"] == 1 and (await get(f"{v1}/track"))["exact"] is False
     mock_server.STATE["calls"].clear()
     runner.ran = {(a, TUE): 10, (a, MON): -1}
     assert await texnika.tick(sessionmaker, runner, utc(TUE, 10, 40)) == 0
@@ -306,6 +307,8 @@ async def test_trace_detail_and_backfill(world, client_factory, sessionmaker):
     async with sessionmaker() as db:
         rep = json.loads((await db.execute(select(VehicleDay.report).where(VehicleDay.vehicle_id == v1, VehicleDay.day == MON))).scalar_one())
         assert rep["probeg"] == 11.1 and rep["iz"] == 0
-        await purge_tracks(db, utc(date(2026, 12, 1), 0))  # 6 oydan eski izlar o'chadi
+        await purge_tracks(db, utc(date(2027, 3, 1), 0))  # aniq iz 13 oy saqlanadi
+        assert (await db.execute(select(VehicleDayTrack))).first() is not None
+        await purge_tracks(db, utc(date(2027, 5, 1), 0))
         assert (await db.execute(select(VehicleDayTrack))).first() is None
     await runner.poller.close()

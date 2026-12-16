@@ -10,7 +10,7 @@ from app.api.deps import DB, require_perm
 from app.core.errors import invalid
 from app.gps import tokens
 from app.models import User
-from app.services.gps import connections, cov_settings, importer
+from app.services.gps import archive_view, connections, cov_settings, importer
 
 router = APIRouter(prefix="/dispatch", tags=["dispatch"])
 Import = Depends(require_perm("dispatch.import"))
@@ -108,6 +108,35 @@ async def get_cov_settings(user: User = Connect, db: AsyncSession = DB) -> dict:
 @router.put("/coverage-settings")
 async def put_cov_settings(body: CoverageSettingsIn, user: User = Connect, db: AsyncSession = DB) -> dict:
     return await cov_settings.put(db, body.model_dump(exclude_none=True))
+
+
+# --- GPS arxivi (A bosqich): SmartGPS ma'lumoti S3'ga; worker bajaradi, API faqat sozlama va holat ---
+class ArchiveIn(BaseModel):
+    enabled: bool | None = None
+    districts: list[int] | None = Field(default=None, max_length=300)
+    days_back: int | None = None
+    window: str | None = Field(default=None, max_length=20)
+
+
+@router.get("/archive")
+async def archive_status(user: User = Connect, db: AsyncSession = DB) -> dict:
+    return await archive_view.overview(db)
+
+
+@router.put("/archive")
+async def archive_save(body: ArchiveIn, user: User = Connect, db: AsyncSession = DB) -> dict:
+    return await archive_view.save(db, body.model_dump(exclude_none=True))
+
+
+@router.post("/archive/retry")
+async def archive_retry(user: User = Connect, db: AsyncSession = DB) -> dict:
+    return {"n": await archive_view.retry(db)}
+
+
+@router.get("/archive/zone-changes")
+async def archive_zone_changes(district_id: int | None = None, user: User = Connect, db: AsyncSession = DB) -> list[dict]:
+    """Geozonalar tarixi: qo'shilgan, o'zgargan, yo'qolgan (oxirgi 200 ta)."""
+    return await archive_view.zone_changes(db, district_id)
 
 
 @router.post("/sources")

@@ -156,19 +156,36 @@ class WialonClient:
     async def messages(self, unit_id: int, t_from: int, t_to: int) -> list[tuple]:
         """Obyekt xabarlari (pozitsiyali) [(t, x lng, y lat, s km/soat)] vaqt tartibida — agentdagi bilan bir xil so'rov.
         Yuklangan xabarlar sessiyadan darhol tushiriladi (messages/unload — GPS ma'lumoti o'zgarmaydi)."""
-        res = await self.call("messages/load_interval", {"itemId": unit_id, "timeFrom": t_from, "timeTo": t_to,
-                                                         "flags": 1, "flagsMask": 65281, "loadCount": 0xFFFFFFFF})
-        try:
-            await self.call("messages/unload", {}, retries=1)
-        except GpsError:
-            pass
+        res = await self._interval(unit_id, t_from, t_to, 0xFFFFFFFF, flags=1, mask=65281)
         out = []
-        for m in (res or {}).get("messages", []) if isinstance(res, dict) else []:
+        for m in res.get("messages") or []:
             p = m.get("pos")
             if p and p.get("x") and p.get("y") and m.get("t") is not None:
                 out.append((int(m["t"]), float(p["x"]), float(p["y"]), float(p.get("s", 0) or 0)))
         out.sort()
         return out
+
+    async def raw_messages(self, unit_id: int, t_from: int, t_to: int) -> list[dict]:
+        """Arxiv uchun: barcha ma'lumot xabarlari to'liq ko'rinishda (pozitsiyasizlari va datchik parametrlari bilan)."""
+        res = await self._interval(unit_id, t_from, t_to, 0xFFFFFFFF, flags=0, mask=0xFF00)
+        msgs = res.get("messages") or []
+        if int(res.get("count") or 0) > len(msgs):
+            raise GpsError(f"xabarlar to'liq kelmadi: {len(msgs)} / {res['count']}")
+        return msgs
+
+    async def first_message(self, unit_id: int, t_from: int, t_to: int) -> int | None:
+        """Oraliqdagi birinchi xabar vaqti (tarix chuqurligini o'lchash) — bitta xabar yuklanadi."""
+        msgs = (await self._interval(unit_id, t_from, t_to, 1, flags=0, mask=0xFF00)).get("messages") or []
+        return int(msgs[0]["t"]) if msgs else None
+
+    async def _interval(self, unit_id: int, t_from: int, t_to: int, count: int, *, flags: int, mask: int) -> dict:
+        res = await self.call("messages/load_interval", {"itemId": unit_id, "timeFrom": t_from, "timeTo": t_to,
+                                                         "flags": flags, "flagsMask": mask, "loadCount": count})
+        try:
+            await self.call("messages/unload", {}, retries=1)
+        except GpsError:
+            pass
+        return res if isinstance(res, dict) else {}
 
     async def zone_data(self, resource_id: int, ids: list[int]) -> list[dict]:
         out: list[dict] = []

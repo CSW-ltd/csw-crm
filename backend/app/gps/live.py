@@ -23,6 +23,7 @@ log = logging.getLogger("gps_worker.live")
 F_BASE, F_POS = 0x1, 0x400
 POLL_EVERY = timedelta(seconds=60)
 KEEP_TRACKS = timedelta(days=183)  # ~6 oy
+KEEP_DAY_TRACKS = timedelta(days=396)  # kunlik aniq iz — 13 oy (qaror 2026-12-16)
 FUTURE_SLACK = timedelta(minutes=10)  # qurilma soati oldinga ketgan bo'lsa — rad etiladi
 
 
@@ -75,7 +76,7 @@ async def store(db: AsyncSession, source_id: int, units: list[dict], now: dateti
 
 async def purge_tracks(db: AsyncSession, now: datetime | None = None) -> int:
     res = await db.execute(delete(VehicleTrack).where(VehicleTrack.at < (now or utcnow()) - KEEP_TRACKS))
-    await db.execute(delete(VehicleDayTrack).where(VehicleDayTrack.day < ((now or utcnow()) - KEEP_TRACKS).date()))
+    await db.execute(delete(VehicleDayTrack).where(VehicleDayTrack.day < ((now or utcnow()) - KEEP_DAY_TRACKS).date()))
     await db.commit()
     return res.rowcount or 0
 
