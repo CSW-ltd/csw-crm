@@ -7,13 +7,21 @@
 - shablon resursidagi guruhlar afzal (bo'lmasa — boshqa resurslardagi);
 - tayoqcha — chiziq geozona; chegara — tayoqcha nuqtalarining eng ko'pini o'z ichiga olgan poligon (teng bo'lsa — kattasi),
   80% dan kam (nomi mahalla nomiga mos bo'lsa — 50%) — chegara yo'q.
-Shablonni admin tanlaydi (`gps_sources.settings.templates.mahalla`) — agentdagi avtomatik qidirish ko'chirilmagan."""
+Shablonni admin tanlaydi (`gps_sources.settings.templates.mahalla`) — agentdagi avtomatik qidirish ko'chirilmagan.
+Agentdan yagona farq (2026-12-18): butun nomi qavsdagi jadval («(1)(Тест МФЙ)», Узун) ham o'qiladi — `_label`."""
 import json
 import re
 from collections import Counter
 
 from app.gps.geometry import boundary, in_poly
 from app.services.gps.names import mfy_key
+
+
+def _label(raw) -> str:
+    """Jadval nomi: «(1)(Тест МФЙ)» — butun nom qavsda (Узун) → «(1)Тест МФЙ»; boshqalari o'zgarmaydi (agentdan farqi shu)."""
+    s = str(raw or "").strip()
+    m = re.fullmatch(r"(\(\d+\)\s*)?\(([^()]*[^\W\d_][^()]*)\)\s*(✅)?", s)
+    return f"{m.group(1) or ''}{m.group(2).strip()}{m.group(3) or ''}" if m else s
 
 
 def _tables(tpl: dict, strict: bool) -> list[tuple[str, str, list, list]]:
@@ -29,9 +37,10 @@ def _tables(tpl: dict, strict: bool) -> list[tuple[str, str, list, list]]:
         gz = gz if isinstance(gz, str) else ""
         grs = [(int(a), int(b)) for a, b in re.findall(r"gr(\d+)_(\d+)", gz)]
         zns = [(int(a), int(b)) for a, b in re.findall(r"(?<![\w])(\d+)_(\d+)", gz)]
-        k = mfy_key(tb.get("l"))
+        label = _label(tb.get("l"))
+        k = mfy_key(label)
         if k and (grs or zns):
-            nomi = re.sub(r"^\(\d+\)\s*|✅|\(\d+\)|\s+\d+\s*$", " ", str(tb.get("l") or ""))
+            nomi = re.sub(r"^\(\d+\)\s*|✅|\(\d+\)|\s+\d+\s*$", " ", label)
             out.append((k, re.sub(r"\s+", " ", nomi).strip(), grs, zns))
     return out
 

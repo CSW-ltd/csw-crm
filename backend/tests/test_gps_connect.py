@@ -223,3 +223,52 @@ def test_due_rules():
     assert due(src, after, "05:30")
     src.is_active = False
     assert not due(src, after, "05:30")
+
+
+async def test_fleet_plate_follows_gps(world, client_factory, sessionmaker):
+    """2026-12-18: obyekt ID bo'yicha moslash + davlat raqami SmartGPS nomidan: format o'zgarsa ham, raqam butunlay o'zgarsa ham —
+    o'sha mashina (tarixga yoziladi); band raqam — yangilanmaydi; raqam avvalgisiga qaytsa — obyekt avvalgi mashinaga qaytadi."""
+    from app.models import VehicleEvent
+    did = world["districts"]["a"]
+    admin = await client_factory("admin")
+    mock_server.STATE["units"] = {9001: "01 001 AAA (test)", 9002: "60 101 AB"}
+    async with sessionmaker() as db:
+        db.add(Vehicle(plate="75/972 VAA СЁ", district_id=did, origin="gps"))
+        await db.commit()
+    mock_server.STATE["units"][9007] = "75/972 VAA СЁ"
+    sid = await _source(admin, did, unit_group=None)
+    await _connect(admin, sid)
+    await tick(sessionmaker, transport=T)
+    async with sessionmaker() as db:
+        vid = (await db.execute(select(Vehicle.id).where(Vehicle.plate == "75/972 VAA СЁ"))).scalar_one()
+
+    async def sync():
+        await admin.post(f"/api/v1/dispatch/sources/{sid}/sync")
+        await tick(sessionmaker, transport=T)
+        return (await _src(admin, sid))
+
+    mock_server.STATE["units"][9007] = "75 972 VAA"  # faqat format
+    assert (await sync())["last_stats"]["vehicles_renamed"] == 1
+    mock_server.STATE["units"][9007] = "75 973 VAA"  # raqamning o'zi
+    st = (await sync())["last_stats"]
+    assert (st["vehicles_renamed"], st["vehicles_created"]) == (1, 0)
+    async with sessionmaker() as db:
+        v = await db.get(Vehicle, vid)
+        assert (v.plate, v.gps_name, v.is_active) == ("75 973 VAA", "75 973 VAA", True)
+        ev = [e.summary for e in (await db.execute(select(VehicleEvent).where(VehicleEvent.vehicle_id == vid))).scalars()]
+        assert len(ev) == 2 and "«75/972 VAA СЁ» → «75 972 VAA»" in ev[0]
+    mock_server.STATE["units"][9007] = "60 102 AB"  # boshqa (faol) mashinaning raqami — yangilanmaydi
+    row = await sync()
+    assert row["last_stats"]["vehicles_renamed"] == 0 and "60 102 AB" in row["last_error"]
+    async with sessionmaker() as db:
+        assert (await db.get(Vehicle, vid)).plate == "75 973 VAA"
+        old = Vehicle(plate="75 500 VAA", district_id=did, origin="gps", is_active=False)
+        db.add(old)
+        await db.commit()
+        old_id = old.id
+    mock_server.STATE["units"][9007] = "75 500 VAA"  # faolsiz gps-mashinaning raqamiga qaytdi — obyekt unga
+    await sync()
+    async with sessionmaker() as db:
+        assert (await db.get(Vehicle, old_id)).is_active is True and (await db.get(Vehicle, vid)).is_active is False
+        lk = (await db.execute(select(VehicleLink).where(VehicleLink.ext_unit_id == 9007))).scalar_one()
+        assert lk.vehicle_id == old_id

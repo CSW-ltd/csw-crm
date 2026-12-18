@@ -2,6 +2,7 @@
 tayoqcha — chiziq, chegara — tayoqchalarni o'z ichiga olgan poligon; qayta sinxronda o'zgarish 0; shablondan chiqqan — faolsiz.
 Faqat sun'iy ma'lumot (app/gps/mock_server.py)."""
 import copy
+import json
 
 import pytest
 from httpx import ASGITransport
@@ -96,3 +97,17 @@ def test_pick_boundary_rules():
     # nuqtalar ichida emas — chegara yo'q (nomi mos bo'lsa ham 50% dan kam)
     assert mahallas.pick_boundary([((1, 4), far)], [line], "Тест") is None
     assert mahallas.pick_boundary([], [line], "Тест") is None
+
+
+def test_label_in_parens():
+    """Узун: butun nomi qavsdagi jadval ham o'qiladi; boshqa ko'rinishlar o'zgarmaydi."""
+    assert mahallas._label("(1)(Узун қишлоқ МФЙ)") == "(1)Узун қишлоқ МФЙ"
+    assert mahallas._label("(3)Test MFY-3  (12)  40") == "(3)Test MFY-3  (12)  40"
+    assert mahallas._label("(2)(12)") == "(2)(12)"
+    tpl = {"tbl": [{"n": "unit_group_zones_pass", "l": f"({i})(Тест-{i} МФЙ)",
+                    "p": json.dumps({"geozones": f"gr1_9,gr1_{i},"})} for i in range(1, 4)]}
+    groups = {(1, 9): ("Umumiy", [100]), **{(1, i): (f"G{i}", [i]) for i in range(1, 4)}}
+    zones = {(1, i): _z(1, i, "line", [[0.1 * i, 0.1], [0.1 * i, 0.2]]) for i in range(1, 4)}
+    zones[(1, 100)] = _z(1, 100, "line", [[5, 5], [5, 6]])
+    out = mahallas.structure(tpl, 1, groups, zones)
+    assert [(m["name"], m["key"], m["sticks"]) for m in out] == [(f"Тест-{i} МФЙ", f"ТЕСТ{i}", [(1, i)]) for i in range(1, 4)]
