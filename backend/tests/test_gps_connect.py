@@ -174,7 +174,8 @@ async def test_fleet_from_monitoring(world, client_factory, sessionmaker):
     async with sessionmaker() as db:
         assert (await db.execute(select(Vehicle).where(Vehicle.plate == "99 999 ZZZ"))).scalar_one().is_active is False
         assert (await db.get(Vehicle, world["vehicles"]["v1"])).is_active is True
-        assert not (await db.execute(select(VehicleLink).where(VehicleLink.ext_unit_id == 9002))).scalars().all()
+        # bog'lanish o'chirilmaydi — tarixiy (has_gps=False): obyekt ID keyin ham taniladi (2026-12-18)
+        assert [lk.has_gps for lk in (await db.execute(select(VehicleLink).where(VehicleLink.ext_unit_id == 9002))).scalars()] == [False]
     # qaytdi → qayta faollashadi
     mock_server.STATE["units"][9003] = "99 999 ZZZ"
     await admin.post(f"/api/v1/dispatch/sources/{sid}/sync")

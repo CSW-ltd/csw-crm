@@ -17,7 +17,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
-from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view,
+from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, transfers,
                               recalc, repairs, vehicles_view, visits_view, waybills, yearly)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -702,6 +702,12 @@ async def vehicle_file(vehicle_id: int, file_id: int, user: User = Book, db: Asy
     data, ctype, name = await passport.file(db, storage, user, vehicle_id, file_id)
     return Response(data, media_type=ctype, headers={
         "Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/vehicles/{vehicle_id}/transfer")
+async def vehicle_transfer(vehicle_id: int, body: transfers.TransferIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Texnikani boshqa tumanga ko'chirish — faqat GPS rol rahbari va admin (2026-12-18)."""
+    return await transfers.transfer(db, user, vehicle_id, body)
 
 
 @router.get("/firms")

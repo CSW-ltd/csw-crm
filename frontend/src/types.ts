@@ -66,7 +66,7 @@ export interface ZoneChange { id: number; geozone_id: number; name: string | nul
 /** «Жами» ustunlari (lib/fleet JAMI_COLS) */
 export type YearValues = Record<string, number | null>;
 export interface YearVehicle { id: number; plate: string; model: string | null; gps_name: string | null; is_active: boolean; district_id: number; district: string | null;
-  passport: number; passport_of: number; values: YearValues; firm_id?: number | null }
+  passport: number; passport_of: number; values: YearValues; firm_id?: number | null; key?: string; moved?: boolean }
 export interface FleetYearData { year: number; years: number[]; from: string; to: string; started: boolean; updated_at: string | null; items: YearVehicle[];
   districts: { id: number; name: string; region: string | null }[]; firms?: { id: number; name: string }[] }
 export interface VehicleFirm { id: number; name: string; stir: string; vehicles: number }
@@ -80,7 +80,8 @@ export interface VehiclePassport extends Omit<PassportBody, "price"> {
   driver: { name: string; phone: string | null } | null;
   total: { year: number; from: string; to: string; started: boolean; values: YearValues; km_months: (number | null)[] };
   files: Partial<Record<VehicleFileKind, { id: number; name: string; ctype: string; at: string }>>; events: { at: string; by: string | null; summary: string }[];
-  fuels: string[]; kinds: string[]; max_mb: number;
+  fuels: string[]; kinds: string[]; max_mb: number; can_transfer?: boolean;
+  transfers?: { day: string; from: string | null; to: string | null; origin: "crm" | "gps"; reason: string; by: string | null; at: string }[];
 }
 export interface FleetList {
   items: FleetVehicle[]; total: number; page: number; page_size: number; counts: Record<"all" | FleetStatus, number>;
@@ -461,7 +462,7 @@ export interface GpsImportSummary {
 export type GpsTokenStatus = "none" | "pending" | "ok" | "invalid";
 export interface GpsSyncStats { resources: number; zones: number; zones_new: number; zones_changed: number; zones_deactivated: number;
   groups: number; groups_new: number; groups_changed: number; groups_deactivated: number; units: number; vehicles_linked: number;
-  vehicles_created?: number; vehicles_deactivated?: number; vehicles_renamed?: number; mahallas?: number; mahallas_created?: number; mahallas_no_sticks?: number; mahallas_no_boundary?: number;
+  vehicles_created?: number; vehicles_deactivated?: number; vehicles_renamed?: number; vehicles_moved?: number; mahallas?: number; mahallas_created?: number; mahallas_no_sticks?: number; mahallas_no_boundary?: number;
   unit_group_found: boolean; msp_total?: number; msp_groups?: number; kon_total?: number; kon_groups?: number;
   templates_missing?: string[] }
 export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; server: string; account: string; district_id: number | null;

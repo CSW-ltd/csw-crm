@@ -2,14 +2,15 @@
 
 - Hisob `gps_coverage.year_from` oyidan boshlanadi (standart 2027-01); undan oldingi oylar ko'rsatilmaydi.
 - Worker har texnika hisobidan keyin shu oyni `vehicle_months`ga qayta yig'adi (`refresh`), ishga tushganda barcha oylarni tekshiradi (`fill`).
-- Ustunlar — agent «Жами» varag'i (stats_tex.JAMI). Hisob mashina bilan yuradi: firmasi yoki tumani almashsa, yil boshidan jami yangisida.
+- Ustunlar — agent «Жами» varag'i (stats_tex.JAMI). Hisob mashina bilan yuradi: firmasi almashsa — yil boshidan jami yangisida;
+  boshqa tumanga ko'chirilsa (2026-12-18, `vehicle_transfers`) — ko'chirish kunigacha eski tumanda, keyin yangisida (oylar tuman bo'yicha).
 - Firma — GPS rol rahbari va adminga; boshqalarga yuborilmaydi."""
 import io
 import json
 from collections import defaultdict
 from datetime import date, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid
@@ -28,22 +29,21 @@ def _next(m: date) -> date:
 async def refresh(db: AsyncSession, vehicle_ids: list[int], month: date) -> None:
     """Shu oyni vehicle_days'dan qayta yig'adi (commit chaqiruvchida)."""
     month = month.replace(day=1)
-    per: dict[int, list[VehicleDay]] = defaultdict(list)
+    per: dict[tuple[int, int], list[VehicleDay]] = defaultdict(list)  # (mashina, tuman) — kunlik yozuvning o'z tumani
     for r in (await db.execute(select(VehicleDay).where(VehicleDay.vehicle_id.in_(vehicle_ids or [-1]), VehicleDay.day >= month,
                                                         VehicleDay.day < _next(month)))).scalars():
-        per[r.vehicle_id].append(r)
-    old = {m.vehicle_id: m for m in (await db.execute(select(VehicleMonth).where(VehicleMonth.vehicle_id.in_(vehicle_ids or [-1]),
-                                                                                 VehicleMonth.month == month))).scalars()}
-    for vid, rows in per.items():
-        m = old.get(vid)
+        per[(r.vehicle_id, r.district_id)].append(r)
+    old = {(m.vehicle_id, m.district_id): m for m in (await db.execute(select(VehicleMonth).where(
+        VehicleMonth.vehicle_id.in_(vehicle_ids or [-1]), VehicleMonth.month == month))).scalars()}
+    for (vid, did), rows in per.items():
+        m = old.pop((vid, did), None)
         if m is None:
-            m = VehicleMonth(vehicle_id=vid, month=month)
+            m = VehicleMonth(vehicle_id=vid, month=month, district_id=did)
             db.add(m)
         m.data = json.dumps(stats_tex.raw_sums(rows), separators=(",", ":"))
         m.last_day, m.updated_at = max(r.day for r in rows), utcnow()
-    gone = [vid for vid in old if vid not in per]
-    if gone:
-        await db.execute(delete(VehicleMonth).where(VehicleMonth.vehicle_id.in_(gone), VehicleMonth.month == month))
+    for m in old.values():
+        await db.delete(m)
 
 
 async def fill(db: AsyncSession) -> int:
@@ -76,11 +76,14 @@ async def _window(db: AsyncSession, year: int | None) -> dict:
     return {"year": year, "years": years, "from": d0, "to": max(d0, d1 - timedelta(days=1)), "d1": d1, "started": today >= d0}
 
 
-async def _months(db: AsyncSession, ids: list[int], w: dict) -> dict[int, dict[date, VehicleMonth]]:
-    out: dict[int, dict[date, VehicleMonth]] = defaultdict(dict)
-    for m in (await db.execute(select(VehicleMonth).where(VehicleMonth.vehicle_id.in_(ids or [-1]), VehicleMonth.month >= w["from"],
-                                                          VehicleMonth.month < w["d1"]))).scalars():
-        out[m.vehicle_id][m.month] = m
+async def _months(db: AsyncSession, ids: list[int], w: dict, districts: list[int] | None = None) -> dict[tuple[int, int], dict[date, VehicleMonth]]:
+    """(mashina, tuman) → {oy: yozuv}; districts — faqat shu tumanlardagi oylar."""
+    q = select(VehicleMonth).where(VehicleMonth.vehicle_id.in_(ids or [-1]), VehicleMonth.month >= w["from"], VehicleMonth.month < w["d1"])
+    if districts is not None:
+        q = q.where(VehicleMonth.district_id.in_(districts or [-1]))
+    out: dict[tuple[int, int], dict[date, VehicleMonth]] = defaultdict(dict)
+    for m in (await db.execute(q)).scalars():
+        out[(m.vehicle_id, m.district_id)][m.month] = m
     return out
 
 
@@ -105,21 +108,30 @@ async def listing(db: AsyncSession, user: User, *, year: int | None = None, dist
     dists = {d.id: d for d in (await db.execute(select(District).where(District.is_active.is_(True)))).scalars() if scope is None or d.id in scope}
     regions = dict((await db.execute(select(Region.id, Region.name))).all())
     want = [district_id] if district_id is not None else list(dists)
-    vs = list((await db.execute(select(Vehicle).where(Vehicle.district_id.in_(want or [-1])).order_by(Vehicle.plate))).scalars())
+    moved = select(VehicleMonth.vehicle_id).where(VehicleMonth.district_id.in_(want or [-1]), VehicleMonth.month >= w["from"],
+                                                  VehicleMonth.month < w["d1"])  # boshqa tumanga ko'chirilgan — o'z oylari bilan
+    vs = list((await db.execute(select(Vehicle).where(or_(Vehicle.district_id.in_(want or [-1]), Vehicle.id.in_(moved)))
+                                .order_by(Vehicle.plate))).scalars())
     ids = [v.id for v in vs]
-    months, stuck = await _months(db, ids, w), await _stuck(db, ids, w)
+    months, stuck = await _months(db, ids, w, want), await _stuck(db, ids, w)
+    byid = {v.id: v for v in vs}
+    pairs = sorted({k for k in months} | {(v.id, v.district_id) for v in vs if v.district_id in want},
+                   key=lambda k: (byid[k[0]].plate, k[1] != byid[k[0]].district_id, k[1]))
     pas = {p.vehicle_id: p for p in (await db.execute(select(VehiclePassport).where(VehiclePassport.vehicle_id.in_(ids or [-1])))).scalars()}
     see = pp.sees_firm(user)
     hidden = () if pp.sees_price(user) else ("price", "price_on")
     of = len(pp.FIELDS) - len(hidden)
     items = []
-    for v in vs:
-        if not v.is_active and v.id not in months:
+    for vid, did in pairs:
+        v, ms = byid[vid], months.get((vid, did), {})
+        here = did == v.district_id  # mashina hozir shu tumanda; aks holda — ko'chirilgunicha bo'lgan oylari
+        if not ms and (not here or not v.is_active):
             continue
-        d = dists.get(v.district_id)
-        items.append({"id": v.id, "plate": v.plate, "model": v.model, "gps_name": v.gps_name, "is_active": v.is_active, "district_id": v.district_id,
-                      "district": d.name if d else None, "passport": of - sum(k not in hidden for k in pp.missing(pas.get(v.id))), "passport_of": of,
-                      "values": _values(months.get(v.id, {})) | {"stuck": stuck.get(v.id)}} | ({"firm_id": v.firm_id} if see else {}))
+        d = dists.get(did)
+        items.append({"id": v.id, "key": f"{v.id}-{did}", "plate": v.plate, "model": v.model, "gps_name": v.gps_name,
+                      "is_active": v.is_active and here, "moved": not here, "district_id": did, "district": d.name if d else None,
+                      "passport": of - sum(k not in hidden for k in pp.missing(pas.get(v.id))), "passport_of": of,
+                      "values": _values(ms) | {"stuck": stuck.get(v.id) if here else None}} | ({"firm_id": v.firm_id} if see else {}))
     upd = max((m.updated_at for ms in months.values() for m in ms.values()), default=None)
     out = {**{k: w[k] for k in ("year", "years", "from", "to", "started")}, "updated_at": upd, "items": items, "columns": list(stats_tex.JAMI),
            "districts": sorted(({"id": d.id, "name": d.name, "region": regions.get(d.region_id)} for d in dists.values()), key=lambda x: x["name"])}
@@ -131,7 +143,14 @@ async def listing(db: AsyncSession, user: User, *, year: int | None = None, dist
 async def vehicle(db: AsyncSession, vehicle_id: int, year: int | None = None) -> dict:
     """Bento karta: yil boshidan jami va oylar bo'yicha masofa (ruxsat — chaqiruvchida)."""
     w = await _window(db, year)
-    ms = (await _months(db, [vehicle_id], w)).get(vehicle_id, {})
+    ms: dict[date, VehicleMonth] = {}
+    by_month: dict[date, list] = defaultdict(list)
+    for (_, _), part in (await _months(db, [vehicle_id], w)).items():  # barcha tumanlar — kartada mashinaning yili to'liq
+        for mo, x in part.items():
+            by_month[mo].append(x)
+    for mo, xs in by_month.items():
+        ms[mo] = xs[0] if len(xs) == 1 else VehicleMonth(vehicle_id=vehicle_id, month=mo, district_id=xs[0].district_id, last_day=max(x.last_day for x in xs),
+                                                         data=json.dumps(stats_tex.merge([json.loads(x.data) for x in xs]), separators=(",", ":")))
     km = {m: round(json.loads(x.data).get("probeg") or 0, 1) for m, x in ms.items()}
     return {**{k: w[k] for k in ("year", "from", "to", "started")}, "values": _values(ms) | {"stuck": (await _stuck(db, [vehicle_id], w)).get(vehicle_id)},
             "km_months": [km.get(date(w["year"], i, 1)) for i in range(1, 13)]}

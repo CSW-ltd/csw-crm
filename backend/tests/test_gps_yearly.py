@@ -43,8 +43,8 @@ async def test_year_list(seeded, client_factory, sessionmaker):
     assert (d["year"], d["years"], d["from"], d["to"], d["started"]) == (2027, [2027], "2027-01-01", "2027-02-03", True)
     rows = {r["id"]: r for r in d["items"]}
     assert set(rows) == {v1, v2} and "firms" not in d and "firm_id" not in rows[v1]
-    x = rows[v1]["values"]  # 2026-yil qo'shilmaydi, boshqa tumandagi kuni qo'shiladi
-    assert (x["days"], x["km"], x["poligon"], x["trip_km"], x["speed_n"], x["sp3"], x["stuck"]) == (3, 200.5, 6, 33.4, 9, 3, None)
+    x = rows[v1]["values"]  # 2026-yil qo'shilmaydi; boshqa tumandagi kuni — o'sha tumanda (2026-12-18: oylar tuman bo'yicha)
+    assert (x["days"], x["km"], x["poligon"], x["trip_km"], x["speed_n"], x["sp3"], x["stuck"]) == (2, 140, 4, 35.0, 6, 2, None)
     assert rows[v2]["values"]["stuck"] and rows[v2]["passport_of"] == 9
     assert {r["passport_of"] for r in (await manager.get(f"{G}/vehicles/year")).json()["items"]} == {7}
     assert "MChJ" not in (await manager.get(f"{G}/vehicles/year")).text and (await legal.get(f"{G}/vehicles/year")).status_code == 403
@@ -53,6 +53,8 @@ async def test_year_list(seeded, client_factory, sessionmaker):
     head = await _head(sessionmaker, client_factory)
     h = (await head.get(f"{G}/vehicles/year")).json()
     assert h["firms"] == [{"id": seeded["firm"], "name": "Test-1 MChJ"}] and {r["id"]: r["firm_id"] for r in h["items"]} == {v1: seeded["firm"], v2: None, vb: None}
+    moved = [r for r in h["items"] if r["id"] == v1 and r["moved"]]  # b tumanidagi kunlari — o'sha tumanda alohida qator
+    assert len(moved) == 1 and moved[0]["district_id"] == seeded["districts"]["b"] and moved[0]["values"]["km"] == 60.5 and not moved[0]["is_active"]
     assert {r["id"] for r in (await head.get(f"{G}/vehicles/year", params={"district_id": a})).json()["items"]} == {v1, v2}
     # Excel: rahbarda firma ustuni bor, dispetcherda yo'q; oxirgi qator — «Жами»
     for c, has in ((head, True), (gps, False)):
@@ -60,7 +62,7 @@ async def test_year_list(seeded, client_factory, sessionmaker):
         ws = load_workbook(io.BytesIO(r.content)).active
         hd = [x.value for x in ws[2]]
         assert r.status_code == 200 and ("Фирма" in hd) is has
-        assert ws.cell(ws.max_row, hd.index("Умумий масофа (км)") + 1).value == (290.5 if has else 280.5)
+        assert ws.cell(ws.max_row, hd.index("Умумий масофа (км)") + 1).value == (290.5 if has else 220)  # dispetcher: faqat o'z tumani kunlari
 
 
 async def test_card_and_recount(seeded, client_factory, sessionmaker):

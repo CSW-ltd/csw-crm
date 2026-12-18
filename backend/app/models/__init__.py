@@ -1461,10 +1461,12 @@ class VehicleEvent(Base):
 
 class VehicleMonth(Base):
     """Mashinaning bir oylik yig'indisi (data — stats_tex.raw_sums JSON), vehicle_days'dan; gps-worker har texnika hisobida yangilaydi
-    (services/gps/yearly.py). Yillik jami — oylar yig'indisi. Tuman yozilmaydi: hisob mashina bilan yuradi."""
+    (services/gps/yearly.py). Yillik jami — oylar yig'indisi. Tuman bo'yicha (0069): boshqa tumanga ko'chirilgan oyda mashina
+    ikkala tumanda o'z kunlari bilan."""
     __tablename__ = "vehicle_months"
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), primary_key=True)
     month: Mapped[date] = mapped_column(Date, primary_key=True, index=True)  # oyning 1-kuni
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), primary_key=True)
     data: Mapped[str] = mapped_column(Text)
     last_day: Mapped[date] = mapped_column(Date)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -1521,3 +1523,18 @@ class GeozoneVersion(Base):
     width_m: Mapped[float | None] = mapped_column(Float)
     radius_m: Mapped[float | None] = mapped_column(Float)
     coords: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+
+
+class VehicleTransfer(Base):
+    """Texnikani boshqa tumanga ko'chirish (0069). origin: crm — GPS rol rahbari / admin, gps — SmartGPS'da akkauntdan akkauntga
+    ko'chirilgani sinxronda aniqlangan. Shu kungacha bo'lgan kunlik ma'lumot eski tumanda qoladi (kunlik jadvallarning o'z tumani)."""
+    __tablename__ = "vehicle_transfers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), index=True)
+    from_district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    to_district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    day: Mapped[date] = mapped_column(Date)
+    origin: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str] = mapped_column(Text)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

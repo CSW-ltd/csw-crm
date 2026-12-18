@@ -13,9 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.base import utcnow
-from app.gps import alerts, geometry, tokens
+from app.gps import alerts, feeds, geometry, tokens
 from app.gps.client import GpsError
-from app.models import CoverageDay, CoverageVehicle, Geozone, GpsSource, Mahalla, MahallaGeozone, VehicleLink, WorkSchedule
+from app.models import CoverageDay, CoverageVehicle, Geozone, GpsSource, Mahalla, MahallaGeozone, WorkSchedule
 from app.services.gps import cov_settings
 
 log = logging.getLogger("gps_worker.coverage")
@@ -112,16 +112,12 @@ class Runner:
                                                                  WorkSchedule.day == day))).scalars())
         assign = [(r.vehicle_id, r.mahalla_ids) for r in rows if r.service == "individual" and r.mahalla_ids]
         vids = {v for v, _ in assign}
-        sources = list((await db.execute(select(GpsSource).where(GpsSource.district_id == district_id,
-                                                                 GpsSource.is_active.is_(True)))).scalars())
         now_ts = int(now.replace(tzinfo=timezone.utc).timestamp())
         msgs: dict[int, list] = {}
-        for src in sources:
-            if not tokens.candidates(src) or not vids:
-                continue
-            links = {lk.vehicle_id: lk.ext_unit_id for lk in (await db.execute(select(VehicleLink).where(
-                VehicleLink.source_id == src.id, VehicleLink.has_gps.is_(True), VehicleLink.vehicle_id.in_(vids)))).scalars()}
-            links = {v: u for v, u in links.items() if v not in msgs}
+        by_src: dict[int, tuple[GpsSource, dict[int, int]]] = {}  # o'z ulanishi, bo'lmasa obyektni ko'radigan boshqasi (feeds)
+        for v, (src, uid) in (await feeds.links(db, district_id, vids)).items() if vids else ():
+            by_src.setdefault(src.id, (src, {}))[1][v] = uid
+        for src, links in by_src.values():
             await self._load(db, src, links, day, now_ts)
             for v in links:
                 msgs[v] = self.msgs.get((v, day), [])

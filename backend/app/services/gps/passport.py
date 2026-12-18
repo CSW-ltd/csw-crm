@@ -107,6 +107,9 @@ async def detail(db: AsyncSession, user: User, vehicle_id: int, year: int | None
         DriverProfile.vehicle_id == v.id, DriverProfile.archived_at.is_(None)))).first()
     out["driver"] = {"name": drv[0], "phone": drv[1]} if drv else None
     out["total"] = await yearly.vehicle(db, v.id, year)
+    from app.services.gps import transfers
+    out["transfers"] = await transfers.history(db, v.id)
+    out["can_transfer"] = transfers.can(user) and v.is_active
     kinds = (await db.execute(select(VehiclePassport.kind).where(VehiclePassport.kind.is_not(None)).distinct().limit(50))).scalars()
     out["kinds"] = sorted(kinds)
     return out

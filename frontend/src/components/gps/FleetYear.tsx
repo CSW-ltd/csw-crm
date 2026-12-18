@@ -34,8 +34,9 @@ function YearTable({ rows, many, onOpen }: { rows: YearVehicle[]; many: boolean;
         {JAMI_COLS.map(([k]) => <XTh key={k} num w={k.startsWith("sp") || k === "days" ? 74 : 100}><SortLabel s={l.s} k={k}>{t((k === "stuck" ? "fy_stuck" : `st3_k_${k}`) as MessageKey)}</SortLabel></XTh>)}
       </tr></thead>
       <tbody>
-        {l.rows.map((r) => <tr key={r.id} data-fy={r.id} style={{ opacity: r.is_active ? 1 : 0.55 }}>
-          <XTd sx={{ whiteSpace: "nowrap" }}><Link component="button" data-card={r.id} onClick={() => onOpen(r.id)} sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, fontSize: 14 }}>{r.plate}</Link></XTd>
+        {l.rows.map((r) => <tr key={r.key ?? r.id} data-fy={r.id} style={{ opacity: r.is_active ? 1 : 0.55 }}>
+          <XTd sx={{ whiteSpace: "nowrap" }}>{r.moved ? <span title={t("fy_moved", { d: "" })} style={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, fontSize: 14 }}>{r.plate} →</span>
+            : <Link component="button" data-card={r.id} onClick={() => onOpen(r.id)} sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, fontSize: 14 }}>{r.plate}</Link>}</XTd>
           {many && <XTd>{r.district ?? "—"}</XTd>}
           <XTd num sx={{ color: full(r) ? "success.main" : "warning.main", fontWeight: 700 }}>{r.passport}/{r.passport_of}</XTd>
           {JAMI_COLS.map(([k, u]) => <XTd key={k} num sx={(k === "stuck" || k === "sp3") && (r.values[k] ?? 0) > 0 ? { color: "error.main", fontWeight: 700 } : undefined}>{fmtCol(r.values[k], u)}</XTd>)}

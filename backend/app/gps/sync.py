@@ -5,7 +5,9 @@ Xavfsizlik:
 - token: faol (asosiy/zaxira), rad etilsa ikkinchisi — app/gps/tokens.py;
 - token egasi `gps_sources.account` bo'lishi kerak (boshqa akkaunt tokeni rad etiladi);
 - token o'zgartirish huquqiga ega bo'lsa — rad etiladi (faqat 0x300);
-- SmartGPS'dan geozona kelmasa (huquq yo'q, server xatosi) — CRM'dagi geozonalar o'chirilmaydi."""
+- SmartGPS'dan geozona kelmasa (huquq yo'q, server xatosi) — CRM'dagi geozonalar o'chirilmaydi;
+- boshqa akkaunt tokeni (zaxira) bilan — mashinalar cheklangan rejimda (`fleet.sync_vehicles(limited=True)`);
+- tumansiz ulanish (umumiy) — faqat bog'lanish (`fleet.sync_global`), mahalla / obyekt yozilmaydi."""
 import hashlib
 import json
 from datetime import datetime
@@ -122,7 +124,7 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
         slots = tokens.candidates(src)
         if not slots:
             raise GpsError("Ishlaydigan token yo'q — admin «Ulash» qilsin" + (f" ({src.last_error})" if src.last_error else ""))
-        fetched = None
+        fetched, limited = None, False
         for i, slot in enumerate(slots):
             token = secretbox.decrypt(tokens.enc(src, slot) or "")
             authed = False
@@ -133,6 +135,8 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                     user = await tokens.verify(c, token, tokens.account(src, slot))
                     tokens.set_slot(src, slot, status_="ok", **({"user": user} if user else {}))
                     authed = True
+                    # boshqa akkaunt tokeni (zaxira) — u boshqa tumanlarning obyektlarini ham ko'rishi mumkin: mashinalar faqat yangilanadi
+                    limited = bool(user) and user.strip().lower() != (src.account or "").strip().lower()
                     fetched = await _fetch(c, src.unit_group, objects.templates_of(src))
                 break
             except GpsError as e:  # tarmoq xatosida token o'zgarmaydi — keyingi safar qayta uriniladi
@@ -143,13 +147,16 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                     raise
         resources, zones, groups, units, group_found, tpls, mtpl = fetched
         active = (await db.execute(select(func.count()).where(Geozone.source_id == src.id, Geozone.is_active.is_(True)))).scalar_one()
-        if not zones and active:
+        if not src.district_id:  # umumiy ulanish — faqat obyektlar (barcha tumanlar geozonalari nusxalanmaydi)
+            zones, groups, tpls, mtpl = [], [], {}, None
+        elif not zones and active:
             raise GpsError("SmartGPS'dan birorta geozona kelmadi — CRM'dagi geozonalar o'zgartirilmadi")
         missing: list[str] = []
         warn_m: list[str] = []
         zn, zid = await upsert_zones(db, src.id, zones)
         gn = await _upsert_groups(db, src.id, groups)
-        fl = await fleet.sync_vehicles(db, src.id, src.district_id, units) if src.district_id else {"units": len(units)}
+        fl = (await fleet.sync_vehicles(db, src.id, src.district_id, units, limited=limited) if src.district_id
+              else await fleet.sync_global(db, src.id, units))
         await db.flush()  # yangi geozonalar id oladi — obyektlar ularga bog'lanadi
         mst: dict = {}
         if mtpl is False:
@@ -187,8 +194,12 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
         log.ok = True
         warn = [] if group_found else [f"Mashinalar guruhi «{src.unit_group}» SmartGPS'da topilmadi — akkauntning barcha obyektlari olindi"]
         if fl.get("plate_conflicts"):
-            warn.append(f"Raqami boshqa tumanda band yoki admin o'chirgan: {len(fl['plate_conflicts'])} ta obyekt "
+            warn.append(f"Raqami boshqa mashinada band (boshqa tumanda, faol yoki admin o'chirgan): {len(fl['plate_conflicts'])} ta "
                         f"({', '.join(fl['plate_conflicts'][:5])})")
+        if limited:
+            warn.append("Zaxira token boshqa akkauntniki — mashinalar faqat yangilandi (yangisi qo'shilmadi, hech biri faolsizlanmadi)")
+        if fl.get("vehicles_moved"):
+            warn.append(f"SmartGPS'da boshqa akkauntga ko'chirilgan texnika shu tumanga o'tkazildi: {fl['vehicles_moved']} ta")
         warn += [f"Hisobot shabloni «{m}» SmartGPS'da topilmadi" for m in missing]
         warn += warn_m
         src.last_error = "; ".join(warn)[:500] or None

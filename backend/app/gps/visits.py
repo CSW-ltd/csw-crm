@@ -16,7 +16,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.base import utcnow
-from app.gps import objects, tokens
+from app.gps import feeds, objects, tokens
 from app.gps.client import GpsError
 from app.gps.texnika import cell_text, col, exec_tables, parse_ts, to_secs
 from app.models import GpsObject, GpsSource, GpsVisit, GpsVisitDay, Vehicle, VehicleLink
@@ -151,6 +151,25 @@ class Runner:
                         err = f"shablon topilmadi: {tp[key]}"
                         continue
                     for oid in objs:
+                        out += parse(await exec_tables(c, *ref, oid, t0, min(t1, now_ts)), kind)
+            except GpsError as e:
+                await self.poller._drop(src.id)
+                err = str(e)[:300]
+        own = {s.id for s in srcs}  # boshqa ulanish orqali kuzatiladigan (ko'chirilgan / ulashilgan) mashinalar — tuman shablonlari bilan
+        extra: dict[int, tuple] = {}
+        for vid, (src, uid) in (await feeds.links(db, district_id)).items():
+            if src.id not in own and srcs:
+                extra.setdefault(src.id, (src, []))[1].append(uid)
+        for src, uids in extra.values():
+            tp = objects.templates_of(srcs[0])
+            try:
+                c = await self.poller._client(db, src)
+                resources = await c.search("avl_resource", 0x2001)
+                for kind, key in KIND_TPL.items():
+                    ref = objects.find_template(resources, tp[key]) if tp.get(key) else None
+                    if ref is None:
+                        continue
+                    for oid in uids:
                         out += parse(await exec_tables(c, *ref, oid, t0, min(t1, now_ts)), kind)
             except GpsError as e:
                 await self.poller._drop(src.id)

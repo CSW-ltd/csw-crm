@@ -193,7 +193,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
           <TextField label={t("gpsc_backup_account")} value={form.backup_account} helperText={t("gpsc_backup_account_hint")} id="gpsc-backup-account"
             onChange={(e) => setForm({ ...form, backup_account: e.target.value })} />
           <TextField select label={t("district")} value={form.district_id} onChange={(e) => setForm({ ...form, district_id: e.target.value === "" ? "" : Number(e.target.value) })}>
-            <MenuItem value="">—</MenuItem>
+            <MenuItem value="">{t("gpsc_global")}</MenuItem>
             {districts.filter((d) => d.is_active).map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}</TextField>
           <TextField label={t("gpsc_unit_group")} value={form.unit_group} helperText={t("gpsc_unit_group_hint")}
             onChange={(e) => setForm({ ...form, unit_group: e.target.value })} />
@@ -239,7 +239,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                   {t("gpsc_mahallas", { m: r.stats.mahallas, n: r.stats.mahallas_created ?? 0, s: r.stats.mahallas_no_sticks ?? 0,
                     b: r.stats.mahallas_no_boundary ?? 0 })}</Typography>}
                 <Typography variant="caption" display="block" color="text.secondary">
-                  {t("gpsc_fleet", { u: r.stats.units ?? 0, c: r.stats.vehicles_created ?? 0, d: r.stats.vehicles_deactivated ?? 0, r: r.stats.vehicles_renamed ?? 0 })}</Typography>
+                  {t("gpsc_fleet", { u: r.stats.units ?? 0, c: r.stats.vehicles_created ?? 0, d: r.stats.vehicles_deactivated ?? 0, r: r.stats.vehicles_renamed ?? 0, m: r.stats.vehicles_moved ?? 0 })}</Typography>
                 {(r.stats.msp_total !== undefined || r.stats.kon_total !== undefined) && <Typography variant="caption" display="block" color="text.secondary">
                   {t("gpsc_objects_log", { m: r.stats.msp_total ?? 0, mg: r.stats.msp_groups ?? 0, k: r.stats.kon_total ?? 0, kg: r.stats.kon_groups ?? 0 })}</Typography>}
                 {r.stats.templates_missing?.length ? <Typography variant="caption" display="block" color="warning.main">

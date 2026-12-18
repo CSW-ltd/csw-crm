@@ -21,9 +21,9 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.base import utcnow
-from app.gps import alerts, objects, tokens
+from app.gps import alerts, feeds, objects, tokens
 from app.gps.client import GpsError, WialonClient
-from app.models import GpsSource, Vehicle, VehicleDay, VehicleDayTrack, VehicleIdle, VehicleLink, WorkSchedule
+from app.models import GpsSource, Vehicle, VehicleDay, VehicleDayTrack, VehicleIdle, WorkSchedule
 from app.services.gps import cov_settings, yearly
 
 log = logging.getLogger("gps_worker.texnika")
@@ -496,14 +496,8 @@ class Runner:
                                           .order_by(Vehicle.plate))).scalars())
         sched = {r.vehicle_id: r for r in (await db.execute(select(WorkSchedule).where(
             WorkSchedule.district_id == district_id, WorkSchedule.day == day))).scalars()}
-        sources = [s for s in (await db.execute(select(GpsSource).where(GpsSource.district_id == district_id,
-                                                                        GpsSource.is_active.is_(True)))).scalars()
-                   if tokens.candidates(s)]
-        links: dict[int, tuple[GpsSource, int]] = {}
-        for src in sources:
-            for lk in (await db.execute(select(VehicleLink).where(VehicleLink.source_id == src.id,
-                                                                  VehicleLink.has_gps.is_(True)))).scalars():
-                links.setdefault(lk.vehicle_id, (src, lk.ext_unit_id))
+        links = await feeds.links(db, district_id, [v.id for v in vehicles])  # o'z ulanishi, bo'lmasa obyektni ko'radigan boshqasi
+        own = await feeds.own_source(db, district_id)  # hisobot shablonlari nomlari — tumanning o'z ulanishidan
         old = {r.vehicle_id: r for r in (await db.execute(select(VehicleDay).where(
             VehicleDay.district_id == district_id, VehicleDay.day == day))).scalars()}
         idle = {r.vehicle_id: r for r in (await db.execute(select(VehicleIdle).where(
@@ -530,7 +524,7 @@ class Runner:
                     sh = shift_for_day(msgs, day, now_ts, min_km)
                     if sh:
                         if src.id not in tpl_cache:
-                            tpl_cache[src.id] = _templates(await c.search("avl_resource", 0x2001), src)
+                            tpl_cache[src.id] = _templates(await c.search("avl_resource", 0x2001), own or src)
                         moto, speed = tpl_cache[src.id]
                         if moto:
                             vals.update(moto_values(await exec_tables(c, *moto, uid, sh[0] - 60, sh[1] + 60)))
@@ -582,21 +576,18 @@ class Runner:
                                                                   *no_trace(bool(trace.poligon))))).scalars())
         sched = {r.vehicle_id: r for r in (await db.execute(select(WorkSchedule).where(
             WorkSchedule.district_id == district_id, WorkSchedule.day == day))).scalars()}
-        sources = {s.id: s for s in (await db.execute(select(GpsSource).where(GpsSource.district_id == district_id,
-                                                                              GpsSource.is_active.is_(True)))).scalars() if tokens.candidates(s)}
-        links = {lk.vehicle_id: lk for lk in (await db.execute(select(VehicleLink).where(
-            VehicleLink.vehicle_id.in_([r.vehicle_id for r in rows] or [-1]), VehicleLink.source_id.in_(list(sources) or [-1]),
-            VehicleLink.has_gps.is_(True)))).scalars()}
+        links = await feeds.links(db, district_id, [r.vehicle_id for r in rows])
         n = self.trace_errors = 0
         for r in rows:
             lk = links.get(r.vehicle_id)
             if lk is None:
                 continue
+            src, uid = lk
             t0, t1 = (int(x.replace(tzinfo=timezone.utc).timestamp()) for x in (r.shift_start, r.shift_end))
             try:
-                msgs = await (await self.poller._client(db, sources[lk.source_id])).messages(lk.ext_unit_id, t0, t1)
+                msgs = await (await self.poller._client(db, src)).messages(uid, t0, t1)
             except GpsError as e:
-                await self.poller._drop(lk.source_id)
+                await self.poller._drop(src.id)
                 log.warning("iz %s %s mashina %s: %s", district_id, day, r.vehicle_id, e)
                 self.trace_errors += 1
                 continue

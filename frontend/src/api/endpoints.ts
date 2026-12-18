@@ -29,6 +29,7 @@ export const notificationsApi = {
 export const passportApi = {
   get: (id: number, year?: number) => api.get<VehiclePassport>(`/gps/vehicles/${id}/passport`, { params: { year } }).then((r) => r.data),
   save: (id: number, body: PassportBody) => api.put<VehiclePassport>(`/gps/vehicles/${id}/passport`, body).then((r) => r.data),
+  transfer: (id: number, district_id: number, reason: string) => api.post(`/gps/vehicles/${id}/transfer`, { district_id, reason }).then((r) => r.data),
   upload: (id: number, kind: VehicleFileKind, file: File) => {
     const fd = new FormData();
     fd.append("kind", kind); fd.append("file", file);

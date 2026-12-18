@@ -1,8 +1,8 @@
 /** Texnika pasporti — bento kartalar (5-bosqich, wireframe 2026-12-16). Firma faqat GPS rahbari / admin'ga, narx managerdan boshqalarga keladi (server). */
 import { useEffect, useState, type ReactNode } from "react";
-import { Alert, Box, Button, Chip, CircularProgress, Link, Stack, Typography, type SxProps } from "@mui/material";
+import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Stack, TextField, Typography, type SxProps } from "@mui/material";
 import BackIcon from "@mui/icons-material/ArrowBack";
-import { passportApi } from "@/api/endpoints";
+import { gpsApi, passportApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
@@ -26,17 +26,49 @@ const Val = ({ children, sub, mono, size = 22 }: { children: ReactNode; sub?: Re
 const Rows = ({ items }: { items: [string, string][] }) => <Stack component="dl" spacing={0.75} sx={{ m: 0 }}>{items.map(([a, b]) => <Stack key={a} direction="row" justifyContent="space-between" spacing={1}>
   <Typography component="dt" variant="body2" color="text.secondary">{a}</Typography><Typography component="dd" variant="body2" fontWeight={700} sx={{ m: 0, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{b}</Typography></Stack>)}</Stack>;
 
+/** Boshqa tumanga ko'chirish — faqat GPS rol rahbari / admin (server `can_transfer` beradi), sabab ≥10. */
+function TransferDialog({ p, onClose, onDone }: { p: VehiclePassport; onClose: () => void; onDone: () => void }) {
+  const { t, tErr } = useI18n();
+  const [list, setList] = useState<{ id: number; name: string }[]>([]);
+  const [to, setTo] = useState<number | "">("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { gpsApi.districts().then((d) => setList(d.filter((x) => x.id !== p.district_id))).catch(() => undefined); }, [p.district_id]);
+  const ok = to !== "" && reason.trim().length >= 10 && !busy;
+  const go = () => {
+    if (to === "") return;
+    setBusy(true);
+    passportApi.transfer(p.id, to, reason.trim()).then(() => { toast(t("vt_done", { d: list.find((x) => x.id === to)?.name ?? "" }), "success"); onDone(); })
+      .catch((e) => toast(tErr(errorCode(e), errorMessage(e)), "error")).finally(() => setBusy(false));
+  };
+  return <Dialog open onClose={onClose} fullWidth maxWidth="sm" id="vt-dialog">
+    <DialogTitle>{t("vt_transfer")}: {p.plate}</DialogTitle>
+    <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+      <Alert severity="info">{t("vt_hint")}</Alert>
+      <Typography variant="body2">{p.district} →</Typography>
+      <TextField select id="vt-to" label={t("vt_to")} value={to} onChange={(e) => setTo(Number(e.target.value))}>
+        {list.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}</TextField>
+      <TextField id="vt-reason" label={t("vt_reason")} value={reason} onChange={(e) => setReason(e.target.value)} multiline minRows={2}
+        helperText={`${reason.trim().length}/10`} error={reason.length > 0 && reason.trim().length < 10} />
+    </Stack></DialogContent>
+    <DialogActions><Button onClick={onClose}>{t("cancel")}</Button>
+      <Button variant="contained" disableElevation id="vt-go" disabled={!ok} onClick={go}>{t("vt_transfer")}</Button></DialogActions>
+  </Dialog>;
+}
+
 export function VehicleCard({ id, year, canEdit, bump, onBack, onEdit, onMap }: { id: number; year?: number; canEdit: (district: number) => boolean; bump: number;
   onBack: () => void; onEdit: () => void; onMap?: (id: number) => void }) {
   const { t, tErr } = useI18n();
   const [p, setP] = useState<VehiclePassport | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [photo, setPhoto] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [mine, setMine] = useState(0);
   useEffect(() => {
     let live = true;
     passportApi.get(id, year).then((d) => { if (live) { setP(d); setErr(null); } }).catch((e) => live && setErr(tErr(errorCode(e), errorMessage(e))));
     return () => { live = false; };
-  }, [id, year, bump]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, year, bump, mine]);  // eslint-disable-line react-hooks/exhaustive-deps
   const photoId = p?.files.photo?.id;
   useEffect(() => {
     if (!photoId) { setPhoto(null); return; }
@@ -53,7 +85,9 @@ export function VehicleCard({ id, year, canEdit, bump, onBack, onEdit, onMap }: 
   return <Stack spacing={1.5} id="vehicle-card">
     <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">{back}<Box sx={{ flex: 1 }} />
       {onMap && p.has_gps && p.is_active && <Button variant="outlined" onClick={() => onMap(p.id)}>{t("mv_on_map")}</Button>}
+      {p.can_transfer && <Button variant="outlined" id="vc-transfer" onClick={() => setMoving(true)}>{t("vt_transfer")}</Button>}
       {p.is_active && canEdit(p.district_id) && <Button variant="contained" disableElevation id="vc-edit" onClick={onEdit}>{t("edit")}</Button>}</Stack>
+    {moving && <TransferDialog p={p} onClose={() => setMoving(false)} onDone={() => { setMoving(false); setMine((x) => x + 1); }} />}
     {err && <Alert severity="error">{err}</Alert>}
     {p.broken && <Alert severity="warning">{t("vp_broken")}: {dmy(p.broken.from_day)} · {p.broken.reason}</Alert>}
     <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "minmax(0,1fr)", sm: "repeat(2, minmax(0,1fr))", md: "repeat(4, minmax(0,1fr))" } }}>
@@ -88,6 +122,10 @@ export function VehicleCard({ id, year, canEdit, bump, onBack, onEdit, onMap }: 
       {p.sees_price && <Card id="vc-price" title={t("vp_price")} sx={WIDE}><Val size={26} sub={p.price_on && dmy(p.price_on)}>{p.price == null ? "—" : p.price.toLocaleString("ru-RU")}</Val></Card>}
       <Card title={t("vc_last")} sx={p.sees_price ? WIDE : { gridColumn: "1 / -1" }}>{last ? <><Typography sx={{ whiteSpace: "pre-wrap" }} fontWeight={600}>{last.summary}</Typography>
         <Typography variant="body2" color="text.secondary">{formatDateTime(new Date(last.at + "Z"))} · {last.by ?? "—"}</Typography></> : "—"}</Card>
+      {!!p.transfers?.length && <Card id="vc-transfers" title={t("vt_history")} sx={{ gridColumn: "1 / -1" }}>
+        {p.transfers.map((x, i) => <Box key={i}><Typography fontWeight={600}>{dmy(x.day)} · {x.from ?? "—"} → {x.to ?? "—"}
+          {x.origin === "gps" && <Chip size="small" color="warning" label={t("vt_origin_gps")} sx={{ ml: 1 }} />}</Typography>
+          <Typography variant="body2" color="text.secondary">{x.by ?? "SmartGPS"} · {x.reason}</Typography></Box>)}</Card>}
     </Box>
   </Stack>;
 }
