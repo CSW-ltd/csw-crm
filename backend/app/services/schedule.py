@@ -38,7 +38,7 @@ def row_out(r: WorkSchedule, names: dict[int, str] | None = None) -> dict:
     out = {"id": r.id, "day": r.day, "district_id": r.district_id, "vehicle_id": r.vehicle_id, "plate": r.vehicle.plate,
            "model": r.vehicle.model, "driver_id": r.driver_id, "driver_name": r.driver.full_name if r.driver else None,
            "service": r.service, "mahalla_ids": r.mahalla_ids, "mahallas": r.mahallas, "object_ids": r.object_ids,
-           "driver_text": r.driver_text if r.driver_id is None else None, "task": r.task}
+           "driver_text": r.driver_text if r.driver_id is None else None, "task": r.task, "hashar_id": r.hashar_id}
     if names is not None:
         out["mahalla_names"] = [names[i] for i in r.mahalla_ids if i in names]
     return out
@@ -202,7 +202,16 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
                 raise conflict("vehicle_in_repair", f"{v.plate if v else r['vehicle_id']}: nosoz — avval «Nosozdan chiqarish»")
     drivers = {u.id: u for u in (await db.execute(select(User).where(User.role == Role.driver, User.district_id == district_id))).scalars()}
     seen_v, seen_d = set(), set()
-    old_rows = await day_rows(db, district_id, day)
+    all_rows = await day_rows(db, district_id, day)
+    old_rows = [w for w in all_rows if w.hashar_id is None]  # hashar qatorlari (boshqa tuman texnikasi) — hashar oynasida
+    guests = {w.vehicle_id for w in all_rows if w.hashar_id is not None}
+    rows = [r for r in rows if r["vehicle_id"] not in guests]
+    from app.services.gps import hashar as hs
+    away = {h.vehicle_id: h for h in await hs.lent(db, district_id, day)}
+    for r in [*rows, *(off or [])]:
+        if r["vehicle_id"] in away:
+            v = vehicles.get(r["vehicle_id"])
+            raise conflict("vehicle_on_hashar", f"{v.plate if v else r['vehicle_id']}: shu kuni hasharda (boshqa tumanda)")
     was = {w.driver_id for w in old_rows}  # o'sha kuni yozilgan haydovchi keyin arxivga o'tgan bo'lsa ham saqlanadi
     for r in rows:
         v = vehicles.get(r["vehicle_id"])
@@ -299,14 +308,26 @@ async def save_day(db: AsyncSession, actor: User | None, district_id: int, day: 
     return await day_rows(db, district_id, day)
 
 
+async def owner_rows(db: AsyncSession, district_id: int, d0: date, d1: date | None = None) -> list[WorkSchedule]:
+    """Texnika (egasi tumani) uchun: tumanning o'z qatorlari + boshqa tumanga hasharga berilgan o'z texnikasi qatorlari [d0, d1]."""
+    d1 = d1 or d0
+    own = select(WorkSchedule).where(WorkSchedule.district_id == district_id, WorkSchedule.day >= d0, WorkSchedule.day <= d1,
+                                     WorkSchedule.hashar_id.is_(None))
+    away = (select(WorkSchedule).join(Vehicle, Vehicle.id == WorkSchedule.vehicle_id)
+            .where(WorkSchedule.day >= d0, WorkSchedule.day <= d1, WorkSchedule.hashar_id.is_not(None), Vehicle.district_id == district_id))
+    return list((await db.execute(own)).scalars()) + list((await db.execute(away)).scalars())
+
+
 async def copy_day(db: AsyncSession, actor: User, district_id: int, day: date, from_day: date,
                    change_reason: str | None = None) -> list[WorkSchedule]:
-    src = await day_rows(db, district_id, from_day)
+    from app.services.gps import hashar as hs
+    away = {h.vehicle_id for h in await hs.lent(db, district_id, day)}
+    src = [r for r in await day_rows(db, district_id, from_day) if r.hashar_id is None and r.vehicle_id not in away]
     if not src:
         raise not_found("schedule")
     names = await mahalla_map(db, district_id)  # kechadan beri faolsizlangan mahalla / obyekt ko'chirilmaydi
     objs = {o.id for o in await object_list(db, district_id)}
-    off = [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await day_off(db, district_id, from_day)]
+    off = [{"vehicle_id": o.vehicle_id, "reason": o.reason} for o in await day_off(db, district_id, from_day) if o.vehicle_id not in away]
     return await save_day(db, actor, district_id, day, off=off, change_reason=change_reason, rows=[
         {"vehicle_id": r.vehicle_id, "driver_id": r.driver_id, "service": r.service, "mahallas": r.mahallas, "task": r.task,
          "mahalla_ids": [i for i in r.mahalla_ids if i in names], "object_ids": [i for i in r.object_ids if i in objs]}

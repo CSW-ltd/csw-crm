@@ -21,6 +21,7 @@ export function NotificationBell() {
     if (!(key in MESSAGES) || !n.params) return n.message;
     const p: Record<string, string | number> = {};
     for (const [k, v] of Object.entries(n.params)) if (v !== null && v !== undefined) p[k] = v as string | number;
+    if (typeof p.what === "string" && `hz_${p.what}` in MESSAGES) p.what = t(`hz_${p.what}` as MessageKey);  // hashar holati
     return t(key, p);
   }, [t]);
   const load = useCallback(async () => { const r = await notificationsApi.mine(); setItems(r.items); setUnread(r.unread); }, []);

@@ -17,7 +17,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
-from app.services.gps import (alert_report, alerts_view, book, compare_view, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, transfers,
+from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, transfers,
                               recalc, repairs, vehicles_view, visits_view, waybills, yearly)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -236,7 +236,17 @@ async def get_schedule(day: date | None = None, district_id: int | None = Query(
                         for o in await schedule.object_list(db, d)],
             "vehicles": [{"id": v.id, "plate": v.plate, "model": v.model} for v in vehicles],
             "drivers": [{"id": u.id, "full_name": u.full_name, "phone": u.phone} for u in staff],
-            "defaults": {str(k): v for k, v in (await drivers.defaults(db, d)).items()}}
+            "defaults": {str(k): v for k, v in (await drivers.defaults(db, d)).items()},
+            "lent": await hashar.day_lent(db, d, day),  # hashar: shu kuni boshqa tumanga berilgan o'z texnikasi
+            "hashar_from": {str(r.vehicle_id): n for r, n in await _guest_from(db, rows)}}  # hashar: boshqa tuman texnikasi → egasi tumani
+
+
+async def _guest_from(db: AsyncSession, rows) -> list:
+    from sqlalchemy import select
+    from app.models import District
+    g = [r for r in rows if r.hashar_id]
+    names = dict((await db.execute(select(District.id, District.name).where(District.id.in_([r.vehicle.district_id for r in g] or [-1])))).all())
+    return [(r, names.get(r.vehicle.district_id, "")) for r in g]
 
 
 @router.put("/schedule")
@@ -269,6 +279,40 @@ async def schedule_week(from_: date = Query(..., alias="from"), district_id: int
 
 
 Admin = Depends(require_roles(Role.admin))
+
+
+# ---------------- hashar (bir kunlik yordam, 2026-12-19) ----------------
+@router.get("/hashar")
+async def hashar_list(from_: date | None = Query(None, alias="from"), to: date | None = None, district_id: int | None = Query(None),
+                      user: User = Book, db: AsyncSession = DB) -> dict:
+    """So'ralgan va berilgan hasharlar (sukut — 7 kun oldindan ertagacha)."""
+    t = schedule.today()
+    return await hashar.listing(db, user, district_id, from_ or t - timedelta(days=7), to or t + timedelta(days=1))
+
+
+@router.get("/hashar/options")
+async def hashar_options(day: date, district_id: int | None = Query(None), user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await hashar.options(db, user, _district(user, district_id), day)
+
+
+@router.post("/hashar", status_code=201)
+async def hashar_request(body: hashar.HasharIn, user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await hashar.request(db, user, body)
+
+
+@router.post("/hashar/{hid}/approve")
+async def hashar_approve(hid: int, body: hashar.DecideIn, user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await hashar.approve(db, user, hid, body)
+
+
+@router.post("/hashar/{hid}/reject")
+async def hashar_reject(hid: int, body: hashar.DecideIn, user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await hashar.reject(db, user, hid, body)
+
+
+@router.post("/hashar/{hid}/cancel")
+async def hashar_cancel(hid: int, body: hashar.DecideIn, user: User = Edit, db: AsyncSession = DB) -> dict:
+    return await hashar.cancel(db, user, hid, body)
 
 
 def _base(request: Request) -> str:

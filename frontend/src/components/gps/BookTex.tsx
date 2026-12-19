@@ -103,7 +103,7 @@ export function TexDaySheet({ rep, sel, onSel, onDrill }: { rep: TexReport; sel:
   const row = (x: TexRow, n: number) => {
     const v = x.v, full = x.went && x.has_gps, O = Math.round(v.poligon ?? 0);
     const P = v.probeg ?? 0, Q = v.yoqilgi ?? 0, I = v.umumiy ?? 0, b = v.tezlik_oraliq ?? [];
-    const place = x.mahallas.join(", ") || (x.service === "legal" ? t("tx_legal") : "") || (x.task ?? "");
+    const place = (x.hashar ? `${t("hz_tex", { to: x.hashar })}: ` : "") + (x.mahallas.join(", ") || (x.service === "legal" ? t("tx_legal") : "") || (x.task ?? ""));
     const note = x.has_gps === false ? t("tex_no_gps") : x.error ? t("tx_error") : "";
     return <tr key={x.vehicle_id} data-veh={x.plate} onClick={() => onSel(x.vehicle_id)} style={{ cursor: "pointer" }}>
       <XTd num sx={sel === x.vehicle_id ? { bgcolor: "action.selected" } : undefined}>{n}{x.flag && <Tooltip title={t(`tx_flag_${x.flag}` as MessageKey)}>

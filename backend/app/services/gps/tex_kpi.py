@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import not_found
 from app.gps.texnika import band_of, trips_of, unpack_track
-from app.models import CoverageDay, CoverageVehicle, Mahalla, User, UserDistrict, Vehicle, VehicleDay, VehicleDayTrack, VehicleTrack, WorkSchedule
+from app.models import CoverageDay, CoverageVehicle, Mahalla, User, UserDistrict, Vehicle, VehicleDay, VehicleDayTrack, VehicleTrack
 from app.models.enums import Role
 
 LONG_IDLE = 30  # kun — «uzoq vaqtdan beri turib qolgan»
@@ -41,8 +41,8 @@ async def dispatchers(db: AsyncSession, district_id: int) -> list[dict]:
 
 async def _drivers(db: AsyncSession, district_id: int, d0: date, d1: date) -> dict[tuple[int, date], dict]:
     """(mashina, kun) → haydovchi {name, phone}; CRM'da topilmagan — svodka matni (telefonsiz)."""
-    sched = list((await db.execute(select(WorkSchedule).where(WorkSchedule.district_id == district_id, WorkSchedule.day >= d0,
-                                                              WorkSchedule.day < d1))).scalars())
+    from app.services import schedule
+    sched = await schedule.owner_rows(db, district_id, d0, d1 - timedelta(days=1))  # hasharga berilgan o'z texnikasi ham
     users = {u.id: u for u in (await db.execute(select(User).where(
         User.id.in_([s.driver_id for s in sched if s.driver_id] or [-1])))).scalars()}
     out = {}
@@ -68,12 +68,13 @@ def _no_times(v: dict) -> bool:
 async def day_kpi(db: AsyncSession, district_id: int, day: date) -> dict:
     from app.services.gps import texnika_view
     rep = await texnika_view.report(db, district_id, day)
-    sched = {s.vehicle_id: s for s in (await db.execute(select(WorkSchedule).where(WorkSchedule.district_id == district_id,
-                                                                                   WorkSchedule.day == day))).scalars()}
+    from app.services import schedule
+    sched = {s.vehicle_id: s for s in await schedule.owner_rows(db, district_id, day)}
     drivers = await _drivers(db, district_id, day, day + timedelta(days=1))
     cov = {c.mahalla_id: c for c in (await db.execute(select(CoverageDay).where(CoverageDay.district_id == district_id,
                                                                                CoverageDay.day == day))).scalars()}
-    names = {m.id: m.name for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == district_id))).scalars()}
+    names = {m.id: m.name for m in (await db.execute(select(Mahalla).where(
+        (Mahalla.district_id == district_id) | Mahalla.id.in_([i for x in sched.values() for i in x.mahalla_ids] or [-1])))).scalars()}
     went, not_went, km, pol, events = [], [], [], [], []
     bands, no_times = [0, 0, 0], False
     for x in rep["rows"]:

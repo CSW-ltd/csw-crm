@@ -160,6 +160,9 @@ async def missed_days(db: AsyncSession, district_id: int, d0: date, d1: date, to
                                                                   WorkSchedule.day < hi).distinct())).scalars())
     filled |= set((await db.execute(select(VehicleDayOff.day).where(VehicleDayOff.district_id == district_id, VehicleDayOff.day >= d0,
                                                                     VehicleDayOff.day < hi).distinct())).scalars())
+    from app.models import Hashar  # texnikasi hasharga berilgan kun ham to'ldirilgan
+    filled |= set((await db.execute(select(Hashar.day).where(Hashar.from_district_id == district_id, Hashar.status == "approved",
+                                                             Hashar.day >= d0, Hashar.day < hi).distinct())).scalars())
     return work - filled
 
 

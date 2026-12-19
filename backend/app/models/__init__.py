@@ -558,6 +558,7 @@ class WorkSchedule(TimestampMixin, Base):
     driver_text: Mapped[str | None] = mapped_column(String(150))  # ТЕХ СВОДКА'dagi haydovchi ismi — CRM'da topilmagan bo'lsa
     task: Mapped[str | None] = mapped_column(String(40))  # maxsus topshiriq («Наряд», «Захира») — mahalla emas
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    hashar_id: Mapped[int | None] = mapped_column(ForeignKey("hashar.id", ondelete="SET NULL"))  # bir kunlik yordam (0070) — boshqa tuman texnikasi
     vehicle: Mapped[Vehicle] = relationship()
     driver: Mapped[User | None] = relationship(foreign_keys=[driver_id])
     mahalla_rows: Mapped[list["WorkScheduleMahalla"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
@@ -1538,3 +1539,25 @@ class VehicleTransfer(Base):
     reason: Mapped[str] = mapped_column(Text)
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Hashar(Base):
+    """Hashar — bir kunlik yordam (0070, qaror 2026-12-19): qabul qiluvchi tuman (to) boshqa tuman (from — mashina egasi) texnikasini
+    bir kunga so'raydi, egasi beradi. Berilganda work_schedule qatori qabul qiluvchi tumanda (hashar_id bilan) — MFY qamrovi u yerda;
+    texnika (km, motosoat, yillik hisob) va yo'l varaqasi — egasi tumanida. status: requested / approved / rejected / expired / cancelled."""
+    __tablename__ = "hashar"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), index=True)
+    from_district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    to_district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    status: Mapped[str] = mapped_column(String(12), default="requested")
+    service: Mapped[str] = mapped_column(String(12), default="individual")
+    mahalla_ids: Mapped[str] = mapped_column(Text, default="[]")
+    object_ids: Mapped[str] = mapped_column(Text, default="[]")
+    note: Mapped[str | None] = mapped_column(String(500))
+    requested_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

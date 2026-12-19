@@ -31,7 +31,8 @@ type Mode = Service | "off" | "repair" | "none";
 /** G2: wasRepair — kun ochilganda nosoz edi (repairFrom dan); closeReason — «Nosozdan chiqarish» izohi. */
 interface Line { vehicle_id: number; plate: string; driver_id: number | null; mode: Mode; mahalla_ids: number[]; object_ids: number[];
   note: string | null; reason: string; driver_text?: string | null; task?: string | null;
-  wasRepair?: boolean; repairFrom?: string; closeReason?: string }
+  wasRepair?: boolean; repairFrom?: string; closeReason?: string;
+  /** hashar: shu kuni boshqa tumanga berilgan (qabul qiluvchi tuman nomi) — qator tahrirlanmaydi */ lent?: string }
 const REASON_MIN = 10;
 const sorted = (a: number[]) => [...a].sort((x, y) => x - y);
 const snap = (l: Line) => JSON.stringify([l.driver_id, l.mode, sorted(l.mahalla_ids), sorted(l.object_ids), l.note,
@@ -47,17 +48,18 @@ function toLines(d: ScheduleDay): Line[] {
   const by = new Map(d.rows.map((r) => [r.vehicle_id, r]));
   const off = new Map((d.off ?? []).map((o) => [o.vehicle_id, o.reason]));
   const rep = new Map((d.repairs ?? []).map((o) => [o.vehicle_id, o]));
+  const lent = new Map((d.lent ?? []).map((x) => [x.vehicle_id, x.to]));
   const ids = new Set(d.vehicles.map((v) => v.id));
   const on = d.rows.filter((r) => ids.has(r.vehicle_id)).map((r) => r.vehicle_id);
-  const rest = d.vehicles.map((v) => v.id).filter((id) => !by.has(id));
-  const order = [...on, ...rest.filter((id) => rep.has(id)), ...rest.filter((id) => !rep.has(id) && off.has(id)),
-    ...rest.filter((id) => !rep.has(id) && !off.has(id))];
+  const rest = d.vehicles.map((v) => v.id).filter((id) => !by.has(id) && !lent.has(id));
+  const order = [...on, ...[...lent.keys()].filter((id) => ids.has(id)), ...rest.filter((id) => rep.has(id)),
+    ...rest.filter((id) => !rep.has(id) && off.has(id)), ...rest.filter((id) => !rep.has(id) && !off.has(id))];
   return order.map((id) => {
     const r = by.get(id), v = d.vehicles.find((x) => x.id === id)!, rp = rep.get(id);
     return { vehicle_id: id, plate: v.plate, driver_id: r?.driver_id ?? null,
       mode: r ? r.service : rp ? "repair" : off.has(id) ? "off" : "none",
       mahalla_ids: r?.mahalla_ids ?? [], object_ids: r?.object_ids ?? [], note: r?.mahallas ?? null, reason: rp ? rp.reason : off.get(id) ?? "",
-      driver_text: r?.driver_text ?? null, task: r?.task ?? null, wasRepair: !!rp, repairFrom: rp?.from_day, closeReason: "" };
+      driver_text: r?.driver_text ?? null, task: r?.task ?? null, wasRepair: !!rp, repairFrom: rp?.from_day, closeReason: "", lent: lent.get(id) };
   });
 }
 
@@ -65,7 +67,7 @@ function toLines(d: ScheduleDay): Line[] {
 function withDefaults(d: ScheduleDay, ls: Line[]): Line[] {
   if (!d.can_edit || d.too_old || d.rows.length || d.day < localDay()) return ls;
   return ls.map((l) => { const x = d.defaults?.[String(l.vehicle_id)];
-    return x && l.mode === "none" && x.mahalla_ids.length ? { ...l, mode: "individual", driver_id: x.driver_id, mahalla_ids: x.mahalla_ids } : l; });
+    return x && l.mode === "none" && !l.lent && x.mahalla_ids.length ? { ...l, mode: "individual", driver_id: x.driver_id, mahalla_ids: x.mahalla_ids } : l; });
 }
 
 // mavzu ranglari — yorug' va qorong'i mavzuda ham o'qiladi
@@ -119,16 +121,19 @@ export function ScheduleSection({ district, title }: { district: number; title?:
   const objects = useMemo(() => data?.objects ?? [], [data]);
   const mName = useMemo(() => new Map(mahallas.map((m) => [m.id, m.name])), [mahallas]);
   const oById = useMemo(() => new Map(objects.map((o) => [o.id, o])), [objects]);
+  const guests = useMemo(() => (data?.rows ?? []).filter((r) => r.hashar_id), [data]);  // hashar: boshqa tuman texnikasi
   const owners = useMemo(() => {  // mahalla → shu kuni biriktirilgan mashinalar
     const o = new Map<number, string[]>();
     lines.filter((l) => l.mode === "individual").forEach((l) => l.mahalla_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), l.plate])));
+    guests.forEach((g) => g.mahalla_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), g.plate ?? ""])));
     return o;
-  }, [lines]);
+  }, [lines, guests]);
   const objOwners = useMemo(() => {  // МСП / konteyner → mashinalar
     const o = new Map<number, string[]>();
     lines.filter(working).forEach((l) => l.object_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), l.plate])));
+    guests.forEach((g) => g.object_ids.forEach((id) => o.set(id, [...(o.get(id) ?? []), g.plate ?? ""])));
     return o;
-  }, [lines]);
+  }, [lines, guests]);
   const unassigned = mahallas.filter((m) => !owners.has(m.id));
   const freeList = (k: GpsObjectKind) => objects.filter((o) => o.kind === k && !objOwners.has(o.id));
   const freeObj = (k: GpsObjectKind) => freeList(k).length;
@@ -189,13 +194,14 @@ export function ScheduleSection({ district, title }: { district: number; title?:
       const prev = new Map(toLines(y).map((l) => [l.vehicle_id, l]));
       const ok = new Set(mahallas.map((m) => m.id));
       setLines((ls) => ls.map((l) => { const p = prev.get(l.vehicle_id);
-        return p && p.mode !== "repair" && l.mode !== "repair" ? { ...l, driver_id: p.driver_id, mode: p.mode, mahalla_ids: p.mahalla_ids.filter((id) => ok.has(id)),
+        return p && p.mode !== "repair" && l.mode !== "repair" && !l.lent ? { ...l, driver_id: p.driver_id, mode: p.mode, mahalla_ids: p.mahalla_ids.filter((id) => ok.has(id)),
           object_ids: p.object_ids.filter((id) => oById.has(id)), note: p.note, reason: p.reason } : l; }));
       toast(t("sch_copied_unsaved", { d: dmy(localDay(-1, day)) }));
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
 
-  const status = (l: Line) => l.mode === "none" ? { label: t("gr_st_none"), color: MODE_COLOR.none }
+  const status = (l: Line) => l.lent ? { label: t("hz_lent", { to: l.lent }), color: "secondary.main" }
+    : l.mode === "none" ? { label: t("gr_st_none"), color: MODE_COLOR.none }
     : l.mode === "off" ? { label: t("sch_st_off"), color: MODE_COLOR.off }
     : l.mode === "repair" ? { label: t("gr_st_repair"), color: MODE_COLOR.repair }
     : l.mode === "legal" ? { label: t("sch_st_legal"), color: MODE_COLOR.legal }
@@ -308,6 +314,18 @@ export function ScheduleSection({ district, title }: { district: number; title?:
       {!ro && <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("sch_hint_e1")}</Typography>}
       {data && mahallas.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>{t("sch_no_mahalla_list")}</Alert>}
       {data && objects.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }} data-no-objects>{t("sch_no_objects")}</Alert>}
+      {guests.length > 0 && <Paper variant="outlined" sx={{ p: 1.25, mb: 1.5 }} id="grafik-guests">
+        <Typography variant="subtitle2">{t("hz_guests")}</Typography>
+        <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.5 }}>{t("hz_guests_hint")}</Typography>
+        {guests.map((g) => <Stack key={g.vehicle_id} direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center" sx={{ py: 0.5 }}
+          data-guest={g.plate}>
+          <Typography sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>{g.plate}</Typography>
+          <Chip size="small" color="secondary" variant="outlined" label={data?.hashar_from?.[String(g.vehicle_id)] ?? ""} />
+          {g.driver_name && <Typography variant="body2" color="text.secondary">{g.driver_name}</Typography>}
+          {g.mahalla_ids.map((id) => <Chip key={`m${id}`} size="small" label={mName.get(id) ?? `#${id}`} />)}
+          {g.object_ids.map((id) => <Chip key={`o${id}`} size="small" variant="outlined" label={oById.get(id)?.name ?? `#${id}`} />)}
+        </Stack>)}
+      </Paper>}
       {!data ? <CircularProgress size={24} /> : lines.length === 0 ? <Alert severity="info">{t("sch_no_vehicles")}</Alert> :
       <Box sx={{ display: "grid", gap: 1.5, alignItems: "start", gridTemplateColumns: { xs: "1fr", xl: "minmax(0,1fr) 300px" } }}>
         <Box sx={{ minWidth: 0 }}>
@@ -335,7 +353,7 @@ export function ScheduleSection({ district, title }: { district: number; title?:
                     <TableCell sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap", ...STICK(44), ...EDGE }}>{l.plate}</TableCell>
                     <TableCell>
                       <Select size="small" fullWidth value={l.mode} onChange={(e) => setMode(l.vehicle_id, e.target.value as Mode)} data-mode={l.mode}
-                        disabled={ro} renderValue={() => <Stack direction="row" spacing={1} alignItems="center">
+                        disabled={ro || !!l.lent} renderValue={() => <Stack direction="row" spacing={1} alignItems="center">
                           <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: st.color, flexShrink: 0 }} />
                           <Typography variant="body2" sx={{ color: st.color, fontWeight: 600 }} noWrap>{st.label}</Typography></Stack>}>
                         <MenuItem value="individual">{t("sch_mode_individual")}</MenuItem>

@@ -23,7 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.db.base import utcnow
 from app.gps import alerts, feeds, objects, tokens
 from app.gps.client import GpsError, WialonClient
-from app.models import GpsSource, Vehicle, VehicleDay, VehicleDayTrack, VehicleIdle, WorkSchedule
+from app.models import GpsSource, Vehicle, VehicleDay, VehicleDayTrack, VehicleIdle
+from app.services import schedule
 from app.services.gps import cov_settings, yearly
 
 log = logging.getLogger("gps_worker.texnika")
@@ -494,8 +495,7 @@ class Runner:
         final = now_ts >= day_start(day + timedelta(days=1)) + fh * 3600 + fm * 60
         vehicles = list((await db.execute(select(Vehicle).where(Vehicle.district_id == district_id, Vehicle.is_active)
                                           .order_by(Vehicle.plate))).scalars())
-        sched = {r.vehicle_id: r for r in (await db.execute(select(WorkSchedule).where(
-            WorkSchedule.district_id == district_id, WorkSchedule.day == day))).scalars()}
+        sched = {r.vehicle_id: r for r in await schedule.owner_rows(db, district_id, day)}  # hasharga berilgani ham
         links = await feeds.links(db, district_id, [v.id for v in vehicles])  # o'z ulanishi, bo'lmasa obyektni ko'radigan boshqasi
         own = await feeds.own_source(db, district_id)  # hisobot shablonlari nomlari — tumanning o'z ulanishidan
         old = {r.vehicle_id: r for r in (await db.execute(select(VehicleDay).where(
@@ -574,8 +574,7 @@ class Runner:
         trace = await Trace.load(db, district_id, st)
         rows = list((await db.execute(select(VehicleDay).where(VehicleDay.district_id == district_id, VehicleDay.day == day,
                                                                   *no_trace(bool(trace.poligon))))).scalars())
-        sched = {r.vehicle_id: r for r in (await db.execute(select(WorkSchedule).where(
-            WorkSchedule.district_id == district_id, WorkSchedule.day == day))).scalars()}
+        sched = {r.vehicle_id: r for r in await schedule.owner_rows(db, district_id, day)}  # hasharga berilgani ham
         links = await feeds.links(db, district_id, [r.vehicle_id for r in rows])
         n = self.trace_errors = 0
         for r in rows:

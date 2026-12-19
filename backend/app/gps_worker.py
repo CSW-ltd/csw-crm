@@ -158,7 +158,8 @@ async def texnika_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) ->
 
 
 async def recalc_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
-    """G2: «15 kunni qayta hisoblash» navbati (har 30 s tekshiradi) va soatda bir marta — to'ldirilmagan grafik ogohlantirishi."""
+    """G2: «15 kunni qayta hisoblash» navbati (har 30 s tekshiradi), hashar so'rovlari muddati va soatda bir marta — to'ldirilmagan
+    grafik ogohlantirishi."""
     from app.gps import recalc
     from app.services.gps import repairs
     runners = {"coverage": coverage.Runner(live.LivePoller()), "texnika": texnika.Runner(live.LivePoller()),
@@ -173,6 +174,13 @@ async def recalc_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> 
                     log.info("qayta hisoblash: %s kun", n)
             except Exception:
                 log.exception("qayta hisoblash xatosi")
+            try:  # hashar: javob muddati o'tgan so'rovlar
+                from app.services.gps import hashar
+                async with sessionmaker() as db:
+                    if h := await hashar.expire(db):
+                        log.info("hashar: %s so'rov muddati o'tdi", h)
+            except Exception:
+                log.exception("hashar muddati tekshiruvi xatosi")
             if asyncio.get_running_loop().time() - last_missed >= 3600:
                 last_missed = asyncio.get_running_loop().time()
                 try:

@@ -30,6 +30,8 @@ import { AlertReport } from "@/components/gps/AlertReport";
 import { useOpenAlerts } from "@/components/gps/AlertsBoard";
 import { LiveTab } from "./LiveTab";
 import { ScheduleSection } from "./ScheduleSection";
+import { Hashar } from "@/components/gps/Hashar";
+import HasharIcon from "@mui/icons-material/Handshake";
 import { CovBook } from "@/components/gps/CovBook";
 import { DistrictBook } from "@/components/gps/DistrictBook";
 import { TexBook, TexDistricts } from "@/components/gps/TexBook";
@@ -57,7 +59,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "headfirms" | "drivers" | "tex" | "red" | "yellow" | "schedule" | "live" | "locations" | "sites";
+type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "headfirms" | "drivers" | "tex" | "red" | "yellow" | "schedule" | "hashar" | "live" | "locations" | "sites";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); ogohlantirishlarga hudud manageri javob beradi
@@ -67,6 +69,7 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "red", label: "gps_tab_red", icon: <RedIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "yellow", label: "gps_tab_yellow", icon: <YellowIcon fontSize="small" />, group: "nav_g_appeals" },
   { id: "schedule", label: "gps_tab_schedule", icon: <ScheduleIcon fontSize="small" />, group: "nav_g_plans" },
+  { id: "hashar", label: "hz_nav", icon: <HasharIcon fontSize="small" />, group: "nav_g_plans" },  // bir kunlik yordam (2026-12-19)
   { id: "tex", label: "tex_title", icon: <TruckIcon fontSize="small" />, group: "nav_g_plans" },  // Qamrovdan alohida panel
   // SmartGPS «Мониторинг» ro'yxatidan avtomatik kelgan mashinalar (doira bo'yicha)
   { id: "vehicles", label: "mv_nav", icon: <FleetIcon fontSize="small" />, group: "nav_g_plans" },
@@ -84,7 +87,7 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
 const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal", "headalerts", "headfirms"]);
 // R2b: menyu bo'limi → rahbar yopa oladigan funksiya
 const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", red: "gps_requests",
-  yellow: "gps_requests", schedule: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", drivers: "gps_drivers", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
+  yellow: "gps_requests", schedule: "gps_schedule", hashar: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", drivers: "gps_drivers", live: "gps_live", locations: "gps_locations", sites: "gps_sites" };
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
 /**
@@ -273,6 +276,8 @@ export function GpsHome() {
           ? <Stack spacing={2}>{districts!.map((d) => <ScheduleSection key={d.id} district={d.id} title={d.name} />)}</Stack>
           : <ScheduleSection key={sel} district={sel} />}
       </Box>}
+      {tab === "hashar" && sel != null && <Hashar key={String(sel)} district={one}
+        canEdit={user?.role === "gps" && !closed("gps_schedule_edit", one) && !closed("gps_hashar", one)} />}
       {tab === "vehicles" && sel != null && <Box sx={{ maxWidth: 1400 }}>
         <MyFleet key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
           canNoGps={user?.role === "gps" && !closed("gps_vehicles_edit")} canPassport={(d) => user?.role === "gps" && !closed("gps_passport_edit", d)} />

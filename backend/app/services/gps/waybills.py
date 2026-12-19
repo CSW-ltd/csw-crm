@@ -42,9 +42,19 @@ async def sync(db: AsyncSession, actor: User | None, district_id: int, day: date
     """Kun grafigi bo'yicha varaqlarni yangilaydi (commit chaqiruvchida). Qaytaradi: {created, kept, annulled}."""
     from app.services import schedule
     await db.flush()
-    rows = await schedule.day_rows(db, district_id, day)
+    from sqlalchemy.orm import selectinload
+    from app.models import Vehicle, WorkSchedule
+    rows = [r for r in await schedule.day_rows(db, district_id, day) if r.hashar_id is None]
+    # hashar: o'z texnikasi boshqa tumanda — varaq egasi tumanida («Hashar: X tuman»)
+    rows += list((await db.execute(select(WorkSchedule).join(Vehicle, Vehicle.id == WorkSchedule.vehicle_id).where(
+        WorkSchedule.day == day, WorkSchedule.hashar_id.is_not(None), Vehicle.district_id == district_id,
+        WorkSchedule.district_id != district_id).options(selectinload(WorkSchedule.vehicle), selectinload(WorkSchedule.driver)))).scalars())
     ctx = await _context(db, district_id)
-    mnames = {m.id: m.name for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == district_id))).scalars()}
+    hdist = dict((await db.execute(select(District.id, District.name).where(
+        District.id.in_([r.district_id for r in rows if r.hashar_id] or [-1])))).all())
+    mids = sorted({i for r in rows for i in r.mahalla_ids})
+    mnames = {m.id: m.name for m in (await db.execute(select(Mahalla).where(
+        (Mahalla.district_id == district_id) | Mahalla.id.in_(mids or [-1])))).scalars()}
     oids = sorted({i for r in rows for i in r.object_ids})
     objs = {o.id: o for o in (await db.execute(select(GpsObject).where(GpsObject.id.in_(oids or [-1])))).scalars()}
     old = {w.vehicle_id: w for w in (await db.execute(select(Waybill).where(
@@ -62,6 +72,8 @@ async def sync(db: AsyncSession, actor: User | None, district_id: int, day: date
                       "mahallas": [mnames[i] for i in r.mahalla_ids if i in mnames],
                       "msp": [objs[i].name for i in r.object_ids if i in objs and objs[i].kind == "msp"],
                       "kon": [objs[i].name for i in r.object_ids if i in objs and objs[i].kind == "kon"], "cargo": CARGO}
+        if r.hashar_id:
+            data["hashar"] = hdist.get(r.district_id, "")
         h = _hash(data)
         seen.add(v.id)
         w = old.get(v.id)

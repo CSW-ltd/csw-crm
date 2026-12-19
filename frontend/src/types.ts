@@ -300,7 +300,8 @@ export interface ScheduleRow { id?: number; vehicle_id: number; plate?: string; 
   /** izoh: ro'yxatda topilmagan nomlar / erkin matn */ mahallas: string | null;
   mahalla_ids: number[]; mahalla_names?: string[];
   /** МСП / konteynerlar (PR-E1) */ object_ids: number[];
-  /** ТЕХ СВОДКА: CRM'da topilmagan haydovchi ismi; maxsus topshiriq («Наряд») */ driver_text?: string | null; task?: string | null }
+  /** ТЕХ СВОДКА: CRM'da topilmagan haydovchi ismi; maxsus topshiriq («Наряд») */ driver_text?: string | null; task?: string | null;
+  /** hashar: boshqa tuman texnikasi (bir kunlik yordam) — shu qator hashar oynasida o'zgaradi */ hashar_id?: number | null }
 /** ТЕХ СВОДКА qatori, mashinasi CRM'da topilmagan — saqlangan, bog'lanmagan */
 export interface UnlinkedRow { id: number; raw_plate: string; not_found: true; service: Service; task: string | null; driver_id: number | null;
   driver_name: string | null; driver_text: string | null; mahalla_ids: number[]; mahalla_names: string[]; mahallas: string | null }
@@ -317,7 +318,18 @@ export interface ScheduleDay { day: string; district_id: number; rows: ScheduleR
   /** G1: bugungi / o'tgan kun saqlangan — o'zgarish izoh bilan; shu kun o'zgarishlari tarixi */
   locked?: boolean; changes?: ScheduleChangeItem[];
   /** G2: «Nosoz» (davom etadi), 15 kundan eski kun — faqat ko'rish (admin ochadi) */
-  repairs?: RepairItem[]; too_old?: boolean; window_days?: number; can_unlock?: boolean }
+  repairs?: RepairItem[]; too_old?: boolean; window_days?: number; can_unlock?: boolean;
+  /** Hashar: shu kuni boshqa tumanga berilgan o'z texnikasi; boshqa tuman texnikasi → egasi tumani nomi */
+  lent?: { vehicle_id: number; hashar_id: number; to: string; to_district_id: number }[]; hashar_from?: Record<string, string> }
+export type HasharStatus = "requested" | "approved" | "rejected" | "expired" | "cancelled";
+export interface HasharItem { id: number; day: string; status: HasharStatus; vehicle_id: number; plate: string; from_district_id: number; from: string;
+  to_district_id: number; to: string; service: Service; mahalla_ids: number[]; mahallas: string[]; object_ids: number[]; objects: string[];
+  note: string | null; requested_by: string | null; decided_by: string | null; decided_at: string | null; decision_note: string | null; created_at: string }
+export interface HasharList { incoming: HasharItem[]; outgoing: HasharItem[]; pending: number; can_head: boolean }
+export interface HasharOptions { day: string; to_district_id: number; districts: { id: number; name: string }[];
+  vehicles: { id: number; plate: string; model: string | null; gps_name: string | null; district_id: number; repair: boolean;
+    hashar: HasharStatus | null; planned: boolean }[];
+  mahallas: { id: number; name: string }[]; objects: { id: number; kind: GpsObjectKind; name: string }[] }
 /** W: yo'l varaqasi (Путевой лист 4-c) */
 export interface Waybill { id: number; number: number; day: string; vehicle_id: number; status: "active" | "annulled"; url: string; qr: string;
   provider: string; region: string; district: string; poligon: string[]; plate: string; model: string; driver: string;
@@ -780,7 +792,7 @@ export interface TexRow { vehicle_id: number; plate: string; model: string | nul
   shift: { start: string | null; end: string | null; open: boolean } | null; v: TexValues; trip: { time: number; km: number; fuel: number } | null;
   idle: { since: string | null; days: number | null; unknown: boolean; manual: boolean } | null;
   /** G2: grafikda holati yo'q, lekin yurgan (unplanned — qizil «!»); nosoz / «Chiqmaydi» bo'lib yurgan — to'q sariq */
-  repair?: boolean; flag?: "unplanned" | "repair_went" | "off_went" | null }
+  repair?: boolean; flag?: "unplanned" | "repair_went" | "off_went" | null; /** hashar: shu kuni qaysi tumanga berilgan */ hashar?: string | null }
 export interface TexReport { day: string; district_id: number; rows: TexRow[]; final: boolean; computed_at: string | null;
   timeline: { vehicle_id: number; plate: string; segs: [number, number, "mv" | "st"][] }[];
   kpi: { out: number; all: number; idle: number; idle_max: number; km: number; fuel: number; poligon: number; stop10: number; stop10_s: number; speed: number } }

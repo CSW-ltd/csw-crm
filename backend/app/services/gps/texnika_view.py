@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import invalid, not_found
-from app.models import GpsSource, Mahalla, Vehicle, VehicleDay, VehicleIdle, WorkSchedule
+from app.models import GpsSource, Mahalla, Vehicle, VehicleDay, VehicleIdle
 from app.services.gps import cov_settings
 
 TZ = timezone(timedelta(hours=5))
@@ -59,9 +59,14 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
                                       .order_by(Vehicle.plate))).scalars())
     rows = {r.vehicle_id: r for r in (await db.execute(select(VehicleDay).where(VehicleDay.district_id == district_id,
                                                                                 VehicleDay.day == day))).scalars()}
-    sched = {r.vehicle_id: r for r in (await db.execute(select(WorkSchedule).where(WorkSchedule.district_id == district_id,
-                                                                                   WorkSchedule.day == day))).scalars()}
-    names = {m.id: m.name for m in (await db.execute(select(Mahalla).where(Mahalla.district_id == district_id))).scalars()}
+    from app.models import District
+    from app.services import schedule
+    sched = {r.vehicle_id: r for r in await schedule.owner_rows(db, district_id, day)}  # hasharga berilgani ham
+    away = {r.vehicle_id: r.district_id for r in sched.values() if r.hashar_id}
+    hdist = dict((await db.execute(select(District.id, District.name).where(District.id.in_(list(away.values()) or [-1])))).all())
+    mids = [i for r in sched.values() for i in r.mahalla_ids]
+    names = {m.id: m.name for m in (await db.execute(select(Mahalla).where(
+        (Mahalla.district_id == district_id) | Mahalla.id.in_(mids or [-1])))).scalars()}
     from app.models import User
     drivers = {u.id: u.full_name for u in (await db.execute(select(User).where(
         User.id.in_([s.driver_id for s in sched.values() if s.driver_id] or [-1])))).scalars()}
@@ -90,7 +95,7 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
                         "mahallas": [names[i] for i in s.mahalla_ids if i in names] if s else [],
                         "service": s.service if s else None, "task": s.task if s else None,
                         "shift": None, "shift_ts": (None, None, False), "v": {}, "trip": None, "idle": None,
-                        "repair": v.id in broken, "flag": None})
+                        "repair": v.id in broken, "flag": None, "hashar": hdist.get(away[v.id]) if v.id in away else None})
             continue
         it = None
         if r is not None and not went:
@@ -105,7 +110,7 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
                               "open": r.shift_open} if r and r.shift_start else None,
                     "shift_ts": (_epoch(r.shift_start), _epoch(r.shift_end), r.shift_open) if r and r.shift_start else (None, None, False),
                     "v": vals, "trip": _trip(vals) if went else None, "idle": it,
-                    "repair": v.id in broken, "flag": flag(v.id, went)})
+                    "repair": v.id in broken, "flag": flag(v.id, went), "hashar": hdist.get(away[v.id]) if v.id in away else None})
         if r and r.shift_start:
             segs.append({"vehicle_id": v.id, "plate": v.plate, "segs": json.loads(r.timeline or "[]")})
     out.sort(key=lambda x: (x["went"] or x["idle"] is None, -(x["idle"]["days"] or 10 ** 6) if x["idle"] else 0, x["plate"]))
