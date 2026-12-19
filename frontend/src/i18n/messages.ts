@@ -3507,6 +3507,10 @@ export const MESSAGES = {
   gpsc_remove: ["Ulanishni o'chirish", "Удалить подключение", "Delete connection"],
   gpsc_remove_q: ["Bu ulanish o'chirilsinmi? Tokeni yo'q va unga hech narsa bog'lanmagan ulanishgina o'chiriladi.", "Удалить это подключение? Удаляется только подключение без токена и без связанных данных.", "Delete this connection? Only a connection without tokens or linked data can be deleted."],
   fm_show_inactive: ["Faolsizlarni ko'rsatish", "Показать неактивные", "Show inactive"],
+  fm_account: ["SmartGPS akkaunti", "Аккаунт SmartGPS", "SmartGPS account"],
+  fm_no_account: ["Bog'lanmagan", "Не привязаны", "Not linked"],
+  fm_mark_all: ["Filtrdagi hammasi ({n})", "Все по фильтру ({n})", "All in filter ({n})"],
+  fm_unmark: ["Belgini olish", "Снять отметки", "Clear selection"],
   // backend xato kodlari
   err_transfer_reason: ["Ko'chirish sababini yozing (kamida 10 belgi)", "Укажите причину перевода (мин. 10 символов)", "Enter the reason for the move (min. 10 characters)"],
   err_same_district: ["Mashina allaqachon shu tumanda", "Машина уже в этом районе", "The vehicle is already in this district"],

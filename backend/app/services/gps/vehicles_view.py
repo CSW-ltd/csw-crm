@@ -21,7 +21,8 @@ from app.services.gps.names import plate_key
 ROLES = (Role.gps, Role.admin, Role.manager)
 STATUSES = ("online", "nosignal", "nogps", "unlinked", "inactive")
 PAGE = 10
-SORTS = ("plate", "gps_name", "district", "status", "last_at", "in_schedule", "origin", "passport", "firm")
+SORTS = ("plate", "gps_name", "district", "status", "last_at", "in_schedule", "origin", "passport", "firm", "account")
+NO_ACCOUNT = "-"  # account filtri: SmartGPS'ga bog'lanmagan mashinalar
 
 
 def _iso(d: datetime | None) -> str | None:
@@ -30,7 +31,8 @@ def _iso(d: datetime | None) -> str | None:
 
 async def listing(db: AsyncSession, user: User, *, region_id: int | None = None, district_id: int | None = None,
                   q: str | None = None, status: str | None = None, page: int = 1, now: datetime | None = None, page_size: int = PAGE, firm: int | None = None, passport: str | None = None,
-                  sort: str | None = None, desc: bool = False, active: bool | None = None) -> dict:
+                  sort: str | None = None, desc: bool = False, active: bool | None = None, account: str | None = None,
+                  with_ids: bool = False) -> dict:
     if user.role not in ROLES:
         raise forbidden("Mashinalar ro'yxati sizga ochiq emas")
     if district_id is not None:
@@ -43,9 +45,17 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
     vs = [v for v in (await db.execute(select(Vehicle).where(Vehicle.district_id.in_(list(dists) or [-1]))
                                        .order_by(Vehicle.plate))).scalars()]
     ids = [v.id for v in vs] or [-1]
-    servers = {s.id: s.server for s in (await db.execute(select(GpsSource))).scalars()}
-    links = {lk.vehicle_id: lk for lk in (await db.execute(select(VehicleLink).where(
-        VehicleLink.vehicle_id.in_(ids), VehicleLink.has_gps.is_(True)))).scalars()}
+    srcs = {s.id: s for s in (await db.execute(select(GpsSource))).scalars()}
+    servers = {i: s.server for i, s in srcs.items()}
+    vdist = {v.id: v.district_id for v in vs}
+
+    def rank(lk: VehicleLink) -> tuple:  # o'z tumani ulanishi → boshqa tuman → tumansiz umumiy (feeds.links tartibi)
+        did = srcs[lk.source_id].district_id if lk.source_id in srcs else None
+        return (0 if did == vdist.get(lk.vehicle_id) else 1 if did else 2, lk.id)
+    links: dict[int, VehicleLink] = {}
+    for lk in sorted((await db.execute(select(VehicleLink).where(VehicleLink.vehicle_id.in_(ids), VehicleLink.has_gps.is_(True)))).scalars(),
+                     key=rank):
+        links.setdefault(lk.vehicle_id, lk)
     pos = {p.vehicle_id: p for p in (await db.execute(select(VehiclePosition).where(VehiclePosition.vehicle_id.in_(ids)))).scalars()}
     planned = set((await db.execute(select(WorkSchedule.vehicle_id).where(WorkSchedule.day == schedule.today(),
                                                                           WorkSchedule.vehicle_id.in_(ids)))).scalars())
@@ -60,7 +70,7 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
         return "online" if p and now - p.at <= fresh else "nosignal"
 
     see = pp.sees_firm(user)
-    if firm is not None and not see:
+    if (firm is not None or account is not None or with_ids) and not see:
         raise forbidden("Firmalar GPS rol rahbari va adminga ochiq")
     firms = dict((await db.execute(select(VehicleFirm.id, VehicleFirm.name))).all()) if see else {}
     pas = {p.vehicle_id: p for p in (await db.execute(select(VehiclePassport).where(VehiclePassport.vehicle_id.in_(ids)))).scalars()}
@@ -74,26 +84,35 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
                      "region_id": d.region_id, "region": regions.get(d.region_id), "server": servers.get(lk.source_id) if lk else None,
                      "last_at": _iso(p.at if p else None), "speed": p.speed if p else None, "in_schedule": v.id in planned,
                      "status": state(v), "passport": len(pp.FIELDS) - len(hidden) - sum(k not in hidden for k in pp.missing(pas.get(v.id))),
-                     "passport_of": len(pp.FIELDS) - len(hidden)} | ({"firm_id": v.firm_id, "firm": firms.get(v.firm_id)} if see else {}))
+                     "passport_of": len(pp.FIELDS) - len(hidden)} | ({"firm_id": v.firm_id, "firm": firms.get(v.firm_id),
+                                                                     "account": srcs[lk.source_id].account if lk and lk.source_id in srcs else None} if see else {}))
     sel = [r for r in rows if (region_id is None or r["region_id"] == region_id) and (district_id is None or r["district_id"] == district_id)]
     if q and q.strip():
         k, low = plate_key(q), q.strip().lower()
         sel = [r for r in sel if (k and k in plate_key(r["plate"])) or low in r["plate"].lower() or low in (r["gps_name"] or "").lower()]
     if active is not None:
         sel = [r for r in sel if r["is_active"] is active]
-    firm_counts = {}
-    if see:  # «Firmalar» chap ro'yxati — jadvaldagi filtrlar bilan bir xil sonlar (firma tanlovidan oldin)
+    acc_of = lambda r: r["account"] or NO_ACCOUNT  # noqa: E731
+    firm_of = lambda r: r["firm_id"] or 0  # noqa: E731 — 0: firmasi belgilanmagan
+    accounts: dict[str, int] = {}
+    firm_counts: dict[str, int] = {}
+    if see:  # har tanlov soni — qolgan filtrlar bilan: akkauntlar — firma tanlovi ichida, firmalar — akkaunt tanlovi ichida
         for r in sel:
-            firm_counts[str(r["firm_id"] or 0)] = firm_counts.get(str(r["firm_id"] or 0), 0) + 1
-    if firm is not None:  # 0 — firmasi belgilanmagan
-        sel = [r for r in sel if (r["firm_id"] or 0) == firm]
+            if firm is None or firm_of(r) == firm:
+                accounts[acc_of(r)] = accounts.get(acc_of(r), 0) + 1
+            if not account or acc_of(r) == account:
+                firm_counts[str(firm_of(r))] = firm_counts.get(str(firm_of(r)), 0) + 1
+    if account:
+        sel = [r for r in sel if acc_of(r) == account]
+    if firm is not None:
+        sel = [r for r in sel if firm_of(r) == firm]
     if passport == "missing":
         sel = [r for r in sel if r["is_active"] and r["passport"] < r["passport_of"]]
     counts = {"all": len(sel), **{s: sum(1 for r in sel if r["status"] == s) for s in STATUSES}}
     if status in STATUSES:
         sel = [r for r in sel if r["status"] == status]
     if sort:
-        if sort not in SORTS or (sort == "firm" and not see):
+        if sort not in SORTS or (sort in ("firm", "account") and not see):
             raise invalid("bad_sort", "Tartib: " + ", ".join(SORTS))
         val = (lambda r: STATUSES.index(r["status"])) if sort == "status" else (lambda r: r[sort].lower() if isinstance(r[sort], str) else r[sort])
         sel = sorted((r for r in sel if r[sort] is not None), key=val, reverse=desc) + [r for r in sel if r[sort] is None]
@@ -101,7 +120,8 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
     return {"items": sel[(page - 1) * page_size: page * page_size], "total": len(sel), "page": page, "page_size": page_size, "counts": counts,
             "regions": sorted(({"id": i, "name": regions.get(i)} for i in {d.region_id for d in dists.values()}), key=lambda x: x["name"] or ""),
             "districts": sorted(({"id": d.id, "name": d.name, "region_id": d.region_id} for d in dists.values()), key=lambda x: x["name"]),
-            "nogps_min": int(fresh.total_seconds() // 60)} | ({"firm_counts": firm_counts} if see else {})
+            "nogps_min": int(fresh.total_seconds() // 60)} | ({"firm_counts": firm_counts, "accounts": [{"name": k, "n": n} for k, n in sorted(accounts.items(), key=lambda x: (x[0] == NO_ACCOUNT, x[0].lower()))]}
+                if see else {}) | ({"ids": [r["id"] for r in sel]} if with_ids else {})
 
 
 async def add_no_gps(db: AsyncSession, user: User, plate: str, district_id: int, model: str | None, commit: bool = True) -> dict:

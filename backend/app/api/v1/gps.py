@@ -639,10 +639,11 @@ async def vehicles(region_id: int | None = None, district_id: int | None = None,
                    page_size: int = Query(10, ge=1, le=200), firm: int | None = Query(None, ge=0),
                    passport_state: str | None = Query(None, alias="passport", pattern="^missing$"),
                    sort: str | None = Query(None, max_length=20), desc: bool = False, active: bool | None = None,
-                   user: User = Book, db: AsyncSession = DB) -> dict:
+                   account: str | None = Query(None, max_length=100), ids: bool = False, user: User = Book, db: AsyncSession = DB) -> dict:
     """«Mening mashinalarim»: SmartGPS «Мониторинг» ro'yxatidan kelgan tuman mashinalari, doira bo'yicha (faqat o'qish)."""
     return await vehicles_view.listing(db, user, region_id=region_id, district_id=district_id, q=q, status=status, page=page,
-                                       page_size=page_size, sort=sort, desc=desc, firm=firm, passport=passport_state, active=active)
+                                       page_size=page_size, sort=sort, desc=desc, firm=firm, passport=passport_state, active=active,
+                                       account=account, with_ids=ids)
 
 
 class NoGpsVehicleIn(BaseModel):

@@ -54,7 +54,7 @@ export type FleetStatus = "online" | "nosignal" | "nogps" | "unlinked" | "inacti
 export interface FleetVehicle extends AdminVehicle {
   gps_name: string | null; origin: "manual" | "gps"; no_gps: boolean; district: string; region_id: number; region: string | null; server: string | null;
   last_at: string | null; speed: number | null; in_schedule: boolean; status: FleetStatus;
-  passport: number; passport_of: number; firm_id?: number | null; firm?: string | null;  // firma — faqat GPS rahbari va admin
+  passport: number; passport_of: number; firm_id?: number | null; firm?: string | null; account?: string | null;  // firma, SmartGPS akkaunti — faqat GPS rahbari va admin
 }
 /** GPS arxivi (admin): S3'ga yig'ilgan SmartGPS ma'lumoti holati */
 export interface ArchiveRow { source_id: number; district_id: number; district: string | null; on: boolean; from: string | null; to: string | null;
@@ -86,7 +86,9 @@ export interface VehiclePassport extends Omit<PassportBody, "price"> {
 export interface FleetList {
   items: FleetVehicle[]; total: number; page: number; page_size: number; counts: Record<"all" | FleetStatus, number>;
   regions: { id: number; name: string | null }[]; districts: { id: number; name: string; region_id: number }[]; nogps_min: number;
-  firm_counts?: Record<string, number>;  // faqat GPS rahbari / admin: firma id (0 — belgilanmagan) → filtrlangan mashinalar soni
+  firm_counts?: Record<string, number>;
+  accounts?: { name: string; n: number }[];  // faqat GPS rahbari / admin: SmartGPS akkauntlari ("-" — bog'lanmagan)
+  ids?: number[];  // ids=true so'ralganda — filtrdagi barcha mashinalar  // faqat GPS rahbari / admin: firma id (0 — belgilanmagan) → filtrlangan mashinalar soni
 }
 
 export interface Vehicle {

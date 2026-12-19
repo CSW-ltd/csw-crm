@@ -192,7 +192,7 @@ export const gpsApi = {
   map: (scope: GpsScope) => api.get<MapLayers>("/gps/map", { params: scope }).then((r) => r.data),
   track: (vehicle_id: number, day?: string) => api.get<VehicleTrackDay>(`/gps/vehicles/${vehicle_id}/track`, { params: { day } }).then((r) => r.data),
   /** «Mening mashinalarim» — doira bo'yicha, sahifa 1 dan */
-  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; firm?: number; passport?: "missing"; active?: boolean; page?: number; page_size?: number } & SortQuery) =>
+  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; firm?: number; passport?: "missing"; active?: boolean; account?: string; ids?: boolean; page?: number; page_size?: number } & SortQuery) =>
     api.get<FleetList>("/gps/vehicles", { params }).then((r) => r.data),
   /** «Mening mashinalarim» — yil boshidan jami */
   vehiclesYear: (params: { year?: number; district_id?: number }) => api.get<FleetYearData>("/gps/vehicles/year", { params }).then((r) => r.data),

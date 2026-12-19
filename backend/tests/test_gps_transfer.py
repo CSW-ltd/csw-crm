@@ -190,3 +190,30 @@ async def test_delete_source(world, client_factory, sessionmaker):
     async with sessionmaker() as db:
         assert await db.get(GpsSource, i2) is None and await db.get(GpsSource, i3) is not None
         assert (await db.execute(select(SituationEvent).where(SituationEvent.kind == "act_gps_connect"))).scalars().first() is not None
+
+
+async def test_firms_account_column(world, client_factory, sessionmaker):
+    """2026-12-19: «Firmalar»da SmartGPS akkaunti — ustun, filtr va «Filtrdagi hammasi» (ids); ikki ulanishda — o'z tumani akkaunti."""
+    a, b, v1, v2, vb = (world["districts"]["a"], world["districts"]["b"], world["vehicles"]["v1"], world["vehicles"]["v2"],
+                        world["vehicles"]["vb"])
+    async with sessionmaker() as db:
+        sb, sa = await _src(db, b, account="Tuman_B"), await _src(db, a, account="Tuman_A")
+        db.add_all([VehicleLink(vehicle_id=v1, source_id=sb, ext_unit_id=1, ext_name="x", has_gps=True),  # boshqa tuman akkaunti ham ko'radi
+                    VehicleLink(vehicle_id=v1, source_id=sa, ext_unit_id=1, ext_name="x", has_gps=True),
+                    VehicleLink(vehicle_id=vb, source_id=sb, ext_unit_id=2, ext_name="y", has_gps=True)])
+        await db.commit()
+    head, gps = await _head(sessionmaker, client_factory), await client_factory("gps")
+    r = (await head.get(f"{G}/vehicles", params={"page_size": 50})).json()
+    acc = {i["id"]: i["account"] for i in r["items"]}
+    assert (acc[v1], acc[vb], acc[v2]) == ("Tuman_A", "Tuman_B", None)
+    names = [x["name"] for x in r["accounts"]]
+    assert names[:2] == ["Tuman_A", "Tuman_B"] and names[-1] == "-"
+    r = (await head.get(f"{G}/vehicles", params={"account": "Tuman_B", "ids": True, "page_size": 1})).json()
+    assert (r["total"], r["ids"]) == (1, [vb])
+    assert r["firm_counts"] == {"0": 1}  # chap ro'yxat — akkaunt tanlovi ichida
+    assert {x["name"] for x in r["accounts"]} >= {"Tuman_A", "Tuman_B"}  # akkauntlar soni akkaunt tanlovidan oldin
+    assert v2 in (await head.get(f"{G}/vehicles", params={"account": "-", "ids": True})).json()["ids"]
+    assert (await head.get(f"{G}/vehicles", params={"sort": "account"})).status_code == 200
+    for p in ({"account": "Tuman_A"}, {"ids": True}, {"sort": "account"}):
+        assert (await gps.get(f"{G}/vehicles", params=p)).status_code in (403, 422)
+    assert "account" not in (await gps.get(f"{G}/vehicles")).json()["items"][0]
