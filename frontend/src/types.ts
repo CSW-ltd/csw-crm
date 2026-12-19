@@ -86,6 +86,7 @@ export interface VehiclePassport extends Omit<PassportBody, "price"> {
 export interface FleetList {
   items: FleetVehicle[]; total: number; page: number; page_size: number; counts: Record<"all" | FleetStatus, number>;
   regions: { id: number; name: string | null }[]; districts: { id: number; name: string; region_id: number }[]; nogps_min: number;
+  firm_counts?: Record<string, number>;  // faqat GPS rahbari / admin: firma id (0 — belgilanmagan) → filtrlangan mashinalar soni
 }
 
 export interface Vehicle {

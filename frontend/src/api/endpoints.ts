@@ -192,7 +192,7 @@ export const gpsApi = {
   map: (scope: GpsScope) => api.get<MapLayers>("/gps/map", { params: scope }).then((r) => r.data),
   track: (vehicle_id: number, day?: string) => api.get<VehicleTrackDay>(`/gps/vehicles/${vehicle_id}/track`, { params: { day } }).then((r) => r.data),
   /** «Mening mashinalarim» — doira bo'yicha, sahifa 1 dan */
-  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; firm?: number; passport?: "missing"; page?: number; page_size?: number } & SortQuery) =>
+  vehicles: (params: { region_id?: number; district_id?: number; q?: string; status?: FleetStatus; firm?: number; passport?: "missing"; active?: boolean; page?: number; page_size?: number } & SortQuery) =>
     api.get<FleetList>("/gps/vehicles", { params }).then((r) => r.data),
   /** «Mening mashinalarim» — yil boshidan jami */
   vehiclesYear: (params: { year?: number; district_id?: number }) => api.get<FleetYearData>("/gps/vehicles/year", { params }).then((r) => r.data),
@@ -668,6 +668,7 @@ export const dispatchApi = {
   setToken: (id: number, token: string, slot: GpsSlot = "main") =>
     api.put<{ token_status: string }>(`/dispatch/sources/${id}/token`, { token }, { params: { slot } }).then((r) => r.data),
   clearToken: (id: number, slot: GpsSlot = "main") => api.delete(`/dispatch/sources/${id}/token`, { params: { slot } }).then((r) => r.data),
+  removeSource: (id: number) => api.delete(`/dispatch/sources/${id}`).then((r) => r.data),
   sync: (id: number) => api.post(`/dispatch/sources/${id}/sync`).then((r) => r.data),
   log: (id: number) => api.get<GpsSyncLogRow[]>(`/dispatch/sources/${id}/log`).then((r) => r.data),
 };

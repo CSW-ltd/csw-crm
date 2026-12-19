@@ -151,6 +151,12 @@ async def update_source(source_id: int, body: SourcePatch, user: User = Connect,
     return {"ok": True}
 
 
+@router.delete("/sources/{source_id}")
+async def delete_source(source_id: int, user: User = Connect, db: AsyncSession = DB) -> dict:
+    await connections.delete(db, user, source_id)
+    return {"ok": True}
+
+
 @router.get("/sources/{source_id}/connect-url")
 async def connect_url(source_id: int, redirect: str, request: Request, user: User = Connect, db: AsyncSession = DB) -> dict:
     """SmartGPS'ning o'z kirish sahifasi (foydalanuvchi o'zi kiradi, parol CRM'ga kelmaydi). Token redirect bilan qaytadi."""

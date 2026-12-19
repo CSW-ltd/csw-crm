@@ -126,6 +126,7 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
             matched[v.id] = uid
             used.add(uid)
     by_key = {plate_key(v.plate): v for v in allv}
+    gps_linked = {lk.vehicle_id for lk in (await db.execute(select(VehicleLink).where(VehicleLink.has_gps.is_(True)))).scalars()}
     for uid, name in sorted(units.items()):  # 3) qolgan obyektlar — CRM'da yo'q bo'lsa yangi mashina
         if uid in used:
             continue
@@ -134,6 +135,10 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
             st["units_skipped"] += 1
             continue
         v = by_key.get(plate_key(plate))
+        if v is not None and v.district_id != district_id and not v.is_active and v.origin == "gps" and not limited \
+                and v.id not in matched and v.id not in foreign and v.id not in gps_linked and await transfers.last_origin(db, v.id) != "crm":
+            await take(v, uid)  # boshqa tumandagi faolsiz gps-mashina (masalan, zaxira token ko'rgan begona obyekt) — shu tumanga
+            continue
         if v is not None:
             if v.district_id != district_id or (not v.is_active and v.origin != "gps"):
                 st["plate_conflicts"].append(plate)  # boshqa tumanda yoki admin o'chirib qo'ygan

@@ -10,7 +10,7 @@ import SyncIcon from "@mui/icons-material/Sync";
 import { dispatchApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { useI18n } from "@/i18n/I18nContext";
-import { toast } from "@/lib/alerts";
+import { confirmDialog, toast } from "@/lib/alerts";
 import type { District, GpsSlot, GpsSourceRow, GpsSourcesOverview, GpsSyncLogRow, GpsTokenStatus } from "@/types";
 
 const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent" }).slice(0, 17) : "—");
@@ -178,6 +178,12 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
             onClick={() => { act(() => dispatchApi.clearToken(menu.src.id, "backup")); setMenu(null); }}>{t("gpsc_disconnect")} ({t("gpsc_backup")})</MenuItem>,
           <MenuItem key="pa" onClick={() => { act(() => dispatchApi.updateSource(menu.src.id, { is_active: !menu.src.is_active })); setMenu(null); }}>
             {menu.src.is_active ? t("gpsc_pause") : t("gpsc_resume")}</MenuItem>,
+          menu.src.token_status === "none" && menu.src.backup_token_status === "none" && <MenuItem key="rm" id="gpsc-remove" sx={{ color: "error.main" }}
+            onClick={async () => {
+              const s = menu.src;
+              setMenu(null);
+              if (await confirmDialog(t("gpsc_remove_q"), t("delete"), t("cancel"), `${s.server} · ${s.account}`)) act(() => dispatchApi.removeSource(s.id));
+            }}>{t("gpsc_remove")}</MenuItem>,
         ]}
       </Menu>
 

@@ -222,7 +222,7 @@ def _guard(user: User) -> None:
 
 async def firms(db: AsyncSession, user: User) -> dict:
     _guard(user)
-    n = dict((await db.execute(select(Vehicle.firm_id, func.count()).where(Vehicle.is_active.is_(True)).group_by(Vehicle.firm_id))).all())
+    n = dict((await db.execute(select(Vehicle.firm_id, func.count()).group_by(Vehicle.firm_id))).all())  # faolsizlar ham — o'chirish shu songa qaraydi
     rows = (await db.execute(select(VehicleFirm).order_by(VehicleFirm.name))).scalars()
     return {"items": [{"id": f.id, "name": f.name, "stir": f.stir, "vehicles": n.get(f.id, 0)} for f in rows], "none": n.get(None, 0)}
 

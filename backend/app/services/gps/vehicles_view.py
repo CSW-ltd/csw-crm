@@ -30,7 +30,7 @@ def _iso(d: datetime | None) -> str | None:
 
 async def listing(db: AsyncSession, user: User, *, region_id: int | None = None, district_id: int | None = None,
                   q: str | None = None, status: str | None = None, page: int = 1, now: datetime | None = None, page_size: int = PAGE, firm: int | None = None, passport: str | None = None,
-                  sort: str | None = None, desc: bool = False) -> dict:
+                  sort: str | None = None, desc: bool = False, active: bool | None = None) -> dict:
     if user.role not in ROLES:
         raise forbidden("Mashinalar ro'yxati sizga ochiq emas")
     if district_id is not None:
@@ -79,6 +79,12 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
     if q and q.strip():
         k, low = plate_key(q), q.strip().lower()
         sel = [r for r in sel if (k and k in plate_key(r["plate"])) or low in r["plate"].lower() or low in (r["gps_name"] or "").lower()]
+    if active is not None:
+        sel = [r for r in sel if r["is_active"] is active]
+    firm_counts = {}
+    if see:  # «Firmalar» chap ro'yxati — jadvaldagi filtrlar bilan bir xil sonlar (firma tanlovidan oldin)
+        for r in sel:
+            firm_counts[str(r["firm_id"] or 0)] = firm_counts.get(str(r["firm_id"] or 0), 0) + 1
     if firm is not None:  # 0 — firmasi belgilanmagan
         sel = [r for r in sel if (r["firm_id"] or 0) == firm]
     if passport == "missing":
@@ -95,7 +101,7 @@ async def listing(db: AsyncSession, user: User, *, region_id: int | None = None,
     return {"items": sel[(page - 1) * page_size: page * page_size], "total": len(sel), "page": page, "page_size": page_size, "counts": counts,
             "regions": sorted(({"id": i, "name": regions.get(i)} for i in {d.region_id for d in dists.values()}), key=lambda x: x["name"] or ""),
             "districts": sorted(({"id": d.id, "name": d.name, "region_id": d.region_id} for d in dists.values()), key=lambda x: x["name"]),
-            "nogps_min": int(fresh.total_seconds() // 60)}
+            "nogps_min": int(fresh.total_seconds() // 60)} | ({"firm_counts": firm_counts} if see else {})
 
 
 async def add_no_gps(db: AsyncSession, user: User, plate: str, district_id: int, model: str | None, commit: bool = True) -> dict:

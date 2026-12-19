@@ -120,3 +120,73 @@ async def test_old_duplicate_plate_freed(world, sessionmaker):
         st = await fleet.sync_vehicles(db, sb, b, {900: "75 972 VAA", 777: "75 201 BA"})
         assert (st["vehicles_renamed"], st["duplicates_freed"], st["plate_conflicts"]) == (1, 1, [])
         assert (real.plate, junk.plate) == ("75 972 VAA", f"75 972 VAA #{junk.id}")
+
+
+async def test_inactive_gps_vehicle_in_other_district_taken(world, sessionmaker):
+    """2026-12-19: raqam boshqa tumandagi faolsiz gps-mashinada (zaxira token ko'rgan begona obyektdan) — «band» emas, shu tumanga
+    ko'chiriladi va faollashadi; faol yoki CRM yaratgan mashina — avvalgidek band."""
+    a, b = world["districts"]["a"], world["districts"]["b"]
+    async with sessionmaker() as db:
+        sb = await _src(db, b)
+        junk = Vehicle(plate="70 958 NA", district_id=a, origin="gps", is_active=False)
+        busy = Vehicle(plate="70 957 NA", district_id=a, origin="gps", is_active=True)
+        crm = Vehicle(plate="70 956 NA", district_id=a, origin="crm", is_active=False)
+        db.add_all([junk, busy, crm])
+        await db.flush()
+        st = await fleet.sync_vehicles(db, sb, b, {1: "70 958 NA", 2: "70 957 NA", 3: "70 956 NA"})
+        assert (junk.district_id, junk.is_active, st["vehicles_moved"], st["vehicles_created"]) == (b, True, 1, 0)
+        assert sorted(st["plate_conflicts"]) == ["70 956 NA", "70 957 NA"]
+        assert (busy.district_id, crm.district_id) == (a, a)
+        tr = (await db.execute(select(VehicleTransfer).where(VehicleTransfer.vehicle_id == junk.id))).scalar_one()
+        assert (tr.from_district_id, tr.to_district_id, tr.origin) == (a, b, "gps")
+        assert (await db.execute(select(VehicleLink.has_gps).where(VehicleLink.vehicle_id == junk.id))).scalar() is True
+
+
+async def test_purge_junk(world, sessionmaker):
+    from app.gps import purge_junk
+    a = world["districts"]["a"]
+    async with sessionmaker() as db:
+        s = await _src(db, a)
+        junk = Vehicle(plate="01 614 AL", district_id=a, origin="gps", is_active=False)
+        used = Vehicle(plate="01 672 YK", district_id=a, origin="gps", is_active=False)
+        crm = Vehicle(plate="01 675 YK", district_id=a, origin="crm", is_active=False)
+        live = Vehicle(plate="01 679 YK", district_id=a, origin="gps", is_active=True)
+        db.add_all([junk, used, crm, live])
+        await db.flush()
+        db.add_all([VehicleLink(vehicle_id=junk.id, source_id=s, ext_unit_id=1, ext_name="ISUZU 01 614 AL", has_gps=False),
+                    VehicleEvent(vehicle_id=junk.id, action="plate", summary="x"),
+                    WorkSchedule(day=TODAY, district_id=a, vehicle_id=used.id)])
+        await db.commit()
+        jid, uid = junk.id, used.id
+        r = await purge_junk.purge(db, dry_run=True)
+        assert (r["purged"], r["kept"], r["kept_by_table"]) == (1, 1, {"work_schedule": 1})
+        assert await db.get(Vehicle, jid) is not None  # sinovda hech narsa o'chmaydi
+        r = await purge_junk.purge(db, dry_run=False)
+        assert r["purged"] == 1
+    async with sessionmaker() as db:
+        assert await db.get(Vehicle, jid) is None and await db.get(Vehicle, uid) is not None
+        assert (await db.execute(select(VehicleLink).where(VehicleLink.vehicle_id == jid))).first() is None
+        assert (await db.execute(select(Vehicle).where(Vehicle.plate.in_(["01 675 YK", "01 679 YK"])))).scalars().all().__len__() == 2
+
+
+async def test_delete_source(world, client_factory, sessionmaker):
+    a, v1 = world["districts"]["a"], world["vehicles"]["v1"]
+    async with sessionmaker() as db:
+        s1 = await _src(db, a, server="dispatch.example")  # tokeni bor
+        s2 = GpsSource(system="smartgps", server="bad.example", account="x", district_id=a)
+        s3 = GpsSource(system="smartgps", server="old.example", account="y", district_id=a)
+        db.add_all([s2, s3])
+        await db.flush()
+        db.add(VehicleLink(vehicle_id=v1, source_id=s3.id, ext_unit_id=5, ext_name="x", has_gps=False))
+        await db.commit()
+        i2, i3 = s2.id, s3.id
+    admin, gps = await client_factory("admin"), await client_factory("gps")
+    url = "/api/v1/dispatch/sources/{}"
+    assert (await gps.delete(url.format(i2))).status_code == 403
+    assert (await admin.delete(url.format(s1))).json()["error"]["code"] == "source_has_token"
+    r = (await admin.delete(url.format(i3))).json()["error"]
+    assert r["code"] == "source_in_use" and r["details"]["tables"] == ["vehicle_links"]
+    assert (await admin.delete(url.format(i2))).status_code == 200
+    async with sessionmaker() as db:
+        assert await db.get(GpsSource, i2) is None and await db.get(GpsSource, i3) is not None
+        assert (await db.execute(select(SituationEvent).where(SituationEvent.kind == "act_gps_connect"))).scalars().first() is not None

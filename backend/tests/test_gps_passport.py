@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.core.permissions import apply_template
 from app.core.security import hash_password
-from app.models import User, VehicleFile
+from app.models import User, Vehicle, VehicleFile
 from app.models.enums import Role
 from app.services import schedule
 from tests.conftest import PASSWORD
@@ -108,6 +108,15 @@ async def test_firms(world, client_factory, sessionmaker):
     assert code(await head.delete(f"{G}/firms/{f1}")) == "firm_has_vehicles"
     await head.post(f"{G}/firms/assign", json={"vehicle_ids": [vb], "firm_id": None})
     assert (await head.get(f"{G}/vehicles", params={"firm": 0})).json()["total"] == 1
+    # chap ro'yxat sonlari jadval filtrlari bilan (firma tanlovidan oldin); faolsiz — faqat «Faolsizlarni ko'rsatish»da
+    async with sessionmaker() as db:
+        (await db.get(Vehicle, vb)).is_active = False
+        await db.commit()
+    fc = (await head.get(f"{G}/vehicles", params={"firm": f2})).json()["firm_counts"]
+    assert (fc[str(f2)], fc["0"]) == (2, 1)
+    fc = (await head.get(f"{G}/vehicles", params={"active": True})).json()["firm_counts"]
+    assert fc.get("0", 0) == 0 and fc[str(f2)] == 2
+    assert "firm_counts" not in (await gps.get(f"{G}/vehicles")).json()
     assert [i["id"] for i in (await head.delete(f"{G}/firms/{f1}")).json()["items"]] == [f2]
     assert (await head.put(f"{G}/firms/{f2}", json={"name": "Test-3 MChJ", "stir": "300000002"})).json()["items"][0]["name"] == "Test-3 MChJ"
     # firma — rahbarga ko'rinadi, dispetcher va managerga yo'q (jurnalda ham)

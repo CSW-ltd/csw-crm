@@ -227,6 +227,29 @@ async def clear_token(db: AsyncSession, actor: User, source_id: int, slot: str =
     return src
 
 
+async def delete(db: AsyncSession, actor: User, source_id: int) -> None:
+    """Noto'g'ri kiritilgan ulanishni o'chirish (2026-12-19): tokeni yo'q va unga hech narsa bog'lanmagan bo'lsa (geozona, guruh,
+    obyekt, mashina bog'lanishi, arxiv ...). Sinxron jurnali birga o'chadi. Aks holda — 409 source_has_token / source_in_use."""
+    from sqlalchemy import delete as sa_delete
+    from app.db.base import Base
+    src = await _get(db, source_id)
+    if tokens.has_any(src):
+        raise AppError(409, "source_has_token", "Avval asosiy va zaxira tokenni uzing")
+    used = []
+    for t in Base.metadata.sorted_tables:
+        for fk in t.foreign_keys:
+            if fk.column.table.name == "gps_sources" and t.name != "gps_sync_log":
+                if (await db.execute(select(fk.parent).where(fk.parent == source_id).limit(1))).first():
+                    used.append(t.name)
+    if used:
+        raise AppError(409, "source_in_use", "Ulanishga ma'lumot bog'langan: " + ", ".join(sorted(set(used))), {"tables": sorted(set(used))})
+    await db.execute(sa_delete(GpsSyncLog).where(GpsSyncLog.source_id == source_id))
+    situation.activity(db, "act_gps_connect", f"GPS ulanishi o'chirildi: {src.server} ({src.account})", params={"server": src.server},
+                       actor_id=actor.id, district_id=src.district_id)
+    await db.delete(src)
+    await db.commit()
+
+
 async def request_sync(db: AsyncSession, source_id: int) -> GpsSource:
     src = await _get(db, source_id)
     if not tokens.has_any(src):

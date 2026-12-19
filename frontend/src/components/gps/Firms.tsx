@@ -1,8 +1,8 @@
 /** «Firmalar» (4-bosqich, qaror 2026-12-16): texnika balansida turgan MChJ'lar — faqat GPS rol rahbari va admin. Chapda firmalar (qo'shish,
  * tahrirlash), o'ngda mashinalar: belgilab, tanlangan firmaga biriktiriladi. Tanlov sahifalar orasida saqlanadi. */
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List, ListItemButton, ListItemText, MenuItem, Paper, Stack,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, Checkbox, Dialog, FormControlLabel, DialogActions, DialogContent, DialogTitle, IconButton, List, ListItemButton, ListItemText, MenuItem, Paper, Stack,
+  Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/DeleteOutline";
@@ -23,6 +23,7 @@ export function Firms({ district }: { district?: number }) {
   const [region, setRegion] = useState<number | "">("");
   const [dist, setDist] = useState<number | "">(district ?? "");
   const [q, setQ] = useState("");
+  const [inactive, setInactive] = useState(false);  // sukut — faqat faol mashinalar
   const [page, setPage] = useState(0);
   const size = usePageSize();
   const srt = useSort();
@@ -33,13 +34,14 @@ export function Firms({ district }: { district?: number }) {
   const [bump, setBump] = useState(0);
 
   useEffect(() => { firmsApi.list().then(setFirms).catch(fail); }, [bump, fail]);
+  useEffect(() => { setDist(district ?? ""); setRegion(""); }, [district]);  // yuqoridagi tuman tanlovi
   useEffect(() => {
     let live = true;
     const h = setTimeout(() => gpsApi.vehicles({ firm: view === "all" ? undefined : view, region_id: region || undefined, district_id: dist || undefined,
-      q: q.trim() || undefined, page: page + 1, page_size: size, ...sortQuery(srt.sort) }).then((d) => live && setData(d)).catch((e) => live && fail(e)), q ? 300 : 0);
+      q: q.trim() || undefined, active: inactive ? undefined : true, page: page + 1, page_size: size, ...sortQuery(srt.sort) }).then((d) => live && setData(d)).catch((e) => live && fail(e)), q ? 300 : 0);
     return () => { live = false; clearTimeout(h); };
-  }, [view, region, dist, q, page, size, srt.sort, bump, fail]);
-  useEffect(() => { setPage(0); setMarked(new Set()); }, [view, region, dist, q]);
+  }, [view, region, dist, q, inactive, page, size, srt.sort, bump, fail]);
+  useEffect(() => { setPage(0); setMarked(new Set()); }, [view, region, dist, q, inactive]);
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -58,7 +60,10 @@ export function Firms({ district }: { district?: number }) {
   const allOn = ids.length > 0 && ids.every((i) => marked.has(i));
   const flip = (list: number[], on: boolean) => setMarked((s) => { const n = new Set(s); list.forEach((i) => (on ? n.add(i) : n.delete(i))); return n; });
   const districts = (data?.districts ?? []).filter((d) => !region || d.region_id === region);
-  const total = firms ? firms.none + firms.items.reduce((s, f) => s + f.vehicles, 0) : 0;
+  // chap ro'yxat sonlari — jadval filtrlari (viloyat, tuman, qidiruv, faol) bilan bir xil
+  const fc = data?.firm_counts;
+  const cnt = (id: number) => (fc ? fc[String(id)] ?? 0 : undefined);
+  const total = fc ? Object.values(fc).reduce((s, n) => s + n, 0) : undefined;
 
   return <Box id="firms" sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "320px minmax(0, 1fr)" }, alignItems: "start" }}>
     <Paper variant="outlined" sx={{ p: 1.5 }}>
@@ -67,12 +72,12 @@ export function Firms({ district }: { district?: number }) {
         <Button size="small" id="fm-new" startIcon={<AddIcon />} onClick={() => setForm({ name: "", stir: "" })}>{t("fm_new")}</Button>
       </Stack>
       <List dense disablePadding>
-        <ListItemButton id="fm-all" selected={view === "all"} onClick={() => setView("all")}><ListItemText primary={t("fm_all")} /><b>{total}</b></ListItemButton>
+        <ListItemButton id="fm-all" selected={view === "all"} onClick={() => setView("all")}><ListItemText primary={t("fm_all")} /><b>{total ?? "—"}</b></ListItemButton>
         <ListItemButton id="fm-none" selected={view === 0} onClick={() => setView(0)}>
-          <ListItemText primary={t("fm_none")} primaryTypographyProps={{ color: firms?.none ? "warning.main" : undefined }} /><b>{firms?.none ?? "—"}</b></ListItemButton>
+          <ListItemText primary={t("fm_none")} primaryTypographyProps={{ color: cnt(0) ? "warning.main" : undefined }} /><b>{cnt(0) ?? "—"}</b></ListItemButton>
         {firms?.items.map((f) => <Stack key={f.id} direction="row" alignItems="center">
           <ListItemButton data-firm={f.id} selected={view === f.id} onClick={() => setView(f.id)}>
-            <ListItemText primary={f.name} secondary={`${t("stir")}: ${f.stir}`} /><b>{f.vehicles}</b></ListItemButton>
+            <ListItemText primary={f.name} secondary={`${t("stir")}: ${f.stir}`} /><b>{cnt(f.id) ?? "—"}</b></ListItemButton>
           <Tooltip title={t("edit")}><IconButton size="small" aria-label={t("edit")} onClick={() => setForm({ id: f.id, name: f.name, stir: f.stir })}><EditIcon fontSize="small" /></IconButton></Tooltip>
           {f.vehicles === 0 && <Tooltip title={t("delete")}><IconButton size="small" aria-label={t("delete")} disabled={busy} onClick={() => remove(f)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>}
         </Stack>)}
@@ -88,6 +93,8 @@ export function Firms({ district }: { district?: number }) {
         <TextField size="small" select id="fm-district" label={t("district")} value={dist} sx={{ minWidth: 180 }} onChange={(e) => setDist(e.target.value === "" ? "" : Number(e.target.value))}>
           <MenuItem value="">{t("all")}</MenuItem>{districts.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}</TextField>
         <SearchBox id="fm-q" value={q} onChange={setQ} placeholder={t("mv_search")} />
+        <FormControlLabel control={<Switch size="small" id="fm-inactive" checked={inactive} onChange={(e) => setInactive(e.target.checked)} />}
+          label={<Typography variant="body2">{t("fm_show_inactive")}</Typography>} />
       </Stack>
       <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mb: 1.5 }}>
         <Typography variant="body2" fontWeight={700} id="fm-marked">{t("fm_marked", { n: marked.size })}</Typography>

@@ -3504,6 +3504,9 @@ export const MESSAGES = {
   k_vehicle_transfer: ["Texnika boshqa tumanga ko'chirildi", "Техника переведена в другой район", "Vehicle moved to another district"],
   n_vehicle_transfer: ["Texnika ko'chirildi: {plate} — {from} → {to} ({day}), {by}. Sabab: {reason}", "Техника переведена: {plate} — {from} → {to} ({day}), {by}. Причина: {reason}",
     "Vehicle moved: {plate} — {from} → {to} ({day}), {by}. Reason: {reason}"],
+  gpsc_remove: ["Ulanishni o'chirish", "Удалить подключение", "Delete connection"],
+  gpsc_remove_q: ["Bu ulanish o'chirilsinmi? Tokeni yo'q va unga hech narsa bog'lanmagan ulanishgina o'chiriladi.", "Удалить это подключение? Удаляется только подключение без токена и без связанных данных.", "Delete this connection? Only a connection without tokens or linked data can be deleted."],
+  fm_show_inactive: ["Faolsizlarni ko'rsatish", "Показать неактивные", "Show inactive"],
   // backend xato kodlari
   err_transfer_reason: ["Ko'chirish sababini yozing (kamida 10 belgi)", "Укажите причину перевода (мин. 10 символов)", "Enter the reason for the move (min. 10 characters)"],
   err_same_district: ["Mashina allaqachon shu tumanda", "Машина уже в этом районе", "The vehicle is already in this district"],
@@ -3592,6 +3595,8 @@ export const MESSAGES = {
   err_bad_coords: ["Koordinatalar noto'g'ri", "Неверные координаты", "Invalid coordinates"],
   err_bad_name: ["Korxona nomi noto'g'ri", "Неверное название", "Invalid name"],
   err_bad_plate: ["Davlat raqami noto'g'ri", "Неверный госномер", "Invalid plate"],
+  err_source_has_token: ["Avval asosiy va zaxira tokenni uzing", "Сначала отключите основной и резервный токен", "Disconnect the main and backup tokens first"],
+  err_source_in_use: ["Ulanishga ma'lumot bog'langan (geozona, mashina va h.k.) — o'chirib bo'lmaydi, faolsizlantiring", "К подключению привязаны данные (геозоны, машины и т.д.) — удалить нельзя, отключите его", "Data is linked to this connection (geozones, vehicles, etc.) — it cannot be deleted, pause it instead"],
   err_plate_taken: ["Bu davlat raqami allaqachon bor", "Такой госномер уже есть", "Plate already exists"],
   err_vehicle_from_gps: ["SmartGPS'dan kelgan mashina — ro'yxati SmartGPS «Мониторинг»da boshqariladi", "Машина из SmartGPS — список управляется в «Мониторинг» SmartGPS", "Vehicle from SmartGPS — managed in the SmartGPS «Monitoring» list"],
   err_unknown:["Kutilmagan xato", "Непредвиденная ошибка", "Unexpected error"],
