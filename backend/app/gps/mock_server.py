@@ -227,6 +227,8 @@ def _zone_ok(params: dict) -> bool:
     uint = lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0  # noqa: E731
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
     p = params.get("p")
+    if params.get("t") == 3 and not params.get("w"):
+        return False  # doira radiusi w'siz — yuz 0 (haqiqiy serverda xato bermaydi, lekin geozona yaroqsiz)
     return (isinstance(params.get("n"), str) and all(uint(params.get(k)) for k in ("t", "w", "f", "c"))
             and isinstance(p, list) and bool(p) and all(isinstance(q, dict) and num(q.get("x")) and num(q.get("y")) and uint(q.get("r"))
                                                        for q in p))
@@ -249,10 +251,12 @@ def _update(svc: str, params: dict):
     elif zid not in store:
         return {"error": 4}
     if svc == "resource/update_zone":
-        obj = {"id": zid, "n": params.get("n"), "d": params.get("d", ""), "t": int(params.get("t") or 0), "c": params.get("c", 0),
-               "w": params.get("w", 0), "p": params.get("p") or []}
+        obj = {"id": zid, "n": params.get("n"), "d": params.get("d", ""), "t": int(params.get("t") or 0), "w": params.get("w", 0),
+               **{k: params.get(k) for k in ("f", "c", "tc", "ts", "min", "max", "path", "libId")}, "p": params.get("p") or []}
+        if obj["t"] == 3:  # Wialon: doira yuzi — w (radius) bo'yicha
+            obj["ar"] = round(3.14159 * float(obj["w"] or 0) ** 2, 1)
     else:
-        obj = {"id": zid, "n": params.get("n"), "zns": [int(x) for x in params.get("zns") or []]}
+        obj = {"id": zid, "n": params.get("n"), "d": params.get("d", ""), "f": params.get("f", 0), "zns": [int(x) for x in params.get("zns") or []]}
     store[zid] = obj
     return [zid, obj]
 

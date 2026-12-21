@@ -68,9 +68,12 @@ class SourcePatch(BaseModel):
     # PR-E1: tuman hisobot shablonlari nomi — {mahalla, msp, kon, texnika}; bo'sh qiymat — o'chiriladi
     templates: dict[str, str | None] | None = None
     poligon: list[int] | None = Field(default=None, max_length=50)  # PR-G2: tuman poligon geozonalari
-    # 2026-12-21: yozish tokeni — resurs (token ko'radiganlardan) va shartnoma geozonalari guruhi nomi (bo'sh — «CRM yuridiklar»)
+    # 2026-12-21: yozish tokeni — resurs (token ko'radiganlardan); korxona turi → mavjud SmartGPS guruhi, umumiy guruh;
+    # write_groups_refresh — guruhlar ro'yxatini worker qayta o'qisin
     write_resource_id: int | None = None
-    crm_group: str | None = Field(default=None, max_length=150)
+    default_group_id: int | None = None
+    type_groups: dict[int, int | None] | None = Field(default=None, max_length=100)
+    write_groups_refresh: bool | None = None
 
 
 class TokenIn(BaseModel):

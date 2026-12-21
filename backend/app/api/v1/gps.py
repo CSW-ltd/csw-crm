@@ -654,7 +654,7 @@ async def location_confirm(customer_id: int, body: locations.ConfirmIn, user: Us
 # --- Joylashuv → SmartGPS (2026-12-21): shartnoma geozonalari navbati; yozadi gps-worker (yozish tokeni) ---
 @router.get("/zones")
 async def zones_overview(district_id: int | None = Query(None), user: User = Locator, db: AsyncSession = DB) -> dict:
-    """SmartGPS «CRM yuridiklar» geozonalari holati, o'chirish kerak bo'lganlar va yuborilmagan tasdiqlanganlar."""
+    """SmartGPS shartnoma geozonalari holati, o'chirish kerak bo'lganlar va yuborilmagan tasdiqlanganlar."""
     if district_id:
         access.check_scope(user, district_id)
     return await crm_zones.overview(db, user, [district_id] if district_id else None)

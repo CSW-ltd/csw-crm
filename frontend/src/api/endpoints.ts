@@ -675,7 +675,8 @@ export const dispatchApi = {
   createSource: (body: { system: string; server: string; account: string; district_id: number | null; unit_group: string | null }) =>
     api.post<{ id: number }>("/dispatch/sources", body).then((r) => r.data),
   updateSource: (id: number, body: { district_id?: number | null; unit_group?: string | null; account?: string; backup_account?: string | null;
-    is_active?: boolean; templates?: Record<string, string | null>; poligon?: number[]; write_resource_id?: number; crm_group?: string | null }) =>
+    is_active?: boolean; templates?: Record<string, string | null>; poligon?: number[]; write_resource_id?: number;
+    default_group_id?: number | null; type_groups?: Record<string, number>; write_groups_refresh?: boolean }) =>
     api.patch(`/dispatch/sources/${id}`, body).then((r) => r.data),
   sourceZones: (id: number) => api.get<{ id: number; name: string | null; kind: string }[]>(`/dispatch/sources/${id}/zones`).then((r) => r.data),
   coverageSettings: () => api.get<CoverageSettings>("/dispatch/coverage-settings").then((r) => r.data),

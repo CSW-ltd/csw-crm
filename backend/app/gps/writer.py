@@ -5,8 +5,12 @@
   boshqa har qanday svc tarmoqqa chiqmaydi (`GpsForbidden`). O'qish klienti (READ_ONLY) va o'qish tokenlari o'zgarmaydi.
 - Token — admin «Yozish tokenini ulash» orqali (SmartGPS login sahifasi, access_type 0x700: o'qish + oddiy ma'lumotni
   o'zgartirish). 0x800 va undan yuqori (muhim ma'lumot, xabarlarni o'chirish ...) yoki cheksiz (-1) token rad etiladi.
-- Faqat admin tanlagan resurs (`write_resource_id`) va undagi «CRM yuridiklar» guruhi (nomi — `settings.crm_group`);
-  boshqa geozonalarga tegilmaydi: yangilash / o'chirish faqat o'zimiz yaratgan `ext_zone_id` bo'yicha.
+- Faqat admin tanlagan resurs (`write_resource_id`); geozona korxona turi bo'yicha admin tanlagan MAVJUD guruhga qo'shiladi
+  (`settings.type_groups` {tur: guruh}, aks holda `settings.default_group_id`; CRM guruh yaratmaydi va guruhning nomi / tavsifini
+  o'zgartirmaydi — faqat tarkibiga o'z geozonasini qo'shadi / oladi). Boshqa geozonalarga tegilmaydi: yangilash / o'chirish faqat
+  o'zimiz yaratgan `ext_zone_id` bo'yicha; bir xil nomli qo'lda chizilgan geozona hech qachon o'zlashtirilmaydi.
+- Ko'rinishi — SmartGPS'dagi oddiy yuridiklar kabi: nomi — faqat korxona nomi, tavsif bo'sh; rang, yozuv, masshtab, ikonka — o'sha
+  guruhdagi (CRM'niki bo'lmagan) geozonalarda eng ko'p uchraydigani. Doira radiusi — `w` (Wialon yuz / perimetrni shundan hisoblaydi).
 
 Aylanish (worker `zone_write_loop`, har 30 s): yangi yozish tokenini tekshirish va resurslar ro'yxati → admin «Sinov yozuvi»
 (sinov geozonasini yaratib darhol o'chiradi) → navbat (`customer_zones.state=pending`): xato — 5 marta qayta urinish (1, 2, 4, 8
@@ -25,10 +29,13 @@ from app.core import secretbox
 from app.db.base import utcnow
 from app.gps import objects, tokens
 from app.gps.client import GpsError, WialonClient
-from app.models import CustomerZone, GpsAlert, GpsSource, User
+from collections import Counter
+
+from app.models import Customer, CustomerZone, GpsAlert, GpsSource, User
 from app.models.enums import Role, SituationLevel
 from app.services import notifications, situation
-from app.services.gps.crm_zones import DEFAULT_GROUP, shape_hash
+from app.services.gps import crm_zones
+from app.services.gps.crm_zones import shape_hash
 
 log = logging.getLogger("gps_worker.writer")
 
@@ -40,6 +47,9 @@ WRITE_ALLOWED: frozenset[str] = frozenset({
 F_BASE, F_ZONES, F_ZGROUPS = 0x1, 0x1000, 0x100000
 MAX_ATTEMPTS = 5
 DRIFT_EVERY = timedelta(hours=1)
+GROUPS_EVERY = timedelta(hours=1)
+STYLE_KEYS = ("f", "c", "tc", "ts", "min", "max", "path", "libId")
+DEFAULT_STYLE = {"f": 0, "c": 0x99FF0000, "tc": 0xFF000000, "ts": 12, "min": 0, "max": 19, "path": "", "libId": "", "w": 0}
 TZ = timezone(timedelta(hours=5))
 TEST_NAME = "CSW CRM sinov"
 
@@ -59,8 +69,11 @@ def settings_of(src: GpsSource) -> dict:
     return objects.settings_of(src)
 
 
-def group_name(src: GpsSource) -> str:
-    return (settings_of(src).get("crm_group") or "").strip() or DEFAULT_GROUP
+def target_group(src: GpsSource, bt: int | None) -> int | None:
+    """Korxona turi → admin tanlagan SmartGPS guruhi; tanlanmagan bo'lsa — umumiy guruh."""
+    st = settings_of(src)
+    g = (st.get("type_groups") or {}).get(str(bt)) if bt is not None else None
+    return int(g) if g else (int(st["default_group_id"]) if st.get("default_group_id") else None)
 
 
 def _save_settings(src: GpsSource, **kv) -> None:
@@ -129,27 +142,68 @@ async def _resource(c: WialonWriter, rid: int) -> dict:
     return r
 
 
-async def _group(c: WialonWriter, rid: int, r: dict, name: str) -> tuple[int, list[int]]:
-    """«CRM yuridiklar» guruhi: (id, tarkibi). Yo'q bo'lsa — yaratiladi."""
-    key = name.strip().casefold()
-    for g in (r.get("zg") or {}).values():
-        if str(g.get("n") or "").strip().casefold() == key:
-            return int(g["id"]), [int(x) for x in g.get("zns") or []]
-    res = await c.call("resource/update_zones_group", {"itemId": rid, "id": 0, "callMode": "create", "n": name, "d": "CSW CRM", "zns": [], "f": 0},
-                       retries=1)
-    return int(res[0]), []
+async def _set_group(c: WialonWriter, rid: int, g: dict, zns: list[int]) -> None:
+    """Mavjud guruhning faqat tarkibi o'zgaradi — nomi, tavsifi, bayroqlari SmartGPS'dagidek qoladi."""
+    await c.call("resource/update_zones_group", {"itemId": rid, "id": int(g["id"]), "callMode": "update", "n": g.get("n") or "",
+                                                 "d": g.get("d") or "", "zns": sorted(set(zns)), "f": int(g.get("f") or 0)}, retries=1)
 
 
-async def _set_group(c: WialonWriter, rid: int, gid: int, name: str, zns: list[int]) -> None:
-    await c.call("resource/update_zones_group", {"itemId": rid, "id": gid, "callMode": "update", "n": name, "d": "CSW CRM",
-                                                 "zns": sorted(set(zns)), "f": 0}, retries=1)
+def _uint(v, default: int = 0) -> int:
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError):
+        return default
 
 
-def _zone_params(rid: int, zid: int, mode: str, data: dict) -> dict:
-    return {"itemId": rid, "id": zid, "callMode": mode, "n": data["n"], "d": data.get("d", ""), "t": data["t"], "w": 0, "f": 0,
-            "c": data.get("c", 0), "tc": 0xFF000000, "ts": 12, "min": 0, "max": 19, "path": "", "libId": "",
-            # navbatdagi eski payload'da poligon nuqtalari r'siz bo'lishi mumkin (2026-12-21 gacha) — Wialon {x, y, r} talab qiladi
-            "p": [{"x": float(q["x"]), "y": float(q["y"]), "r": int(q.get("r") or 0)} for q in data["p"]]}
+def _zone_params(rid: int, zid: int, mode: str, data: dict, style: dict | None = None) -> dict:
+    st = {**DEFAULT_STYLE, **(style or {})}
+    # navbatdagi eski payload'da poligon nuqtalari r'siz bo'lishi mumkin — Wialon {x, y, r} talab qiladi
+    pts = [{"x": float(q["x"]), "y": float(q["y"]), "r": _uint(q.get("r"))} for q in data["p"]]
+    w = pts[0]["r"] if data["t"] == 3 and pts else _uint(st.get("w"))  # doira radiusi — w (aks holda yuz 0)
+    return {"itemId": rid, "id": zid, "callMode": mode, "n": data["n"], "d": data.get("d", ""), "t": data["t"], "w": w,
+            "f": _uint(st["f"]), "c": _uint(st["c"]), "tc": _uint(st["tc"]), "ts": _uint(st["ts"], 12), "min": _uint(st["min"]),
+            "max": _uint(st["max"], 19), "path": st.get("path") or "", "libId": st.get("libId") if st.get("libId") not in (None, 0) else "",
+            "p": pts}
+
+
+async def _style(c: WialonWriter, rid: int, r: dict, gid: int, own: set[int], cache: dict) -> dict:
+    """Guruhdagi oddiy (CRM yaratmagan) geozonalarning eng ko'p uchraydigan ko'rinishi; guruh bo'sh — resursdagi."""
+    if (rid, gid) in cache:
+        return cache[(rid, gid)]
+    g = (r.get("zg") or {}).get(str(gid)) or {}
+    ids = [int(z) for z in g.get("zns") or [] if int(z) not in own]
+    if not ids:
+        ids = [int(z) for z in (r.get("zl") or {}) if int(z) not in own]
+    style = dict(DEFAULT_STYLE)
+    if ids:
+        data = await c.call("resource/get_zone_data", {"itemId": rid, "col": ids[:50], "flags": 0x10}) or []
+        top = Counter(tuple((k, json.dumps(z.get(k))) for k in STYLE_KEYS) for z in data if isinstance(z, dict)).most_common(1)
+        if top:
+            style.update({k: json.loads(v) for k, v in top[0][0] if v != "null"})
+        ws = Counter(_uint(z.get("w")) for z in data if isinstance(z, dict) and z.get("t") == 2).most_common(1)
+        style["w"] = ws[0][0] if ws else 0
+    cache[(rid, gid)] = style
+    return style
+
+
+async def refresh_groups(db: AsyncSession, src: GpsSource, *, transport=None) -> None:
+    """Admin tanlashi uchun resursdagi geozona guruhlari ro'yxati (nomi, soni) — settings.write_groups."""
+    rid = int(src.write_resource_id)
+    try:
+        c = await _open(src, transport)
+        try:
+            r = await _resource(c, rid)
+        finally:
+            await c.close()
+    except GpsError as e:
+        _save_settings(src, write_error=str(e)[:300], write_groups_at=utcnow().isoformat(timespec="seconds"))
+        await db.commit()
+        return
+    groups = sorted(({"id": int(g["id"]), "name": str(g.get("n") or g["id"]), "count": len(g.get("zns") or [])}
+                     for g in (r.get("zg") or {}).values() if g.get("id") is not None), key=lambda x: x["name"].casefold())
+    _save_settings(src, write_groups=groups, write_groups_rid=rid, write_groups_at=utcnow().isoformat(timespec="seconds"),
+                   write_groups_requested=None)
+    await db.commit()
 
 
 async def test_write(db: AsyncSession, src: GpsSource, *, transport=None) -> None:
@@ -162,7 +216,7 @@ async def test_write(db: AsyncSession, src: GpsSource, *, transport=None) -> Non
         try:
             rid = int(src.write_resource_id)
             await _resource(c, rid)
-            d = {"n": f"{TEST_NAME} {utcnow():%Y-%m-%d %H:%M}", "d": "o'chiriladi", "t": 3, "p": [{"x": 69.2401, "y": 41.2995, "r": 30}], "c": 0x99FF0000}
+            d = {"n": f"{TEST_NAME} {utcnow():%Y-%m-%d %H:%M}", "d": "", "t": 3, "p": [{"x": 69.2401, "y": 41.2995, "r": 30}]}
             res = await c.call("resource/update_zone", _zone_params(rid, 0, "create", d), retries=1)
             zid = int(res[0])
             await c.call("resource/update_zone", {"itemId": rid, "id": zid, "callMode": "delete"}, retries=1)
@@ -210,33 +264,63 @@ async def _resolve(db: AsyncSession, row: CustomerZone) -> None:
         a.ended_at = utcnow()
 
 
-async def _apply(c: WialonWriter, src: GpsSource, row: CustomerZone) -> None:
+async def _apply(c: WialonWriter, src: GpsSource, row: CustomerZone, own: set[int], cache: dict) -> None:
     rid = int(row.ext_resource_id or src.write_resource_id)
     r = await _resource(c, rid)
-    gname = group_name(src)
-    gid, zns = await _group(c, rid, r, gname)
+    zg = {int(g["id"]): g for g in (r.get("zg") or {}).values() if g.get("id") is not None}
     zl = {int(k): z for k, z in (r.get("zl") or {}).items()}
+    old = int(row.ext_zone_id) if row.ext_zone_id and int(row.ext_zone_id) in zl else 0
     if row.op == "delete":
-        if row.ext_zone_id and int(row.ext_zone_id) in zl:
-            if int(row.ext_zone_id) in zns:
-                await _set_group(c, rid, gid, gname, [z for z in zns if z != int(row.ext_zone_id)])
-            await c.call("resource/update_zone", {"itemId": rid, "id": int(row.ext_zone_id), "callMode": "delete"}, retries=1)
+        if old:
+            for g in zg.values():
+                zns = [int(z) for z in g.get("zns") or []]
+                if old in zns:
+                    await _set_group(c, rid, g, [z for z in zns if z != old])
+            await c.call("resource/update_zone", {"itemId": rid, "id": old, "callMode": "delete"}, retries=1)
         row.state, row.remote_hash = "deleted", None
         return
     data = json.loads(row.payload)
-    zid = int(row.ext_zone_id) if row.ext_zone_id and int(row.ext_zone_id) in zl else 0
-    if not zid:  # qayta urinishda dublikat bo'lmasin: shu nomdagi geozona allaqachon yaratilgan bo'lsa — o'sha
-        key = data["n"].strip().casefold()
-        zid = next((i for i, z in zl.items() if i in zns and str(z.get("n") or "").strip().casefold() == key), 0)
-    if zid:
-        await c.call("resource/update_zone", _zone_params(rid, zid, "update", data), retries=1)
+    gid = target_group(src, data.get("bt"))
+    if gid is None or gid not in zg:
+        raise GpsError("SmartGPS guruhi tanlanmagan yoki resursda topilmadi — admin GPS ulanishida guruhlarni tanlasin", 7)
+    style = await _style(c, rid, r, gid, own, cache)
+    if old:  # faqat o'zimiz yaratgan geozona (ID bo'yicha); bir xil nomli boshqa geozona hech qachon o'zlashtirilmaydi
+        await c.call("resource/update_zone", _zone_params(rid, old, "update", data, style), retries=1)
+        zid = old
     else:
-        res = await c.call("resource/update_zone", _zone_params(rid, 0, "create", data), retries=1)
-        zid = int(res[0])
+        zid = int((await c.call("resource/update_zone", _zone_params(rid, 0, "create", data, style), retries=1))[0])
+        own.add(zid)
+    for g_id, g in zg.items():  # tur o'zgargan / eski «CRM yuridiklar» — boshqa guruhlardan olinadi
+        zns = [int(z) for z in g.get("zns") or []]
+        if g_id != gid and zid in zns:
+            await _set_group(c, rid, g, [z for z in zns if z != zid])
+    zns = [int(z) for z in zg[gid].get("zns") or []]
     if zid not in zns:
-        await _set_group(c, rid, gid, gname, [*zns, zid])
+        await _set_group(c, rid, zg[gid], [*zns, zid])
     row.source_id, row.ext_resource_id, row.ext_zone_id = src.id, rid, zid
     row.state, row.remote_hash, row.written_at, row.checked_at = "ok", row.payload_hash, utcnow(), utcnow()
+
+
+async def upgrade_payloads(db: AsyncSession) -> int:
+    """Eski versiyadagi (nomida STIR, tavsifda CRM, doira radiusi w'siz, guruhi bitta) geozonalar — bir marta yangidan yoziladi."""
+    rows = list((await db.execute(select(CustomerZone).where(CustomerZone.state.in_(["pending", "ok", "drift", "error"]),
+                                                             CustomerZone.op != "delete"))).scalars())
+    n = 0
+    for row in rows:
+        try:
+            if json.loads(row.payload or "{}").get("v") == crm_zones.PAYLOAD_V:
+                continue
+        except ValueError:
+            pass
+        cust = await db.get(Customer, row.customer_id)
+        data = await crm_zones.build(db, cust) if cust else None
+        if data is None:
+            continue
+        crm_zones._queue(row, data, None)
+        n += 1
+    if n:
+        await db.commit()
+    return n
 
 
 def _backoff(attempts: int) -> timedelta:
@@ -247,13 +331,13 @@ async def process(sessionmaker: async_sessionmaker, *, transport=None) -> int:
     """Navbatdagi geozonalar. Qaytaradi: muvaffaqiyatli yozilganlar soni."""
     now = utcnow()
     async with sessionmaker() as db:
+        await upgrade_payloads(db)
         rows = list((await db.execute(select(CustomerZone).where(CustomerZone.state == "pending").order_by(CustomerZone.id))).scalars())
         rows = [r for r in rows if r.next_try_at is None or r.next_try_at <= now]
         srcs = {s.id: s for s in (await db.execute(select(GpsSource))).scalars()}
         own = {}
         for s in sorted(srcs.values(), key=lambda s: s.id):
-            if s.district_id is not None and s.district_id not in own and s.is_active and tokens.enc(s, "write") and s.write_token_status == "ok" \
-                    and s.write_resource_id:
+            if s.district_id is not None and s.district_id not in own and crm_zones.write_ready(s):
                 own[s.district_id] = s.id
         plan: dict[int, list[int]] = {}
         for r in rows:
@@ -273,13 +357,15 @@ async def process(sessionmaker: async_sessionmaker, *, transport=None) -> int:
                     _mark_dead(src, e)
                     await db.commit()
                 continue
+            mine = {int(z) for z in (await db.execute(select(CustomerZone.ext_zone_id).where(CustomerZone.ext_zone_id.is_not(None)))).scalars()}
+            cache: dict = {}
             try:
                 for zid in ids:
                     row = await db.get(CustomerZone, zid)
                     if row is None or row.state != "pending":
                         continue
                     try:
-                        await _apply(c, src, row)
+                        await _apply(c, src, row, mine, cache)
                         row.attempts, row.next_try_at, row.last_error = 0, None, None
                         await _resolve(db, row)
                         done += 1
@@ -337,7 +423,7 @@ async def drift(sessionmaker: async_sessionmaker, *, transport=None) -> int:
                         continue
                     for r in rs:
                         z = data.get(int(r.ext_zone_id))
-                        r.remote_hash = shape_hash(z.get("n"), z.get("t"), z.get("p")) if z else None
+                        r.remote_hash = shape_hash(z.get("n"), z.get("t"), z.get("p"), z.get("w")) if z else None
                         r.checked_at = utcnow()
                         if r.remote_hash == r.payload_hash:
                             if r.state == "drift":
@@ -360,6 +446,10 @@ async def tick(sessionmaker: async_sessionmaker, *, transport=None, check_drift:
         srcs = list((await db.execute(select(GpsSource).where(GpsSource.is_active.is_(True)))).scalars())
         pend = [s.id for s in srcs if tokens.enc(s, "write") and s.write_token_status == "pending"]
         tests = [s.id for s in srcs if tokens.enc(s, "write") and settings_of(s).get("write_test_requested")]
+        cut = (utcnow() - GROUPS_EVERY).isoformat(timespec="seconds")
+        grp = [s.id for s in srcs if tokens.enc(s, "write") and s.write_token_status == "ok" and s.write_resource_id
+               and (settings_of(s).get("write_groups_requested") or settings_of(s).get("write_groups_rid") != s.write_resource_id
+                    or (settings_of(s).get("write_groups_at") or "") < cut)]
     for sid in pend:
         async with sessionmaker() as db:
             try:
@@ -379,6 +469,13 @@ async def tick(sessionmaker: async_sessionmaker, *, transport=None, check_drift:
                     await db.commit()
             except Exception:
                 log.exception("sinov yozuvi %s: kutilmagan xato", sid)
+                await db.rollback()
+    for sid in grp:
+        async with sessionmaker() as db:
+            try:
+                await refresh_groups(db, await db.get(GpsSource, sid), transport=transport)
+            except Exception:
+                log.exception("guruhlar %s: kutilmagan xato", sid)
                 await db.rollback()
     out = {"written": await process(sessionmaker, transport=transport)}
     if check_drift:

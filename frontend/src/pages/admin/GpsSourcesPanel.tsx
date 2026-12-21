@@ -20,9 +20,11 @@ const TPL_KEYS = ["mahalla", "msp", "msp_tashrif", "kon", "kon_tashrif", "texnik
 type Tpl = Record<(typeof TPL_KEYS)[number], string>;
 const NO_TPL: Tpl = { mahalla: "", msp: "", msp_tashrif: "", kon: "", kon_tashrif: "", texnika: "", tezlik: "" };
 type Form = { id?: number; system: string; server: string; account: string; backup_account: string; district_id: number | ""; unit_group: string;
-  templates: Tpl; seen: string[]; poligon: number[]; write_resource_id: number | ""; crm_group: string; resources: { id: number; name: string }[] };
+  templates: Tpl; seen: string[]; poligon: number[]; write_resource_id: number | ""; resources: { id: number; name: string }[];
+  /** 2026-12-21: korxona turi → mavjud SmartGPS guruhi; mos kelmasa — umumiy guruh (majburiy) */
+  res0: number | ""; groups: { id: number; name: string; count: number }[]; default_group: number | ""; type_groups: Record<string, number | ""> };
 const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "", templates: NO_TPL, seen: [],
-  poligon: [], write_resource_id: "", crm_group: "", resources: [] };
+  poligon: [], write_resource_id: "", resources: [], res0: "", groups: [], default_group: "", type_groups: {} };
 type Zone = { id: number; name: string | null; kind: string };
 
 /** Har ulanishda ikki token: asosiy va zaxira (boshqa akkauntdan bo'lishi mumkin). Worker har soatda tekshiradi, o'lsa o'zi zaxiraga
@@ -64,7 +66,10 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
         templates: Object.fromEntries(TPL_KEYS.map((k) => [k, form.templates[k].trim() || null])) };
       const backup_account = form.backup_account.trim() || null;
       if (form.id) await dispatchApi.updateSource(form.id, { ...body, account: form.account.trim(), backup_account, poligon: form.poligon,
-        crm_group: form.crm_group.trim() || null, ...(form.write_resource_id !== "" ? { write_resource_id: form.write_resource_id } : {}) });
+        ...(form.write_resource_id !== "" ? { write_resource_id: form.write_resource_id } : {}),
+        // guruhlar — faqat resurs o'zgarmagan bo'lsa (yangi resurs guruhlarini worker o'qiydi)
+        ...(form.groups.length && form.write_resource_id === form.res0 ? { default_group_id: form.default_group === "" ? null : form.default_group,
+          type_groups: Object.fromEntries(Object.entries(form.type_groups).filter(([, v]) => v !== "")) as Record<string, number> } : {}) });
       else {
         const { id } = await dispatchApi.createSource({ district_id: body.district_id, unit_group: body.unit_group, system: form.system, server: form.server.trim(), account: form.account.trim() });
         await dispatchApi.updateSource(id, { backup_account, templates: body.templates });
@@ -129,14 +134,15 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
               {s.token_checked_at && <Typography variant="caption" display="block" color="text.secondary">{t("gpsc_checked", { t: when(s.token_checked_at) })}</Typography>}
               {s.token_status !== "none" && s.backup_token_status === "none" &&
                 <Typography variant="caption" display="block" color="warning.main">{t("gpsc_no_backup")}</Typography>}
-              {/* Yozish tokeni (2026-12-21): faqat shartnoma geozonalari «CRM yuridiklar» guruhiga */}
+              {/* Yozish tokeni (2026-12-21): faqat shartnoma geozonalari korxona turi bo'yicha mavjud guruhga */}
               <Box data-slot="write" sx={{ mt: 0.75, pt: 0.75, borderTop: 1, borderColor: "divider" }}>
                 <Stack direction="row" spacing={0.75} alignItems="center">
                   <Typography variant="caption" sx={{ width: 52 }}>{t("gpsc_write")}</Typography>
                   <Chip size="small" color={TOKEN_COLOR[s.write.status]} label={t(`gpsc_tok_${s.write.status}`)} />
                 </Stack>
                 {s.write.status === "ok" && <Typography variant="caption" display="block" color={s.write.resource_id ? "text.secondary" : "warning.main"} sx={{ pl: "58px" }}>
-                  {s.write.resource_name ?? t("gpsc_write_no_res")} · {s.write.group ?? "CRM yuridiklar"}</Typography>}
+                  {s.write.resource_name ?? t("gpsc_write_no_res")} · {s.write.groups.find((g) => g.id === s.write.default_group_id)?.name
+                    ?? <Box component="span" sx={{ color: "warning.main" }}>{t("gpsc_write_no_group")}</Box>}</Typography>}
                 {s.write.test && <Typography variant="caption" display="block" data-write-test={s.write.test.ok ? "ok" : "fail"}
                   color={s.write.test.ok ? "success.main" : "error"} sx={{ pl: "58px" }}>
                   {s.write.test.ok ? t("gpsc_write_test_ok", { t: when(s.write.test.at) }) : t("gpsc_write_test_fail", { t: when(s.write.test.at), e: s.write.test.error ?? "" })}</Typography>}
@@ -166,7 +172,8 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                 <Tooltip title={t("edit")}><IconButton size="small" data-action="edit" onClick={() => setForm({ id: s.id, system: s.system, server: s.server, account: s.account,
                   backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "",
                   templates: { ...NO_TPL, ...s.templates }, seen: s.seen_templates, poligon: s.poligon ?? [],
-                  write_resource_id: s.write.resource_id ?? "", crm_group: s.write.group ?? "", resources: s.write.resources })}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                  write_resource_id: s.write.resource_id ?? "", resources: s.write.resources, res0: s.write.resource_id ?? "", groups: s.write.groups,
+                  default_group: s.write.default_group_id ?? "", type_groups: s.write.type_groups })}><EditIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("more")}><IconButton size="small" data-action="more" onClick={(e) => setMenu({ el: e.currentTarget, src: s })}>
                   <MoreIcon fontSize="small" /></IconButton></Tooltip>
               </Stack>
@@ -246,8 +253,23 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
               disabled={!form.resources.length} helperText={form.resources.length ? undefined : t("gpsc_write_no_list")}
               onChange={(e) => setForm({ ...form, write_resource_id: Number(e.target.value) })}>
               {form.resources.map((r) => <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>)}</TextField>
-            <TextField size="small" label={t("gpsc_write_group")} value={form.crm_group} placeholder="CRM yuridiklar" id="gpsc-write-group"
-              onChange={(e) => setForm({ ...form, crm_group: e.target.value })} inputProps={{ maxLength: 150 }} />
+            {form.write_resource_id !== "" && (form.write_resource_id !== form.res0 || !form.groups.length
+              ? <Stack direction="row" spacing={1} alignItems="center">
+                <Typography variant="caption" color="warning.main" sx={{ flex: 1 }}>{t("gpsc_write_groups_wait")}</Typography>
+                {form.id && <Button size="small" onClick={() => form.id && act(() => dispatchApi.updateSource(form.id!, { write_groups_refresh: true }))}>
+                  {t("gpsc_write_groups_refresh")}</Button>}
+              </Stack>
+              : <>
+                <Typography variant="caption" color="text.secondary">{t("gpsc_write_groups_hint")}</Typography>
+                <TextField select size="small" required label={t("gpsc_write_default_group")} value={form.default_group} id="gpsc-write-group"
+                  onChange={(e) => setForm({ ...form, default_group: Number(e.target.value) })}>
+                  {form.groups.map((g) => <MenuItem key={g.id} value={g.id}>{g.name} ({g.count})</MenuItem>)}</TextField>
+                {(data?.btypes ?? []).filter((b) => !b.other).map((b) => <TextField key={b.id} select size="small" label={b.name}
+                  value={form.type_groups[String(b.id)] ?? ""} data-btype={b.id}
+                  onChange={(e) => setForm({ ...form, type_groups: { ...form.type_groups, [String(b.id)]: e.target.value === "" ? "" : Number(e.target.value) } })}>
+                  <MenuItem value="">{t("gpsc_write_type_default")}</MenuItem>
+                  {form.groups.map((g) => <MenuItem key={g.id} value={g.id}>{g.name} ({g.count})</MenuItem>)}</TextField>)}
+              </>)}
           </>}
         </Stack></DialogContent>}
         <DialogActions><Button onClick={() => setForm(null)}>{t("cancel")}</Button>

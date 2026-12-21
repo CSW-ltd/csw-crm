@@ -1,12 +1,13 @@
-"""Joylashuv → SmartGPS (2026-12-21), API tomoni: shartnoma (korxona) geozonasini tuman SmartGPS akkauntining «CRM yuridiklar»
-guruhiga yozish navbati. API SmartGPS'ga chiqmaydi — `customer_zones` qatorini `pending` qiladi, gps-worker (app/gps/writer.py,
+"""Joylashuv → SmartGPS (2026-12-21), API tomoni: shartnoma (korxona) geozonasini tuman SmartGPS akkauntiga yozish navbati. API SmartGPS'ga chiqmaydi — `customer_zones` qatorini `pending` qiladi, gps-worker (app/gps/writer.py,
 alohida yozish tokeni) bajaradi.
 
 - Tuman GPS xodimi (dispetcher), GPS rol rahbari, admin «Joylashuvni tasdiqlash»da «SmartGPS'ga kiritilsin» (sukut — yoqiq) bilan
   saqlasa — darhol navbatga (rahbar tasdig'isiz). Manager tasdiqlasa — yozilmaydi, «Yuborilmagan»da qoladi.
 - SmartGPS'da geozonasi bor korxonaning joylashuvi kim tomonidan o'zgartirilsa ham — o'sha geozona yangilanadi.
-- Nomi: «Korxona · STIR»; STIR yo'q (o'zini o'zi band qilgan — JSHSHIR SmartGPS'ga yozilmaydi) — «Korxona · KOD»;
-  filial — «Filial · bosh STIR · KOD». Tavsifda shartnoma raqami.
+- SmartGPS'dagi oddiy yuridiklar kabi (2026-12-21, ikkinchi tahrir): nomi — faqat korxona (filialda — filial) nomi, tavsif bo'sh;
+  guruh — korxona turi (OKED → `business_types`) bo'yicha admin tanlagan mavjud SmartGPS guruhi (`settings.type_groups`, mos
+  kelmasa — `settings.default_group_id`); rang / ikonka — o'sha guruhdagi oddiy geozonalardan (worker). CRM bilan bog'lanish —
+  faqat bazada (`ext_zone_id`). Payload versiyasi `v` — eski versiyadagi yozuvlarni worker bir marta yangidan yozadi.
 - Amaldagi shartnoma qolmasa — «O'chirish kerak» ro'yxatida; dispetcher izoh (≥15) bilan o'chiradi (avtomatik emas).
 - Eski tasdiqlanganlar avtomatik yozilmaydi — «Yuborilmagan»dan tanlab yuboriladi.
 - Xato (5 urinishdan keyin), SmartGPS'da qo'lda o'zgargani — worker ogohlantiradi; «Qayta yuborish» CRM'dagisini qayta yozadi."""
@@ -29,20 +30,15 @@ from app.services import access, notifications, situation
 
 ACTIVE = ("pending", "ok", "error", "drift")
 DELETE_NOTE_MIN = 15
-DEFAULT_GROUP = "CRM yuridiklar"
-COLOR = 0x992E7D32  # ARGB: yarim shaffof yashil
+PAYLOAD_V = 2
 LIVE = ("signed", "returned", "approved")  # contracts.LIVE bilan bir xil (aylanma import bo'lmasin)
 UNSENT_MAX = 2000
 
 
 # --- geozona ko'rinishi (worker ham ishlatadi, tarmoqsiz) ---
-def zone_name(c: Customer, parent: Customer | None) -> str:
-    code = c.code or c.fixed_no
-    if parent is not None:
-        parts = [c.name, parent.stir, code] if parent.stir else [c.name, code]
-    else:
-        parts = [c.name, c.stir] if c.stir else [c.name, code]
-    return " · ".join(p.strip() for p in parts if p)[:190]
+def zone_name(c: Customer, parent: Customer | None = None) -> str:
+    """Faqat nom (SmartGPS'dagi qo'lda chizilgan yuridiklar kabi): korxona yoki filial nomi."""
+    return " ".join((c.name or "").split())[:190] or (c.code or c.fixed_no or "?")
 
 
 def shape(c: Customer) -> tuple[int, list[dict]] | None:
@@ -61,10 +57,11 @@ def shape(c: Customer) -> tuple[int, list[dict]] | None:
     return None
 
 
-def shape_hash(name: str | None, t: int | None, p: list[dict] | None) -> str:
-    """Bizning payload va SmartGPS'dagi geozona (get_zone_data) uchun bir xil xesh: nom, tur, nuqtalar (6 xona), doira radiusi."""
-    pts = [[round(float(q.get("y") or 0), 6), round(float(q.get("x") or 0), 6), *([round(float(q.get("r") or 0))] if t == 3 else [])]
-           for q in p or []]
+def shape_hash(name: str | None, t: int | None, p: list[dict] | None, w: float | None = None) -> str:
+    """Bizning payload va SmartGPS'dagi geozona (get_zone_data) uchun bir xil xesh: nom, tur, nuqtalar (6 xona), doira radiusi
+    (Wialon doira radiusini `w`da saqlaydi; nuqtadagi `r` bo'lmasa — `w`)."""
+    pts = [[round(float(q.get("y") or 0), 6), round(float(q.get("x") or 0), 6),
+            *([round(float(q.get("r") or w or 0))] if t == 3 else [])] for q in p or []]
     raw = json.dumps([(name or "").strip(), int(t or 0), pts], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -78,13 +75,26 @@ async def _number(db: AsyncSession, customer_id: int) -> str | None:
     return ct.display_number if ct else None
 
 
+async def btype(db: AsyncSession, c: Customer, parent: Customer | None) -> int | None:
+    """Korxona turi (`business_types`): OKED — korxonaniki → filialda bosh tashkilotniki → reestrniki (STIR bo'yicha)."""
+    from app.models import RegistryEntity
+    from app.services import business_types as bt
+    from app.services.contract_oked import digits
+    oked = digits(c.oked) or digits(parent.oked if parent else None)
+    stir = c.stir or (parent.stir if parent else None)
+    if not oked and stir:
+        oked = digits((await db.execute(select(RegistryEntity.oked).where(RegistryEntity.stir == stir, RegistryEntity.oked.is_not(None))
+                                        .limit(1))).scalar_one_or_none())
+    rows = await bt.load(db)
+    return bt.classifier(rows)(oked) if rows else None
+
+
 async def build(db: AsyncSession, c: Customer) -> dict | None:
     sh = shape(c)
     if sh is None:
         return None
-    name = zone_name(c, await _parent(db, c))
-    num = await _number(db, c.id)
-    return {"n": name, "d": f"CSW CRM · shartnoma {num}" if num else "CSW CRM", "t": sh[0], "p": sh[1], "c": COLOR}
+    parent = await _parent(db, c)
+    return {"v": PAYLOAD_V, "n": zone_name(c, parent), "d": "", "t": sh[0], "p": sh[1], "bt": await btype(db, c, parent)}
 
 
 # --- kim yozadi ---
@@ -99,7 +109,10 @@ def _check_writer(user: User, district_id: int) -> None:
 
 
 def write_ready(src: GpsSource) -> bool:
-    return bool(src.is_active and tokens.enc(src, "write") and src.write_token_status == "ok" and src.write_resource_id)
+    """Yozishga tayyor: yozish tokeni ishlaydi, resurs va umumiy guruh (mos tur guruhi bo'lmasa) tanlangan."""
+    from app.gps.objects import settings_of
+    return bool(src.is_active and tokens.enc(src, "write") and src.write_token_status == "ok" and src.write_resource_id
+                and settings_of(src).get("default_group_id"))
 
 
 async def district_sources(db: AsyncSession, district_ids: list[int] | None = None) -> dict[int, GpsSource]:

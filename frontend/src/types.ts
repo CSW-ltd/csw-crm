@@ -490,12 +490,13 @@ export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; serve
   templates: Partial<Record<"mahalla" | "msp" | "msp_tashrif" | "kon" | "kon_tashrif" | "texnika" | "tezlik", string>>; seen_templates: string[]; poligon?: number[]; objects: { msp: number; kon: number };
   backup_account: string | null; backup_token_status: GpsTokenStatus; backup_token_user: string | null; backup_token_set_at: string | null;
   active_slot: GpsSlot; token_checked_at: string | null; alert_state: string;
-  /** 2026-12-21: yozish tokeni (faqat shartnoma geozonalari «CRM yuridiklar» guruhiga) */
+  /** 2026-12-21: yozish tokeni (faqat shartnoma geozonalari korxona turi bo'yicha mavjud guruhga) */
   write: GpsWriteInfo }
 export type GpsSlot = "main" | "backup";
 export interface GpsWriteInfo { status: GpsTokenStatus; user: string | null; set_at: string | null; resource_id: number | null; resource_name: string | null;
-  resources: { id: number; name: string }[]; group: string | null; error: string | null; test: { at: string; ok: boolean; error: string | null } | null;
-  test_requested: boolean }
+  resources: { id: number; name: string }[]; error: string | null; test: { at: string; ok: boolean; error: string | null } | null;
+  test_requested: boolean; groups: { id: number; name: string; count: number }[]; groups_at: string | null; groups_requested: boolean;
+  type_groups: Record<string, number>; default_group_id: number | null }
 /** Joylashuv → SmartGPS: shartnoma geozonasi holati */
 export type CrmZoneState = "pending" | "ok" | "error" | "drift" | "deleted";
 export interface CrmZoneItem { id: number; customer_id: number; customer: string; code: string | null; contract: string | null; district_id: number;
@@ -505,7 +506,7 @@ export interface CrmZoneUnsent { customer_id: number; customer: string; code: st
   district: string | null; confirmed_at: string | null }
 export interface CrmZones { items: CrmZoneItem[]; unsent: CrmZoneUnsent[]; ready: Record<string, boolean>; can_write: boolean; delete_note_min: number }
 export interface GpsSourcesOverview { worker: { seen_at: string | null; alive: boolean; enabled: boolean }; encryption_ready: boolean;
-  sources: GpsSourceRow[] }
+  sources: GpsSourceRow[]; btypes?: { id: number; name: string; other: boolean }[] }
 export interface GpsSyncLogRow { id: number; started_at: string; finished_at: string | null; ok: boolean; stats: GpsSyncStats | null; error: string | null }
 export interface PaymentImportResult { dry_run: boolean; ok: number; total: number; errors: { line: number; error: string; value: string }[];
   rows: PaymentImportRow[]; duplicates: number; possible: PaymentImportRow[] }

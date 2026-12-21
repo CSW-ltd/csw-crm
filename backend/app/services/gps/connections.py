@@ -87,8 +87,10 @@ async def overview(db: AsyncSession) -> dict:
                     "write": _write_info(s),
                     "last_stats": json.loads(last.stats) if last and last.stats else None})
     alive = bool(seen and utcnow() - seen < timedelta(seconds=WORKER_ALIVE_S))
+    from app.services import business_types as bt
+    btypes = [{"id": r.id, "name": r.name_uz, "other": r.is_other} for r in await bt.load(db)]
     return {"worker": {"seen_at": _iso(seen), "alive": alive, "enabled": get_settings().gps_worker_enabled},
-            "encryption_ready": secretbox.available(), "sources": out}
+            "encryption_ready": secretbox.available(), "sources": out, "btypes": btypes}
 
 
 def _write_info(s: GpsSource) -> dict:
@@ -96,8 +98,20 @@ def _write_info(s: GpsSource) -> dict:
     st = objects.settings_of(s)
     return {"status": tokens.status(s, "write"), "user": s.write_token_user, "set_at": _iso(s.write_token_set_at),
             "resource_id": s.write_resource_id, "resource_name": s.write_resource_name, "resources": st.get("write_resources") or [],
-            "group": (st.get("crm_group") or "").strip() or None, "error": st.get("write_error"), "test": st.get("write_test"),
-            "test_requested": bool(st.get("write_test_requested"))}
+            "error": st.get("write_error"), "test": st.get("write_test"), "test_requested": bool(st.get("write_test_requested")),
+            # 2026-12-21: korxona turi → mavjud SmartGPS guruhi (resursdan o'qilgan ro'yxat), mos kelmasa — umumiy guruh
+            "groups": st.get("write_groups") if st.get("write_groups_rid") == s.write_resource_id else [],
+            "groups_at": st.get("write_groups_at"), "groups_requested": bool(st.get("write_groups_requested")),
+            "type_groups": {str(k): int(v) for k, v in (st.get("type_groups") or {}).items() if v},
+            "default_group_id": st.get("default_group_id")}
+
+
+async def _requeue_zones(db: AsyncSession, src: GpsSource) -> None:
+    """Guruhlar o'zgardi — shu ulanishga yozilgan geozonalar qayta yoziladi (to'g'ri guruhga ko'chadi)."""
+    from app.models import CustomerZone
+    for row in (await db.execute(select(CustomerZone).where(CustomerZone.source_id == src.id,
+                                                            CustomerZone.state.in_(["ok", "drift"])))).scalars():
+        row.state, row.op, row.attempts, row.next_try_at, row.last_error = "pending", "update", 0, None, None
 
 
 async def create(db: AsyncSession, actor: User, system: str, server: str, account: str, district_id: int | None,
@@ -146,10 +160,27 @@ async def update(db: AsyncSession, source_id: int, data: dict) -> GpsSource:
         if found is None:
             raise invalid("gps_bad_resource", "Resurs yozish tokeni ko'radigan ro'yxatda yo'q")
         src.write_resource_id, src.write_resource_name = rid, str(found.get("name") or rid)[:150]
-    if "crm_group" in data:
+    if data.get("write_groups_refresh"):
         sett = objects.settings_of(src)
-        sett["crm_group"] = (data["crm_group"] or "").strip()[:150] or None
+        sett["write_groups_requested"] = True
         src.settings = json.dumps(sett, ensure_ascii=False)
+    if "default_group_id" in data or "type_groups" in data:  # faqat resursdagi mavjud guruhlar
+        sett = objects.settings_of(src)
+        known = {int(g["id"]) for g in sett.get("write_groups") or []} if sett.get("write_groups_rid") == src.write_resource_id else set()
+        before = (sett.get("default_group_id"), sett.get("type_groups") or {})
+        if "default_group_id" in data:
+            g = data["default_group_id"]
+            if g is not None and int(g) not in known:
+                raise invalid("gps_bad_group", "Guruh resursdagi guruhlar ro'yxatida yo'q")
+            sett["default_group_id"] = int(g) if g is not None else None
+        if "type_groups" in data:
+            tg = {str(int(k)): int(v) for k, v in (data["type_groups"] or {}).items() if v}
+            if set(tg.values()) - known:
+                raise invalid("gps_bad_group", "Guruh resursdagi guruhlar ro'yxatida yo'q")
+            sett["type_groups"] = tg
+        src.settings = json.dumps(sett, ensure_ascii=False)
+        if (sett.get("default_group_id"), sett.get("type_groups") or {}) != before:
+            await _requeue_zones(db, src)
     if data.get("poligon") is not None:  # PR-G2: tuman poligon(lar)i — shu ulanishning poligon/doira geozonalari
         ids = sorted(set(data["poligon"]))
         ok = set((await db.execute(select(Geozone.id).where(Geozone.id.in_(ids or [-1]), Geozone.source_id == src.id,

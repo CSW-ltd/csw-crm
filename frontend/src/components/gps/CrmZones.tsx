@@ -1,4 +1,4 @@
-/** Joylashuv → SmartGPS (2026-12-21): tasdiqlangan shartnoma joylashuvlari tuman SmartGPS akkauntining «CRM yuridiklar»
+/** Joylashuv → SmartGPS (2026-12-21): tasdiqlangan shartnoma joylashuvlari tuman SmartGPS akkauntining (korxona turi guruhi)
  * guruhida. Holat: kutilmoqda / yozildi / xato (5 urinishdan keyin) / SmartGPS'da o'zgargan / o'chirilgan; «O'chirish kerak» —
  * amaldagi shartnoma qolmagan (izoh ≥15 bilan o'chiriladi); «Yuborilmagan» — eski tasdiqlanganlar, tanlab yuboriladi.
  * Yozadi gps-worker (alohida yozish tokeni), bu oyna faqat navbatga qo'yadi. */
