@@ -518,8 +518,11 @@ async def lookup(db: AsyncSession, actor: User, stir: str) -> dict:
     scope = access.scope(actor)
     in_scope = scope is None or cust.district_id in scope
     branches = list((await db.execute(select(Customer).where(Customer.parent_id == cust.id).order_by(Customer.id))).scalars())
-    out_b = [{"id": b.id, "name": b.name, "district_id": b.district_id, "code": b.code, "mine": scope is None or b.district_id in scope}
-             for b in branches]
+    with_ct = set((await db.execute(select(Contract.customer_id).where(Contract.customer_id.in_([b.id for b in branches] or [-1]),
+                                                                       Contract.status != "deleted"))).scalars())
+    # has_contract — filialda shartnoma (loyiha ham) bor: mavjud shartnoma kiritishda faqat shartnomasizlari tanlanadi
+    out_b = [{"id": b.id, "name": b.name, "district_id": b.district_id, "code": b.code, "mine": scope is None or b.district_id in scope,
+              "has_contract": b.id in with_ct} for b in branches]
     head = {"id": cust.id, "name": cust.name, "district_id": cust.district_id, "code": cust.code, "kind": cust.kind}
     if not in_scope:
         return {"customer": head, "active_contract": None, "last_contract": None, "branches": out_b, "in_scope": False}
@@ -1122,23 +1125,37 @@ STATUS_LABEL = {"draft": "loyiha", "review": "buxgalter tekshiruvida", "ready": 
                 "signed": "tasdiq kutilmoqda", "returned": "qaytarilgan", "approved": "tasdiqlangan"}
 
 
+def requisites(c: Customer) -> dict:
+    """Shartnoma ustasi uchun kontragent rekvizitlari: filialda (D3a) — bosh tashkilotniki + filialning o'z manzili / joylashuvi."""
+    h = (c.parent or c) if c.parent_id else c
+    return {"id": c.id, "name": h.name, "brand": c.brand, "code": c.code, "stir": h.stir, "kind": h.kind, "pinfl": h.pinfl,
+            "parent_id": c.parent_id, "branch_name": c.name if c.parent_id else None, "site_id": c.site_id,
+            "district_id": c.district_id, "director": h.director,
+            "phone": c.phone, "legal_address": h.legal_address, "address": c.address, "bank": h.bank, "mfo": h.mfo,
+            "account": h.account, "oked": h.oked, "cadastre": c.cadastre, "is_rented": c.is_rented,
+            "lat": c.lat, "lng": c.lng, "location_status": c.location_status.value,
+            "geofence": json.loads(c.geofence) if c.geofence else None}
+
+
+async def requisites_of(db: AsyncSession, actor: User, customer_id: int) -> dict:
+    c = await db.get(Customer, customer_id)
+    if not c:
+        raise not_found("customer")
+    access.check_scope(actor, c.district_id)
+    await load_parent(db, c)
+    return requisites(c)
+
+
 def out(ct: Contract, used: float | None = None, with_events: bool = False) -> dict:
     t = totals(ct.type, ct.price, ct.annual_volume, ct.annual_trips, ct.valid_from, ct.valid_to)
     c = ct.customer
-    h = (c.parent or c) if c else None  # D3a: filial — kontragent rekvizitlari bosh tashkilotdan
     d = {"id": ct.id, "number": ct.number, "platform": ct.platform, "platform_id": ct.platform_id, "display_number": ct.display_number,
          "status": ct.status, "type": ct.type.value, "price": float(ct.price) if ct.price is not None else None,
          "annual_volume": float(ct.annual_volume) if ct.annual_volume is not None else None, "annual_trips": ct.annual_trips,
          "valid_from": ct.valid_from, "valid_to": ct.valid_to, "signed_on": ct.signed_on, "place": ct.place, "sign_method": ct.sign_method,
          "has_scan": bool(ct.scan_key), "return_comment": ct.return_comment, "signed_at": ct.signed_at, "approved_at": ct.approved_at,
          "created_at": ct.created_at, "total": float(t["total"]), "vat": float(t["vat"]), "is_active": ct.is_active,
-         "customer": {"id": c.id, "name": h.name, "brand": c.brand, "code": c.code, "stir": h.stir, "kind": h.kind, "pinfl": h.pinfl,
-                      "parent_id": c.parent_id, "branch_name": c.name if c.parent_id else None, "site_id": c.site_id,
-                      "district_id": c.district_id, "director": h.director,
-                      "phone": c.phone, "legal_address": h.legal_address, "address": c.address, "bank": h.bank, "mfo": h.mfo,
-                      "account": h.account, "oked": h.oked, "cadastre": c.cadastre, "is_rented": c.is_rented,
-                      "lat": c.lat, "lng": c.lng, "location_status": c.location_status.value,
-                      "geofence": json.loads(c.geofence) if c.geofence else None} if c else None,
+         "customer": requisites(c) if c else None,  # D3a: filial — kontragent rekvizitlari bosh tashkilotdan
          "draft": json.loads(ct.draft_data) if ct.draft_data else None, "source": ct.source, "awaiting_scan": awaiting_scan(ct),
          "tariff_price": float(ct.tariff_price) if ct.tariff_price is not None else None, "price_reason": ct.price_reason,
          "reviewed_at": ct.reviewed_at, "sent_at": ct.sent_at, "didox_state": ct.didox_state, "didox_checked_at": ct.didox_checked_at,

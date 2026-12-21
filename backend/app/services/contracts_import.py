@@ -67,6 +67,8 @@ LIMITS = [("name", Customer, "name"), ("director", Customer, "director"), ("phon
 
 
 # --- Excel ---
+# 2026-12-21: oxirgi ustun «Filial nomi» (ixtiyoriy) — to'ldirilsa qator shu STIR egasining filiali (o'z tumanida; rekvizitlar —
+# bosh tashkilotniki). Oxirida — eski to'ldirilgan fayllar va ustunlar tartibi buzilmasin.
 COLUMNS = [("district", "Tuman / shahar", 22), ("name", "Korxona nomi", 32), ("stir", "STIR (9) / JSHSHIR (14)", 18), ("director", "Direktor F.I.Sh.", 24),
            ("phone", "Telefon", 16), ("legal_address", "Yuridik manzil", 30), ("address", "Obyekt manzili", 30), ("bank", "Bank", 22),
            ("mfo", "MFO (5)", 9), ("account", "Hisob raqam (20)", 24), ("oked", "OKED", 9), ("number", "Shartnoma raqami", 18),
@@ -74,7 +76,7 @@ COLUMNS = [("district", "Tuman / shahar", 22), ("name", "Korxona nomi", 32), ("s
            ("price", "Narx, QQS bilan (shartnomadagi)", 16), ("price_reason", "Narx sababi (ta'rifdan farq qilsa)", 30),
            ("annual_volume", "Yillik hajm, m³", 12),
            ("signed_on", "Imzolangan sana", 14), ("valid_from", "Boshlanish", 13), ("valid_to", "Tugash", 13),
-           ("lat", "Kenglik (ixtiyoriy)", 13), ("lng", "Uzunlik (ixtiyoriy)", 13)]
+           ("lat", "Kenglik (ixtiyoriy)", 13), ("lng", "Uzunlik (ixtiyoriy)", 13), ("branch", "Filial nomi (ixtiyoriy)", 24)]
 
 
 # J2 (2026-12-14): o'zini o'zi band qilganlar — alohida shablon (direktor va bank rekvizitlarisiz, JSHSHIR — matn)
@@ -84,8 +86,9 @@ COLUMNS_SE = [("district", "Tuman / shahar", 22), ("name", "F.I.Sh. (o'zini o'zi
               ("type", "Turi (kub / reys / oylik)", 14), ("price", "Narx, QQS bilan (shartnomadagi)", 16),
               ("price_reason", "Narx sababi (ta'rifdan farq qilsa)", 30), ("annual_volume", "Yillik hajm, m³", 12),
               ("signed_on", "Imzolangan sana", 14), ("valid_from", "Boshlanish", 13), ("valid_to", "Tugash", 13),
-              ("lat", "Kenglik (ixtiyoriy)", 13), ("lng", "Uzunlik (ixtiyoriy)", 13)]
+              ("lat", "Kenglik (ixtiyoriy)", 13), ("lng", "Uzunlik (ixtiyoriy)", 13), ("branch", "Filial nomi (ixtiyoriy)", 24)]
 SELF_EMPLOYED = "self_employed"
+HEAD_FIELDS = ("director", "legal_address", "bank", "mfo", "account", "oked")  # filial qatorida — bosh tashkilotga (bo'sh bo'lsa)
 
 
 def template_xlsx(kind: str = "legal") -> bytes:
@@ -167,6 +170,7 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
     pending_stir: dict[tuple, str] = {}    # guruh → STIR
     file_stirs: dict[str, tuple[int, int]] = {}  # E2: faylda korxonaga beriladigan STIR → (tuman, qator); boshqa tumanda takror — sinovda xato
     periods: dict[tuple, list] = {}        # guruh → [(boshlanish, tugash, qator)] — faylning o'zida ustma-ust davr
+    file_heads: dict[str, tuple] = {}      # faylda yaratiladigan (filial emas) korxona STIR'i → guruh: keyingi filial qatorlari uchun
     header = None
     table = tables[0] if tables else []
     for i, row in enumerate(table.rows if hasattr(table, "rows") else table):
@@ -181,6 +185,7 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
         g = lambda k: row[header[k]] if k in header and header[k] < len(row) else None  # noqa: E731
         line = i + 1
         dname, name, number = str(g("district") or "").strip(), str(g("name") or "").strip(), str(g("number") or "").strip()
+        branch = str(g("branch") or "").strip()
         if name.startswith('"Namuna"') and number == "1234":
             continue  # shablondagi namuna qatori
         d = by_dname.get(name_key(dname))
@@ -255,8 +260,27 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
                     err, field, extra = "too_long", f, {"max": _len(model, col)}
                     break
         nk = name_key(name) if d else ""
-        gkey = None
-        if not err:
+        gkey, cust, head, head_g, bk = None, None, None, None, ""
+        if not err and branch:
+            # Filial: bosh tashkilot — bazada (istalgan tumanda) yoki faylda shu qatordan oldin (filial emas) shu STIR bilan
+            bk = name_key(branch)
+            head = next((c for c in customers if getattr(c, attr) == stir and c.parent_id is None), None)
+            head_g = None if head else file_heads.get(stir)
+            if len(branch) < 2:
+                err = "branch_name"
+            elif len(branch) > _len(Customer, "name"):
+                err, field, extra = "too_long", "branch", {"max": _len(Customer, "name")}
+            elif head is None and head_g is None:
+                err = "branch_head_missing"
+            else:
+                in_d = [c for c in customers if c.district_id == d.id]
+                cust = next((c for c in in_d if c.name_key == bk and head is not None and c.parent_id == head.id), None)
+                clash = next((c for c in in_d if c.name_key == bk and c is not cust), None)
+                other = pending.get(("name", d.id, bk))
+                if clash is not None or (cust is None and other is not None and other[0] != "branch"):
+                    err = "branch_name_taken"  # tumanda shu nomli boshqa korxona bor (nom tumanda yagona)
+                gkey = ("id", cust.id) if cust else ("branch", d.id, stir, bk)
+        elif not err:
             in_d = [c for c in customers if c.district_id == d.id]
             cust = next((c for c in in_d if stir and getattr(c, attr) == stir), None) or next((c for c in in_d if c.name_key == nk), None)
             if cust is not None:
@@ -276,35 +300,41 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
                 # Faylning o'zida bitta yangi korxona bir necha qatorda — bitta korxona yaratiladi (oldin: ikkinchisi 500 berardi)
                 by_stir = pending.get(("stir", d.id, stir)) if stir else None
                 by_name = pending.get(("name", d.id, nk))
-                if by_stir and by_name and by_stir != by_name or (by_name and stir and pending_stir.get(by_name) not in (None, stir)):
+                if by_name and by_name[0] == "branch":
+                    err = "branch_name_taken"  # shu nom faylda filialga berilgan
+                elif by_stir and by_name and by_stir != by_name or (by_name and stir and pending_stir.get(by_name) not in (None, stir)):
                     err, extra = "stir_mismatch_in_file", {"other_line": int((by_name or by_stir)[1])}
                 gkey = by_stir or by_name or ("new", line)
-            if not err:
-                for ovf, ovt, oline in periods.get(gkey, []):
-                    if vf <= ovt and vt >= ovf:
-                        err, extra = "overlap_in_file", {"other_line": oline}
-                        break
-            if not err:
-                err = await _check(db, cust or Customer(id=None), number, str(g("platform_id") or "").strip() or None,
-                                   ctype, price, vf, vt, seen_numbers)
+        if not err and gkey is not None:
+            for ovf, ovt, oline in periods.get(gkey, []):
+                if vf <= ovt and vt >= ovf:
+                    err, extra = "overlap_in_file", {"other_line": oline}
+                    break
+        if not err and gkey is not None:
+            err = await _check(db, cust or Customer(id=None), number, str(g("platform_id") or "").strip() or None,
+                               ctype, price, vf, vt, seen_numbers)
         if err:
             errors.append({"line": line, "error": err, "value": number or name, **({"field": field} if field else {}), **extra})
             continue
         seen_numbers.add(number)
         periods.setdefault(gkey, []).append((vf, vt, line))
-        if stir and (gkey[0] == "new" or (cust is not None and not getattr(cust, attr))):
-            file_stirs.setdefault(stir, (d.id, line))
-        if gkey[0] == "new":
-            if stir:
-                pending[("stir", d.id, stir)] = gkey
-                pending_stir[gkey] = stir
-            pending[("name", d.id, nk)] = gkey
+        if branch:
+            pending[("name", d.id, bk)] = gkey
+        else:
+            if stir and (gkey[0] == "new" or (cust is not None and not getattr(cust, attr))):
+                file_stirs.setdefault(stir, (d.id, line))
+            if gkey[0] == "new":
+                if stir:
+                    pending[("stir", d.id, stir)] = gkey
+                    pending_stir[gkey] = stir
+                    file_heads.setdefault(stir, gkey)
+                pending[("name", d.id, nk)] = gkey
         w = _address_hint(d, other_base, str(g("legal_address") or ""), str(g("address") or ""))
         if w:
             warnings.append({"line": line, "warning": "address_other_district", "district": d.name, "other": w, "value": number or name})
         rows.append({"line": line, "district_id": d.id, "district": d.name, "name": name, "stir": stir or None, "number": number,
-                     "type": ctype.value, "valid_from": vf, "valid_to": vt, "existing_customer": cust.id if cust else None,
-                     "_cust": cust, "_group": gkey, "_se": se, "_data": {"director": str(g("director") or "").strip() or None, "phone": format_phone(str(g("phone") or "")),
+                     "branch": branch or None, "type": ctype.value, "valid_from": vf, "valid_to": vt, "existing_customer": cust.id if cust else None,
+                     "_cust": cust, "_group": gkey, "_se": se, "_head": head, "_head_group": head_g, "_data": {"director": str(g("director") or "").strip() or None, "phone": format_phone(str(g("phone") or "")),
                                              "legal_address": str(g("legal_address") or "").strip() or None,
                                              "address": str(g("address") or "").strip() or None, "bank": str(g("bank") or "").strip() or None,
                                              "mfo": mfo or None, "account": account or None, "oked": _digits(g("oked")) or None},
@@ -318,24 +348,40 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
         fixed = await next_fixed_no_start(db)
         made: dict[tuple, Customer] = {}
         for r in rows:
-            cust = r["_cust"] or made.get(r["_group"])
-            if cust is None:
-                se = r["_se"]
-                cust = Customer(fixed_no=f"A-{fixed:04d}", name=r["name"], name_key=name_key(r["name"]), district_id=r["district_id"],
-                                stir=None if se else r["stir"], pinfl=r["stir"] if se else None, kind="self_employed" if se else "legal",
-                                source="import", location_status=LocationStatus.none)
-                fixed += 1
-                db.add(cust)
-                await db.flush()
-                customers.append(cust)
-                made[r["_group"]] = cust
-            for k, v in r["_data"].items():
-                if v and not getattr(cust, k):
-                    setattr(cust, k, v)
-            if r["stir"] and r["_se"] and not cust.pinfl:
-                cust.pinfl, cust.kind = r["stir"], "self_employed"
-            elif r["stir"] and not r["_se"] and not cust.stir:
-                cust.stir = r["stir"]
+            if r["branch"]:  # filial: korxona — bosh tashkilot ostida (o'z tumanida), rekvizitlar bosh tashkilotga (bo'sh bo'lsa)
+                head = r["_head"] or made[r["_head_group"]]
+                cust = r["_cust"] or made.get(r["_group"])
+                if cust is None:
+                    cust = Customer(fixed_no=f"A-{fixed:04d}", name=r["branch"], name_key=name_key(r["branch"]), district_id=r["district_id"],
+                                    parent_id=head.id, kind=head.kind, source="import", location_status=LocationStatus.none)
+                    fixed += 1
+                    db.add(cust)
+                    await db.flush()
+                    customers.append(cust)
+                    made[r["_group"]] = cust
+                for k, v in r["_data"].items():
+                    target = head if k in HEAD_FIELDS else cust
+                    if v and not getattr(target, k):
+                        setattr(target, k, v)
+            else:
+                cust = r["_cust"] or made.get(r["_group"])
+                if cust is None:
+                    se = r["_se"]
+                    cust = Customer(fixed_no=f"A-{fixed:04d}", name=r["name"], name_key=name_key(r["name"]), district_id=r["district_id"],
+                                    stir=None if se else r["stir"], pinfl=r["stir"] if se else None, kind="self_employed" if se else "legal",
+                                    source="import", location_status=LocationStatus.none)
+                    fixed += 1
+                    db.add(cust)
+                    await db.flush()
+                    customers.append(cust)
+                    made[r["_group"]] = cust
+                for k, v in r["_data"].items():
+                    if v and not getattr(cust, k):
+                        setattr(cust, k, v)
+                if r["stir"] and r["_se"] and not cust.pinfl:
+                    cust.pinfl, cust.kind = r["stir"], "self_employed"
+                elif r["stir"] and not r["_se"] and not cust.stir:
+                    cust.stir = r["stir"]
             if r["_coords"] and cust.location_status != LocationStatus.confirmed:
                 # Exceldagi nuqta — shartnomadagi kabi «kutilmoqda» (manba legal); tasdiqlangan nuqtaga tegilmaydi
                 cust.lat, cust.lng = r["_coords"]
@@ -355,6 +401,7 @@ async def import_file(db: AsyncSession, actor: User, file_name: str, content: by
         x = by_d.setdefault(r["district_id"], {"district_id": r["district_id"], "district": r["district"], "count": 0})
         x["count"] += 1
     return {"dry_run": dry_run, "ok": len(rows), "total": len(rows) + len(errors), "created": created, "errors": errors,
+            "branches": len({r["_group"] for r in rows if r["branch"]}), "branch_rows": sum(1 for r in rows if r["branch"]),
             "warnings": warnings[:500], "warnings_total": len(warnings),
             "by_district": sorted(by_d.values(), key=lambda x: -x["count"]),
             # I: hisobda bir nechta tuman, fayldagi hamma qator bitta tumanda — «Tuman / shahar» ustuni tekshirilsin

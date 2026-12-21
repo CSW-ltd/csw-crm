@@ -132,11 +132,10 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     try {
       const r = await contractsApi.lookup(stir);
       if (r.customer && r.in_scope === false) {  // D3a: bosh tashkilot boshqa tumanda — faqat o'z tumanida filial
-        if (mode === "existing") { toast(t("br_other_district_existing", { name: r.customer.name }), "error"); setStirInput(""); return; }
-        setConflict(r); return;
+        setConflict(r); return;  // mavjud shartnomada ham — filial sifatida (2026-12-21)
       }
       if (mode === "existing") {
-        if (r.active_contract) { toast(t("cp_exists_active", { n: r.active_contract.number }), "error"); setStirInput(""); return; }
+        if (r.active_contract) { setConflict(r); return; }  // amaldagi shartnomasi bor — boshqa obyekt filial sifatida kiritiladi
         if (r.customer) await pickCustomer(r.customer.id); else startNew(stir);
         return;
       }
@@ -195,9 +194,11 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
     if (mode === "existing") {
       try {
         const c = await customersApi.get(id);
-        setOrigLoc({ lat: c.lat, lng: c.lng, status: c.location_status }); setStirLock(!!c.stir);
+        // filialda (D3a) kontragent rekvizitlari — bosh tashkilotniki, manzil va joylashuv — filialniki
+        const req = (c.parent_id ? await contractsApi.requisites(id) : c) as unknown as Requisites;
+        setOrigLoc({ lat: c.lat, lng: c.lng, status: c.location_status }); setStirLock(!!(req.stir || req.pinfl));
         setCustomer({ id: c.id, name: c.name, district_id: c.district_id });
-        setForm((f) => ({ ...f, place: f.place || districtName(c.district_id), sign_method: "paper", requisites: fromCustomer(c as unknown as Requisites) }));
+        setForm((f) => ({ ...f, place: f.place || districtName(c.district_id), sign_method: "paper", requisites: fromCustomer(req) }));
         setChecked(null);
         setStep(1);
       } catch (e) { fail(e); }
@@ -500,7 +501,7 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
           onSigned={(c) => { setCt(c); changed(); toast(t("ctr_signed_ok"), "success"); onDone?.(c); onClose(); }}
           onDeleted={() => { changed(); toast(t("ctr_deleted")); onDone?.(ct); onClose(); }} />}
         {step === -1 && <Typography color="text.secondary">…</Typography>}
-        {conflict && <RequestDialog lookup={conflict} stir={stirInput} fail={fail} districts={districts.filter((d) => d.is_active)}
+        {conflict && <RequestDialog lookup={conflict} stir={stirInput} fail={fail} districts={districts.filter((d) => d.is_active)} existing={isEx}
           onBranch={(id) => { setConflict(null); pickCustomer(id); }}
           onCancel={() => { setConflict(null); setStirInput(""); }}
           onSent={() => { setConflict(null); changed(); onClose(); }} />}
@@ -523,14 +524,16 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
 
 /** STIR bazadagi shartnomada bor: yangi shartnoma o'rniga so'rov — qo'shimcha shartnoma (buxgalterga), yangi filial yoki
  * manzilni o'zgartirish (GPS'ga). «Bekor qilish» — forma qaytadi, STIR tozalanadi. */
-function RequestDialog({ lookup, stir, districts, fail, onCancel, onSent, onBranch }: { lookup: StirLookup; stir: string; districts: District[];
-  fail: (e: unknown) => void; onCancel: () => void; onSent: () => void; onBranch: (customerId: number) => void }) {
+function RequestDialog({ lookup, stir, districts, fail, onCancel, onSent, onBranch, existing }: { lookup: StirLookup; stir: string; districts: District[];
+  fail: (e: unknown) => void; onCancel: () => void; onSent: () => void; onBranch: (customerId: number) => void; existing?: boolean }) {
   const { t } = useI18n();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const other = lookup.in_scope === false;  // D3a: bosh tashkilot boshqa tumanda
+  // Mavjud shartnoma (2026-12-21): so'rovlar yo'q — shartnomasiz filialni tanlash yoki yangi filial ochish
+  const free = (lookup.branches ?? []).filter((b) => b.mine && !b.has_contract);
   const [br, setBr] = useState<{ open: boolean; district: number | ""; name: string; address: string }>(
-    { open: other, district: districts.length === 1 ? districts[0].id : "", name: "", address: "" });
+    { open: other || (!!existing && free.length === 0), district: districts.length === 1 ? districts[0].id : "", name: "", address: "" });
   const c = lookup.last_contract;
   const send = async (kind: "amendment" | "address") => {
     setBusy(true);
@@ -548,14 +551,23 @@ function RequestDialog({ lookup, stir, districts, fail, onCancel, onSent, onBran
   const mine = (lookup.branches ?? []).filter((b) => b.mine);
   return (
     <Dialog open onClose={() => !busy && onCancel()} maxWidth="sm" fullWidth id="cp-request-dialog">
-      <DialogTitle sx={{ fontWeight: 700 }}>{t(other ? "br_title_other" : "cr_title")}</DialogTitle>
+      <DialogTitle sx={{ fontWeight: 700 }}>{t(existing ? "exb_title" : other ? "br_title_other" : "cr_title")}</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
           {other ? <Typography id="br-other-text">{t("br_head_other", { name: lookup.customer?.name ?? "" })}</Typography>
-            : c && <Typography>{t("cr_text", { name: lookup.customer?.name ?? "", number: c.number, to: c.valid_to })}</Typography>}
-          {mine.length > 0 && <Alert severity="info" variant="outlined" id="br-existing">
+            : existing && lookup.active_contract
+              ? <Typography id="exb-text">{t("exb_text", { name: lookup.customer?.name ?? "", number: lookup.active_contract.number })}</Typography>
+              : c && <Typography>{t("cr_text", { name: lookup.customer?.name ?? "", number: c.number, to: c.valid_to })}</Typography>}
+          {existing && free.length > 0 && <Stack spacing={1} id="exb-pick">
+            <Typography variant="subtitle2">{t("exb_pick")}</Typography>
+            {free.map((b) => <Button key={b.id} variant="outlined" disabled={busy} onClick={() => onBranch(b.id)}
+              sx={{ justifyContent: "flex-start" }}>{b.name} · {b.code}</Button>)}
+            <Button id="exb-new" variant={br.open ? "contained" : "text"} disableElevation disabled={busy}
+              onClick={() => setBr({ ...br, open: !br.open })}>{t("cr_branch")}</Button>
+          </Stack>}
+          {!existing && mine.length > 0 && <Alert severity="info" variant="outlined" id="br-existing">
             {t("br_existing")}: {mine.map((b) => `${b.name} (${b.code})`).join(", ")}</Alert>}
-          {!other && <>
+          {!other && !existing && <>
             <TextField size="small" label={`${t("cr_note")} (${t("ctr_optional_short")})`} value={note} onChange={(e) => setNote(e.target.value)}
               inputProps={{ maxLength: 500 }} />
             <Stack spacing={1}>

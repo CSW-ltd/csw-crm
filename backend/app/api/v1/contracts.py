@@ -10,6 +10,7 @@ from app.api.deps import DB, get_storage, require_perm
 from app.models import User
 from app.services import contract_oked
 from app.services import contracts as svc
+from app.services import customer_links as links
 from app.services import contracts_import as imp
 from app.services.storage import Storage
 
@@ -95,6 +96,36 @@ async def start(body: StartIn, user: User = Legal, db: AsyncSession = DB) -> dic
 async def lookup(stir: str = Query(pattern=r"^(\d{9}|\d{14})$"), user: User = Legal, db: AsyncSession = DB) -> dict:
     """STIR (9) yoki JSHSHIR (14) bo'yicha korxona va amaldagi shartnoma (bo'lsa — qo'shimcha shartnoma taklif qilinadi)."""
     return await svc.lookup(db, user, stir)
+
+
+@router.get("/requisites/{customer_id}")
+async def requisites(customer_id: int, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """Mavjud shartnoma kiritishda tanlangan korxona rekvizitlari (filialda — bosh tashkilotniki + filial manzili)."""
+    return await svc.requisites_of(db, user, customer_id)
+
+
+# --- Mavjud shartnomalar uchun filial va bozor (2026-12-21): shartnoma o'zgarmaydi, faqat korxona site_id / parent_id ---
+@router.post("/customers/{customer_id}/site")
+async def link_site(customer_id: int, body: links.SiteLinkIn, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """Bozorga biriktirish (site_id) yoki chiqarish (site_id = null); izoh ≥10."""
+    return await links.set_site(db, user, customer_id, body.site_id, body.note)
+
+
+@router.post("/customers/{customer_id}/parent")
+async def link_parent(customer_id: int, body: links.ParentLinkIn, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """Bosh tashkilotga filial sifatida bog'lash (STIR / JSHSHIR) yoki uzish (stir = null); izoh ≥10."""
+    return await links.set_parent(db, user, customer_id, body.stir, body.note)
+
+
+@router.get("/head")
+async def head_preview(stir: str = Query(pattern=r"^(\d{9}|\d{14})$"), user: User = Legal, db: AsyncSession = DB) -> dict:
+    return await links.head_preview(db, user, stir)
+
+
+@router.get("/sites/{site_id}/candidates")
+async def site_candidates(site_id: int, q: str | None = Query(None, max_length=100), user: User = Legal, db: AsyncSession = DB) -> list[dict]:
+    """Bozor kartasi: biriktirish uchun shu tumandagi korxonalar (qidiruv)."""
+    return await links.site_candidates(db, user, site_id, q)
 
 
 @router.post("/branch", status_code=201)

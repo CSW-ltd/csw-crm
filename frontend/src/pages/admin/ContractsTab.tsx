@@ -5,7 +5,7 @@ import NoteAddIcon from "@mui/icons-material/NoteAdd";
 import CheckIcon from "@mui/icons-material/CheckCircle";
 import UndoIcon from "@mui/icons-material/Undo";
 import UploadIcon from "@mui/icons-material/UploadFile";
-import { contractsApi } from "@/api/endpoints";
+import { contractsApi, sitesApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { STAGE } from "@/components/Stage";
 import { useCan } from "@/hooks/useCan";
@@ -14,7 +14,7 @@ import { useAppSelector } from "@/store";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
 import { formatDateTime } from "@/lib/format";
-import type { ContractItem, ContractStatus } from "@/types";
+import type { ContractItem, ContractStatus, Site } from "@/types";
 import type { RefData } from "./AdminHome";
 import { fmtMoney } from "./CompaniesTab";
 import { CONTRACTS_CHANGED, ContractWizard, DeleteContractDialog, saveBlob, StatusChip } from "./ContractWizard";
@@ -300,6 +300,7 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
             {row("signed_on", c.signed_on)}{row("ctr_period", `${c.valid_from} — ${c.valid_to}`)}
           </Box>
           <UsageBar c={c} />
+          {isLegal && cu && !fnShut("legal_links", cu.district_id) && <LinksBlock c={c} reload={() => contractsApi.get(c.id).then(setC).catch(fail)} />}
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button size="small" variant="outlined" onClick={() => openDoc(contractsApi.document(c.id, "pdf"))}>{t("ctr_open_pdf")}</Button>
             <Button size="small" variant="outlined" onClick={() => contractsApi.document(c.id, "docx").then((b) => saveBlob(b, `shartnoma_${(c.number ?? "loyiha").replace(/\W+/g, "_")}.docx`)).catch(fail)}>{t("ctr_word")}</Button>
@@ -376,6 +377,82 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
         <Button onClick={onClose}>{t("close")}</Button>
       </DialogActions>
     </Dialog>
+  );
+}
+
+const LINK_NOTE_MIN = 10;
+/** Mavjud shartnomalar uchun filial va bozor (2026-12-21): shartnoma har qanday holatda — o'zgarmaydi, faqat korxona bozori /
+ * bosh tashkiloti; har amalda izoh ≥10. Bozordan chiqarilsa joylashuv «kutilmoqda» (GPS qayta tasdiqlaydi). */
+function LinksBlock({ c, reload }: { c: ContractItem; reload: () => void }) {
+  const { t, tErr } = useI18n();
+  const cu = c.customer!;
+  const [sites, setSites] = useState<Site[]>([]);
+  const [mode, setMode] = useState<null | "site" | "site_out" | "parent" | "parent_out">(null);
+  const [siteId, setSiteId] = useState<number | "">("");
+  const [stir, setStir] = useState("");
+  const [head, setHead] = useState<{ name: string; is_branch: boolean } | null | "none">(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { sitesApi.list(cu.district_id).then(setSites).catch(() => setSites([])); }, [cu.district_id]);
+  useEffect(() => {
+    setHead(null);
+    if (!/^(\d{9}|\d{14})$/.test(stir)) return;
+    contractsApi.head(stir).then((h) => setHead(h)).catch(() => setHead("none"));
+  }, [stir]);
+  const site = sites.find((x) => x.id === cu.site_id);
+  const canParent = !cu.parent_id && !cu.stir && !cu.pinfl;  // o'z STIRi bor korxona — alohida kontragent
+  const close = () => { setMode(null); setNote(""); setSiteId(""); setStir(""); };
+  const ok = note.trim().length >= LINK_NOTE_MIN && (mode !== "site" || siteId !== "")
+    && (mode !== "parent" || (head !== null && head !== "none" && !head.is_branch));
+  const go = async () => {
+    setBusy(true);
+    try {
+      if (mode === "site" || mode === "site_out") await contractsApi.linkSite(cu.id, mode === "site" ? Number(siteId) : null, note.trim());
+      else await contractsApi.linkParent(cu.id, mode === "parent" ? stir : null, note.trim());
+      toast(t(`lnk_done_${mode}` as MessageKey), "success"); close(); reload();
+    } catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); } finally { setBusy(false); }
+  };
+  return (
+    <Box id="ctr-links" sx={{ p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems={{ sm: "center" }} flexWrap="wrap" useFlexGap>
+        <Box sx={{ flex: 1, minWidth: 200 }}>
+          <Typography variant="caption" color="text.secondary">{t("site_pick")}</Typography>
+          <Typography variant="body2" id="lnk-site">{site?.name ?? (cu.site_id ? `#${cu.site_id}` : t("lnk_no_site"))}</Typography>
+        </Box>
+        {cu.site_id ? <Button size="small" color="warning" id="lnk-site-out" onClick={() => setMode("site_out")}>{t("lnk_site_out")}</Button>
+          : <Button size="small" id="lnk-site-in" disabled={!sites.length} onClick={() => setMode("site")}>{t(sites.length ? "lnk_site_in" : "site_pick_none")}</Button>}
+        <Box sx={{ flex: 1, minWidth: 200 }}>
+          <Typography variant="caption" color="text.secondary">{t("lnk_head")}</Typography>
+          <Typography variant="body2" id="lnk-head">{cu.parent_id ? `${cu.name} → ${cu.branch_name}` : t("lnk_no_head")}</Typography>
+        </Box>
+        {cu.parent_id ? <Button size="small" color="warning" id="lnk-parent-out" onClick={() => setMode("parent_out")}>{t("lnk_parent_out")}</Button>
+          : canParent && <Button size="small" id="lnk-parent-in" onClick={() => setMode("parent")}>{t("lnk_parent_in")}</Button>}
+      </Stack>
+      {mode && <Stack spacing={1.5} sx={{ mt: 1.5 }} id="lnk-form">
+        <Typography variant="subtitle2">{t(`lnk_title_${mode}` as MessageKey)}</Typography>
+        {mode === "site" && <TextField select size="small" id="lnk-site-pick" label={t("site_pick")} value={siteId}
+          onChange={(e) => setSiteId(Number(e.target.value))}>
+          {sites.map((x) => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
+        </TextField>}
+        {mode === "site" && <Typography variant="caption" color="text.secondary">{t("site_loc_from")}</Typography>}
+        {mode === "site_out" && <Alert severity="warning" variant="outlined">{t("lnk_site_out_hint")}</Alert>}
+        {mode === "parent" && <>
+          <TextField size="small" id="lnk-stir" label={t("lnk_head_stir")} value={stir}
+            onChange={(e) => setStir(e.target.value.replace(/\D/g, "").slice(0, 14))} />
+          {head === "none" && <Typography variant="body2" color="error">{t("lnk_head_none")}</Typography>}
+          {head && head !== "none" && <Typography variant="body2" color={head.is_branch ? "error" : "success.main"} id="lnk-head-name">
+            {head.is_branch ? t("err_head_is_branch") : head.name}</Typography>}
+          <Typography variant="caption" color="text.secondary">{t("lnk_parent_hint")}</Typography>
+        </>}
+        {mode === "parent_out" && <Alert severity="warning" variant="outlined">{t("lnk_parent_out_hint")}</Alert>}
+        <TextField size="small" id="lnk-note" required multiline minRows={2} label={t("lnk_note")} value={note}
+          helperText={t("lnk_note_min", { n: LINK_NOTE_MIN })} onChange={(e) => setNote(e.target.value)} inputProps={{ maxLength: 500 }} />
+        <Stack direction="row" spacing={1} justifyContent="flex-end">
+          <Button onClick={close} disabled={busy}>{t("cancel")}</Button>
+          <Button variant="contained" disableElevation id="lnk-save" disabled={busy || !ok} onClick={go}>{t("save")}</Button>
+        </Stack>
+      </Stack>}
+    </Box>
   );
 }
 

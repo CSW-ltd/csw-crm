@@ -61,6 +61,7 @@ export function ExistingImport({ fail, onDone }: { fail: (e: unknown) => void; o
           <Typography variant="body2" sx={{ fontWeight: 600 }}>{t("ex_by_district")}:</Typography>
           {res.by_district!.map((x) => <Chip key={x.district_id} size="small" variant="outlined" color="primary" label={`${x.district} — ${n(x.count)}`} />)}
         </Stack>}
+        {!!res.branches && <Typography variant="body2" sx={{ mt: 1 }} id="ex-branches">{t("ex_branch_rows", { n: res.branches, rows: res.branch_rows ?? 0 })}</Typography>}
         {res.one_district_warn && <Alert severity="warning" sx={{ mt: 1 }} id="ex-one-district">{t("ex_one_district_warn")}</Alert>}
         {res.errors.length > 0 && <Table size="small" sx={{ mt: 1 }}>
           <TableHead><TableRow><TableCell>{t("ex_line")}</TableCell><TableCell>{t("ex_value")}</TableCell><TableCell>{t("ex_error")}</TableCell></TableRow></TableHead>

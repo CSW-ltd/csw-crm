@@ -127,6 +127,8 @@ export type CustomerKind = "legal" | "self_employed";
 /** D3b: umumiy nuqta (bozor) */
 export interface Site { id: number; district_id: number; kind: string; name: string; lat: number; lng: number; geofence: Geofence;
   created_at: string; customers: number; active_contracts: number; month_m3: number }
+/** Bozor kartasi: biriktirish uchun tumandagi korxona (site — hozir boshqa bozorda bo'lsa nomi) */
+export interface SiteCandidate { id: number; name: string; code: string | null; stir: string | null; site: string | null }
 export interface SiteDetail extends Site {
   customers_list: { id: number; name: string; brand: string | null; code: string | null;
     contract: { id: number; number: string; status: ContractStatus; active: boolean } | null }[] }
@@ -369,7 +371,7 @@ export interface RequestDetail extends RequestItem {
 export interface StirLookup {
   customer: { id: number; name: string; district_id: number; code: string; kind?: CustomerKind } | null;
   /** D3a: bosh tashkilot filiallari; in_scope=false — bosh tashkilot boshqa tumanda (faqat filial ochish mumkin) */
-  branches?: { id: number; name: string; district_id: number; code: string; mine: boolean }[]; in_scope?: boolean;
+  branches?: { id: number; name: string; district_id: number; code: string; mine: boolean; has_contract?: boolean }[]; in_scope?: boolean;
   active_contract: { id: number; number: string; valid_from: string; valid_to: string } | null;
   last_contract: { id: number; number: string; valid_from: string; valid_to: string } | null;
 }
@@ -565,9 +567,10 @@ export interface DidoxList { mode: "live" | "mock" | "off"; key: boolean; items:
 export interface ExistingContract { customer_id: number; number: string; platform?: string | null; platform_id?: string | null; type: ContractType;
   price?: number | null; annual_volume?: number | null; signed_on: string; valid_from: string; valid_to: string; sign_method: "electronic" | "paper" }
 export interface ExistingImportResult { dry_run: boolean; ok: number; total: number; created: number;
+  /** 2026-12-21: «Filial nomi» to'ldirilgan qatorlar — filiallar soni va qatorlar */ branches?: number; branch_rows?: number;
   errors: { line: number; error: string; value: string; field?: string; max?: number; other_line?: number }[];
   rows: { line: number; district: string; name: string; stir: string | null; number: string; type: ContractType; valid_from: string; valid_to: string;
-    existing_customer: number | null }[];
+    existing_customer: number | null; branch?: string | null }[];
   // I: tumanlar kesimi, manzildagi boshqa tuman, «hamma qator bitta tumanda» ogohlantirishi
   by_district?: { district_id: number; district: string; count: number }[];
   warnings?: { line: number; warning: string; district: string; other: string; value: string }[]; warnings_total?: number;

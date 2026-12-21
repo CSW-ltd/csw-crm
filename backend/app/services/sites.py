@@ -131,8 +131,10 @@ async def update(db: AsyncSession, actor: User, site_id: int, body: SiteIn) -> d
     s.name, s.lat, s.lng, s.geofence = body.name.strip(), body.lat, body.lng, gf
     n = 0
     if moved:
+        from app.services.gps import crm_zones
         for c in (await db.execute(select(Customer).where(Customer.site_id == s.id).with_for_update())).scalars():
             apply_to(c, s, actor.id)
+            await crm_zones.on_location_saved(db, actor, c, False)  # SmartGPS'da geozonasi bo'lsa — yangilanadi
             n += 1
         situation.activity(db, "act_site_moved", f"Bozor nuqtasi ko'chirildi: «{s.name}» — {n} ta korxona yangilandi",
                            params={"name": s.name, "n": n}, district_id=s.district_id, actor_id=actor.id)
