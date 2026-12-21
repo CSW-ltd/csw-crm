@@ -487,8 +487,21 @@ export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; serve
   /** PR-E1: tuman hisobot shablonlari va SmartGPS'dagi shablonlar ro'yxati; faol МСП / konteynerlar soni */
   templates: Partial<Record<"mahalla" | "msp" | "msp_tashrif" | "kon" | "kon_tashrif" | "texnika" | "tezlik", string>>; seen_templates: string[]; poligon?: number[]; objects: { msp: number; kon: number };
   backup_account: string | null; backup_token_status: GpsTokenStatus; backup_token_user: string | null; backup_token_set_at: string | null;
-  active_slot: GpsSlot; token_checked_at: string | null; alert_state: string }
+  active_slot: GpsSlot; token_checked_at: string | null; alert_state: string;
+  /** 2026-12-21: yozish tokeni (faqat shartnoma geozonalari «CRM yuridiklar» guruhiga) */
+  write: GpsWriteInfo }
 export type GpsSlot = "main" | "backup";
+export interface GpsWriteInfo { status: GpsTokenStatus; user: string | null; set_at: string | null; resource_id: number | null; resource_name: string | null;
+  resources: { id: number; name: string }[]; group: string | null; error: string | null; test: { at: string; ok: boolean; error: string | null } | null;
+  test_requested: boolean }
+/** Joylashuv → SmartGPS: shartnoma geozonasi holati */
+export type CrmZoneState = "pending" | "ok" | "error" | "drift" | "deleted";
+export interface CrmZoneItem { id: number; customer_id: number; customer: string; code: string | null; contract: string | null; district_id: number;
+  district: string | null; name: string; state: CrmZoneState; op: "create" | "update" | "delete"; attempts: number; error: string | null;
+  written_at: string | null; requested_at: string | null; requested_by: string | null; delete_note: string | null; need_delete: boolean }
+export interface CrmZoneUnsent { customer_id: number; customer: string; code: string | null; contract: string | null; district_id: number;
+  district: string | null; confirmed_at: string | null }
+export interface CrmZones { items: CrmZoneItem[]; unsent: CrmZoneUnsent[]; ready: Record<string, boolean>; can_write: boolean; delete_note_min: number }
 export interface GpsSourcesOverview { worker: { seen_at: string | null; alive: boolean; enabled: boolean }; encryption_ready: boolean;
   sources: GpsSourceRow[] }
 export interface GpsSyncLogRow { id: number; started_at: string; finished_at: string | null; ok: boolean; stats: GpsSyncStats | null; error: string | null }
@@ -758,7 +771,7 @@ export interface GpsCompareRow { district_id: number; name: string; pct: number 
 export interface GpsCompare { day: string; districts: GpsCompareRow[] }
 
 // --- GPS PR-G1: ogohlantirishlar ---
-export type GpsAlertKind = "no_entry" | "cov_same" | "out_long" | "no_gps" | "gps_missing" | "sv_missing" | "sv_letters";
+export type GpsAlertKind = "no_entry" | "cov_same" | "out_long" | "no_gps" | "gps_missing" | "sv_missing" | "sv_letters" | "zone_error" | "zone_drift";
 export interface GpsAlertItem { id: number; kind: GpsAlertKind; district_id: number; day: string; vehicle_id: number | null;
   plate: string | null; note?: string | null; mahalla_id: number | null; mahalla: string | null; started: string; ended: string | null; active: boolean;
   minutes: number | null; pct: number | null; ack: { by: string; at: string; note: string | null } | null;

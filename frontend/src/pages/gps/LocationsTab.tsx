@@ -3,7 +3,7 @@
  * Legal faqat nuqta qo'yadi; chegarani GPS chizadi. Legal nuqtasi ko'chsa yoki kadastri o'zgarsa — izoh majburiy (legal'ga bildirishnoma).
  * «Tasdiqlash va keyingisi» — navbatdagi korxona avtomatik ochiladi. */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
+import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
   Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { locationsApi } from "@/api/endpoints";
@@ -16,6 +16,7 @@ import type { Geofence, LocationQueue, LocationQueueItem } from "@/types";
 import type { MapValue } from "@/components/MapEditor";
 import { CustomerPhotos } from "@/components/CustomerPhotos";
 import { useClosed } from "@/hooks/useClosed";
+import { CrmZones } from "@/components/gps/CrmZones";
 
 const MapEditor = lazy(() => import("@/components/MapEditor"));
 type Filter = "all" | "missing" | "pending";
@@ -27,8 +28,21 @@ const distM = (a: [number, number], b: [number, number]) => {
   return Math.hypot(dx, dy);
 };
 
-/** districtId — dispatch oynasida tanlangan tuman; berilmasa — xodimning barcha tumanlari. */
+/** districtId — dispatch oynasida tanlangan tuman; berilmasa — xodimning barcha tumanlari.
+ *  Yuqorida: «Tasdiqlash navbati» yoki «SmartGPS geozonalari» (2026-12-21, CrmZones). */
 export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) => void; districtId?: number }) {
+  const { t } = useI18n();
+  const [view, setView] = useState<"queue" | "smartgps">("queue");
+  const shutZones = useClosed()("gps_loc_smartgps", districtId);
+  const tabs = <Stack direction="row" spacing={0.75}>
+    {(["queue", "smartgps"] as const).map((v) => <Chip key={v} data-loc-view={v} clickable onClick={() => setView(v)} color={view === v ? "primary" : "default"}
+      variant={view === v ? "filled" : "outlined"} label={t(v === "queue" ? "loc_view_queue" : "loc_view_smartgps")} />)}
+  </Stack>;
+  if (view === "smartgps") return <Stack spacing={1.5}>{tabs}<CrmZones districtId={districtId} /></Stack>;
+  return <Stack spacing={1.5}>{tabs}<Queue onCount={onCount} districtId={districtId} smartgps={!shutZones} /></Stack>;
+}
+
+function Queue({ onCount, districtId, smartgps }: { onCount?: (n: number) => void; districtId?: number; smartgps: boolean }) {
   const { t } = useI18n();
   const [data, setData] = useState<LocationQueue | null>(null);
   const [sel, setSel] = useState<number | null>(null);
@@ -107,21 +121,22 @@ export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) =>
           </Stack>
         </Paper>
         {cur ? <Editor key={cur.customer.id} item={cur} others={items.filter((x) => x.customer.id !== cur.customer.id)}
-          onPick={setSel} onDone={done} /> : <Alert severity="info">{t("loc_pick")}</Alert>}
+          onPick={setSel} onDone={done} smartgps={smartgps} /> : <Alert severity="info">{t("loc_pick")}</Alert>}
       </Box>}
     </Stack>
   );
 }
 
 /** Tanlangan korxona: xarita (tahrir), ma'lumot, rasmlar, kadastr, izoh, «Tasdiqlash va keyingisi». */
-function Editor({ item, others, onPick, onDone }: { item: LocationQueueItem; others: LocationQueueItem[]; onPick: (id: number) => void;
-  onDone: () => void }) {
+function Editor({ item, others, onPick, onDone, smartgps }: { item: LocationQueueItem; others: LocationQueueItem[]; onPick: (id: number) => void;
+  onDone: () => void; smartgps: boolean }) {
   const { t, tErr } = useI18n();
   const c = item.customer;
   const [val, setVal] = useState<MapValue>({ lat: c.lat, lng: c.lng, geofence: c.geofence });
   const [cad, setCad] = useState(c.cadastre ?? "");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
+  const [toGps, setToGps] = useState(true);  // «SmartGPS'ga kiritilsin» (2026-12-21)
   const shut = useClosed()("gps_loc_confirm", c.district_id);  // R2b
   const fromLegal = item.state === "pending" && c.location_source === "legal";
   const moved = fromLegal && val.lat != null && val.lng != null && c.lat != null && c.lng != null && distM([c.lat, c.lng], [val.lat, val.lng]) > 1;
@@ -133,9 +148,9 @@ function Editor({ item, others, onPick, onDone }: { item: LocationQueueItem; oth
   const save = async () => {
     setBusy(true);
     try {
-      await locationsApi.confirm(c.id, { lat: val.lat!, lng: val.lng!, geofence: val.geofence as Geofence, cadastre: cad.trim() || null,
-        comment: comment.trim() || null });
-      toast(t("loc_confirmed_ok"), "success"); onDone();
+      const r = await locationsApi.confirm(c.id, { lat: val.lat!, lng: val.lng!, geofence: val.geofence as Geofence, cadastre: cad.trim() || null,
+        comment: comment.trim() || null, smartgps: smartgps && toGps });
+      toast(t(r.smartgps === "pending" ? "loc_confirmed_gps" : "loc_confirmed_ok"), "success"); onDone();
     } catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); } finally { setBusy(false); }
   };
   return (
@@ -158,6 +173,8 @@ function Editor({ item, others, onPick, onDone }: { item: LocationQueueItem; oth
           {needComment && <TextField id="loc-comment" size="small" multiline minRows={2} required error={comment.trim().length < 3}
             label={t("loc_comment_req")} value={comment} onChange={(e) => setComment(e.target.value)} inputProps={{ maxLength: 500 }} />}
           {!val.geofence && <Alert severity="info" sx={{ py: 0 }}>{t("loc_need_geofence")}</Alert>}
+          {smartgps && <FormControlLabel sx={{ mt: -0.5 }} control={<Checkbox size="small" id="loc-smartgps" checked={toGps} onChange={(e) => setToGps(e.target.checked)} />}
+            label={<Typography variant="body2">{t("loc_to_smartgps")}</Typography>} />}
           <Stack direction="row" spacing={1}>
             {shut ? <Alert severity="info" sx={{ py: 0 }}>{t("fn_action_closed", { reason: shut })}</Alert>
               : <Button id="loc-confirm" variant="contained" disableElevation onClick={save} disabled={busy || !ready}>{t("loc_confirm_next")}</Button>}

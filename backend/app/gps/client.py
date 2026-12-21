@@ -4,6 +4,9 @@ Qat'iy qoida: SmartGPS/Wialon'da hech narsa o'zgartirilmaydi. Shu sabab klient f
 yuboradi — boshqa har qanday `svc` kod darajasida rad etiladi (`GpsForbidden`), so'rov tarmoqqa chiqmaydi. Token ham faqat
 o'qish huquqli (access_type 0x300) bo'lishi tekshiriladi.
 
+Yagona istisno (2026-12-21) — alohida yozish tokeni bilan `app/gps/writer.py` (`WialonWriter`, o'z ruxsat ro'yxati: faqat
+shartnoma geozonalari). Bu klientning READ_ONLY ro'yxati va o'qish tokenlari o'zgarmaydi.
+
 Bu modulni faqat gps-worker ishlatadi; API jarayoni SmartGPS'ga chiqmaydi."""
 import asyncio
 import json
@@ -22,6 +25,7 @@ READ_ONLY: frozenset[str] = frozenset({
 })
 # access_type bitlari: 0x100 — onlayn kuzatish, 0x200 — ma'lumotlarni ko'rish. 0x400 va yuqorisi — o'zgartirish huquqlari.
 READ_ACCESS = 0x300
+WRITE_ACCESS = 0x700  # yozish tokeni (faqat app/gps/writer.py): + 0x400 oddiy ma'lumotni o'zgartirish
 WRITE_BITS = ~0x3FF
 
 ERR = {1: "sessiya yaroqsiz", 4: "noto'g'ri parametr", 5: "bajarishda xato", 6: "noma'lum xato", 7: "ruxsat yo'q",
@@ -60,15 +64,18 @@ def valid_token(token: str) -> bool:
     return bool(TOKEN_RE.match(token or ""))
 
 
-def login_url(server: str, redirect_uri: str, client_id: str = "CSW CRM") -> str:
-    """SmartGPS'ning o'z kirish sahifasi: foydalanuvchi o'zi kiradi, token faqat o'qish (0x300), muddatsiz."""
+def login_url(server: str, redirect_uri: str, client_id: str = "CSW CRM", access: int = READ_ACCESS) -> str:
+    """SmartGPS'ning o'z kirish sahifasi: foydalanuvchi o'zi kiradi, token muddatsiz. Sukut — faqat o'qish (0x300);
+    yozish tokeni uchun writer.WRITE_ACCESS beriladi."""
     from urllib.parse import urlencode
-    q = {"client_id": client_id, "access_type": hex(READ_ACCESS), "activation_time": 0, "duration": 0, "flags": 1,
+    q = {"client_id": client_id, "access_type": hex(access), "activation_time": 0, "duration": 0, "flags": 1,
          "response_type": "token", "redirect_uri": redirect_uri}
     return f"{base_url(server)}/login.html?{urlencode(q)}"
 
 
 class WialonClient:
+    ALLOWED: frozenset[str] = READ_ONLY  # ruxsat etilgan buyruqlar; WialonWriter o'zinikini beradi
+
     def __init__(self, server: str, *, transport: httpx.AsyncBaseTransport | None = None, timeout: float = 300,
                  retry_delay: float = 5):
         self.base = base_url(server)
@@ -95,8 +102,8 @@ class WialonClient:
         await self._http.aclose()
 
     async def call(self, svc: str, params: dict, retries: int = 3):
-        if svc not in READ_ONLY:
-            raise GpsForbidden(f"{svc}: faqat o'qish buyruqlariga ruxsat bor — yuborilmadi")
+        if svc not in self.ALLOWED:
+            raise GpsForbidden(f"{svc}: ruxsat etilgan buyruqlar ro'yxatida yo'q — yuborilmadi")
         data = {"svc": svc, "params": json.dumps(params, ensure_ascii=False)}
         if self.sid:
             data["sid"] = self.sid

@@ -17,7 +17,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
-from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, transfers,
+from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, crm_zones, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, transfers,
                               recalc, repairs, vehicles_view, visits_view, waybills, yearly)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -649,6 +649,30 @@ async def location_queue(district_id: int | None = Query(None), user: User = Loc
 async def location_confirm(customer_id: int, body: locations.ConfirmIn, user: User = Locator, db: AsyncSession = DB) -> dict:
     """«Tasdiqlash» yoki «O'zgartirish» (legal kiritganidan farq qilsa izoh majburiy) — nuqta + geofence majburiy."""
     return await locations.confirm(db, user, customer_id, body)
+
+
+# --- Joylashuv → SmartGPS (2026-12-21): shartnoma geozonalari navbati; yozadi gps-worker (yozish tokeni) ---
+@router.get("/zones")
+async def zones_overview(district_id: int | None = Query(None), user: User = Locator, db: AsyncSession = DB) -> dict:
+    """SmartGPS «CRM yuridiklar» geozonalari holati, o'chirish kerak bo'lganlar va yuborilmagan tasdiqlanganlar."""
+    if district_id:
+        access.check_scope(user, district_id)
+    return await crm_zones.overview(db, user, [district_id] if district_id else None)
+
+
+@router.post("/zones/send")
+async def zones_send(body: crm_zones.SendIn, user: User = Locator, db: AsyncSession = DB) -> dict:
+    return await crm_zones.send(db, user, body.customer_ids)
+
+
+@router.post("/zones/{zone_id}/retry")
+async def zones_retry(zone_id: int, user: User = Locator, db: AsyncSession = DB) -> dict:
+    return await crm_zones.retry(db, user, zone_id)
+
+
+@router.post("/zones/{zone_id}/delete")
+async def zones_delete(zone_id: int, body: crm_zones.DeleteIn, user: User = Locator, db: AsyncSession = DB) -> dict:
+    return await crm_zones.delete(db, user, zone_id, body.note)
 
 
 # --- Jonli xarita (GPS PR-C): faqat bazadan o'qiydi, SmartGPS'ga gps-worker chiqadi ---

@@ -68,6 +68,9 @@ class SourcePatch(BaseModel):
     # PR-E1: tuman hisobot shablonlari nomi — {mahalla, msp, kon, texnika}; bo'sh qiymat — o'chiriladi
     templates: dict[str, str | None] | None = None
     poligon: list[int] | None = Field(default=None, max_length=50)  # PR-G2: tuman poligon geozonalari
+    # 2026-12-21: yozish tokeni — resurs (token ko'radiganlardan) va shartnoma geozonalari guruhi nomi (bo'sh — «CRM yuridiklar»)
+    write_resource_id: int | None = None
+    crm_group: str | None = Field(default=None, max_length=150)
 
 
 class TokenIn(BaseModel):
@@ -166,7 +169,7 @@ async def connect_url(source_id: int, redirect: str, request: Request, user: Use
 
 @router.put("/sources/{source_id}/token")
 async def set_token(source_id: int, body: TokenIn, slot: str = "main", user: User = Connect, db: AsyncSession = DB) -> dict:
-    """Tokenni shifrlab saqlaydi (slot: main | backup); tekshiruv (egasi, faqat o'qish huquqi) va sinxronlash — gps-worker'da."""
+    """Tokenni shifrlab saqlaydi (slot: main | backup | write — yozish tokeni, faqat geozonalar); tekshiruv (egasi, faqat o'qish huquqi) va sinxronlash — gps-worker'da."""
     src = await connections.set_token(db, user, source_id, body.token, slot)
     return {"token_status": tokens.status(src, slot)}
 
@@ -174,6 +177,13 @@ async def set_token(source_id: int, body: TokenIn, slot: str = "main", user: Use
 @router.delete("/sources/{source_id}/token")
 async def clear_token(source_id: int, slot: str = "main", user: User = Connect, db: AsyncSession = DB) -> dict:
     await connections.clear_token(db, user, source_id, slot)
+    return {"ok": True}
+
+
+@router.post("/sources/{source_id}/write-test")
+async def write_test(source_id: int, user: User = Connect, db: AsyncSession = DB) -> dict:
+    """«Sinov yozuvi»: worker tanlangan resursda sinov geozonasini yaratib darhol o'chiradi (natija — sources'da write.test)."""
+    await connections.request_write_test(db, user, source_id)
     return {"ok": True}
 
 

@@ -22,7 +22,7 @@ export function GpsCallback() {
     const svcErr = q.get("svc_error");
     window.history.replaceState(null, "", window.location.pathname);
     if (!token || (svcErr && svcErr !== "0")) { setErr(t("gpsc_cb_failed")); return; }
-    dispatchApi.setToken(Number(id), token, slot === "backup" ? "backup" : "main")
+    dispatchApi.setToken(Number(id), token, slot === "backup" ? "backup" : slot === "write" ? "write" : "main")
       .then(() => { toast(t("gpsc_token_saved"), "success"); setDone(true); })
       .catch((e) => setErr(tErr(errorCode(e), errorMessage(e))));
   }, [id, slot, t, tErr]);

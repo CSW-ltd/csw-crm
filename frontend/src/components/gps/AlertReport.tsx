@@ -14,7 +14,7 @@ import { toast } from "@/lib/alerts";
 import { saveBlob } from "@/pages/admin/ContractWizard";
 import type { AlertReport as Report, AlertReportItem, GpsAlertKind } from "@/types";
 
-const KINDS: GpsAlertKind[] = ["no_entry", "cov_same", "out_long", "no_gps", "gps_missing", "sv_missing", "sv_letters"];
+const KINDS: GpsAlertKind[] = ["no_entry", "cov_same", "out_long", "no_gps", "gps_missing", "sv_missing", "sv_letters", "zone_error", "zone_drift"];
 const dmy = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 const HEAD = { "& th": { fontWeight: 700, bgcolor: "action.hover" } } as const;
 const BOX = { border: 1, borderColor: "divider", borderRadius: 1 } as const;

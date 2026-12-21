@@ -16,7 +16,7 @@ const NOTE_MIN = 10;
 const PLACES = 6;
 /** Rang ma'nosi wireframe v3 dagidek: kirmagan / o'zgarmagan — qizil, tashqarida — sariq, GPS yo'q — kulrang. */
 const COLOR: Record<GpsAlertKind, string> = { no_entry: "error.main", cov_same: "error.main", out_long: "warning.main", no_gps: "grey.500",
-  gps_missing: "warning.main", sv_missing: "warning.main", sv_letters: "info.main" };
+  gps_missing: "warning.main", sv_missing: "warning.main", sv_letters: "info.main", zone_error: "error.main", zone_drift: "info.main" };
 
 /**
  * «Ogohlantirishlar» (GPS PR-G1): gps-worker yozgan kun ogohlantirishlari. Ochiq va ko'rilmaganlar yuqorida; «Ko'rdim»ni hudud

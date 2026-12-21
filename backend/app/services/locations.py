@@ -93,6 +93,7 @@ class ConfirmIn(BaseModel):
     geofence: dict
     cadastre: str | None = Field(None, max_length=40)
     comment: str | None = Field(None, max_length=500)
+    smartgps: bool = True  # «SmartGPS'ga kiritilsin» (2026-12-21); geozonasi bor korxonada baribir yangilanadi
 
 
 async def confirm(db: AsyncSession, actor: User, customer_id: int, body: ConfirmIn) -> dict:
@@ -134,6 +135,8 @@ async def confirm(db: AsyncSession, actor: User, customer_id: int, body: Confirm
         situation.activity(db, "act_location_confirmed", f"GPS joylashuvni tasdiqladi: {num} «{c.name}»",
                            params={"customer": c.name, "contract": num}, district_id=c.district_id, actor_id=actor.id,
                            ref=("customer", c.id))
+    from app.services.gps import crm_zones
+    zone = await crm_zones.on_location_saved(db, actor, c, body.smartgps)
     await situation.commit(db)
     await notifications.publish(db)
-    return brief(c)
+    return brief(c) | {"smartgps": zone}

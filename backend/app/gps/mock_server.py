@@ -5,7 +5,8 @@
 Qo'llab-quvvatlaydi: login.html (token bilan redirect_uri'ga qaytaradi), token/login, token/list, core/search_items
 (avl_resource zl/zg/rep bilan, avl_unit — 0x400 flagi bilan oxirgi pozitsiya, avl_unit_group), resource/get_zone_data, report/get_report_data,
 messages/load_interval (+unload; loadCount), report/exec_report (+select_result_rows, cleanup_result), core/search_item,
-core/logout.
+core/logout; yozish tokeni (2026-12-21): login.html access_type'da 0x400 bo'lsa — MOCK_WRITE_TOKEN (0x700),
+resource/update_zone (create / update / delete) va resource/update_zones_group — faqat yozish tokeni sessiyasida (aks holda 7).
 Har qanday boshqa svc — xato 5. Pozitsiya: STATE["pos"]da berilgan bo'lsa — o'sha; aks holda mashina «Test MFY-1» chegarasi
 bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun) — faqat sun'iy ish kunida (07:00–15:00, tushlik 12:00–12:30),
 qolgan vaqtda garajda turadi (texnika smenasi va turib qolish hisoblari haqiqatga yaqin bo'lishi uchun).
@@ -23,6 +24,7 @@ from starlette.routing import Route
 
 MOCK_TOKEN = "a1" * 36  # 72 belgi — soxta, faqat test uchun
 MOCK_USER = "test_akkaunt"
+MOCK_WRITE_TOKEN = "b2" * 36  # yozish tokeni (0x700) — soxta
 RID = 501
 
 def _center() -> tuple[float, float]:
@@ -55,7 +57,7 @@ def _mfy2() -> dict:
 
 
 STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
-    "tokens": {MOCK_TOKEN: {"user": MOCK_USER, "at": 0x300}},
+    "tokens": {MOCK_TOKEN: {"user": MOCK_USER, "at": 0x300}, MOCK_WRITE_TOKEN: {"user": MOCK_USER, "at": 0x700}},
     "zones": {
         1: {"id": 1, "n": "1", "t": 1, "w": 30, "c": 0x00FF00, "p": [{"x": 70.501, "y": 40.501}, {"x": 70.502, "y": 40.502}]},
         2: {"id": 2, "n": "2", "t": 1, "w": 30, "c": 0x00FF00, "p": [{"x": 70.505, "y": 40.505}, {"x": 70.506, "y": 40.506}]},
@@ -158,6 +160,8 @@ async def ajax(request: Request):
             return JSONResponse({"error": 4})
         sid = f"mock-sid-{len(STATE['calls'])}"
         STATE["sids"].add(sid)
+        if t["at"] & 0x400:
+            STATE.setdefault("write_sids", set()).add(sid)
         return JSONResponse({"eid": sid, "au": t["user"], "user": {"nm": t["user"]}})
     if svc == "token/list":
         return JSONResponse([{"h": h, "at": t["at"]} for h, t in STATE["tokens"].items()])
@@ -204,9 +208,40 @@ async def ajax(request: Request):
         return JSONResponse({"item": {"id": uid, "lmsg": {"t": ms[-1]["t"]} if ms else None}})
     if svc == "report/get_report_data":
         return JSONResponse([STATE["reports"][i] for i in params.get("col") or [] if i in STATE["reports"]])
+    if svc in ("resource/update_zone", "resource/update_zones_group"):
+        if form.get("sid") not in STATE.setdefault("write_sids", set()):
+            return JSONResponse({"error": 7, "reason": "mock: o'qish tokeni bilan o'zgartirib bo'lmaydi"})
+        if STATE.get("write_fail"):
+            return JSONResponse({"error": STATE["write_fail"]})
+        return JSONResponse(_update(svc, params))
     if svc == "resource/get_zone_data":
         return JSONResponse([STATE["zones"][i] for i in params.get("col") or [] if i in STATE["zones"]])
     return JSONResponse({"error": 5, "reason": f"mock: {svc} qo'llab-quvvatlanmaydi"})
+
+
+def _update(svc: str, params: dict):
+    """Geozona / geozona guruhini yaratish, yangilash, o'chirish (Wialon javobi: [id, obyekt])."""
+    store = STATE["zones"] if svc == "resource/update_zone" else STATE["zgroups"]
+    mode, zid = params.get("callMode"), int(params.get("id") or 0)
+    if mode == "delete":
+        if zid not in store:
+            return {"error": 4}
+        store.pop(zid)
+        if svc == "resource/update_zone":
+            for g in STATE["zgroups"].values():
+                g["zns"] = [z for z in g.get("zns") or [] if z != zid]
+        return [zid, None]
+    if mode == "create":
+        zid = max([*store, *(STATE["zones"] if store is STATE["zgroups"] else STATE["zgroups"]), 100]) + 1
+    elif zid not in store:
+        return {"error": 4}
+    if svc == "resource/update_zone":
+        obj = {"id": zid, "n": params.get("n"), "d": params.get("d", ""), "t": int(params.get("t") or 0), "c": params.get("c", 0),
+               "w": params.get("w", 0), "p": params.get("p") or []}
+    else:
+        obj = {"id": zid, "n": params.get("n"), "zns": [int(x) for x in params.get("zns") or []]}
+    store[zid] = obj
+    return [zid, obj]
 
 
 def _exec_report(tpl: int, interval: dict) -> list[dict]:
@@ -283,7 +318,11 @@ async def login_page(request: Request):
     """Haqiqiy login.html o'rniga: darhol redirect_uri'ga soxta token bilan qaytaradi."""
     uri = request.query_params.get("redirect_uri") or "/"
     sep = "&" if "?" in uri else "?"
-    return RedirectResponse(f"{uri}{sep}{urlencode({'access_token': MOCK_TOKEN, 'user_name': MOCK_USER, 'svc_error': 0})}")
+    try:
+        write = int(request.query_params.get("access_type") or "0", 0) & 0x400
+    except ValueError:
+        write = 0
+    return RedirectResponse(f"{uri}{sep}{urlencode({'access_token': MOCK_WRITE_TOKEN if write else MOCK_TOKEN, 'user_name': MOCK_USER, 'svc_error': 0})}")
 
 
 app = Starlette(routes=[Route("/wialon/ajax.html", ajax, methods=["POST"]), Route("/login.html", login_page)])

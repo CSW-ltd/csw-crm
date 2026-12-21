@@ -13,7 +13,9 @@ xabarlari → coverage_days / coverage_vehicles (app/gps/coverage.py), keyin ogo
 «GPS signali yo'q» — jonli aylanishdan keyin har daqiqada).
 Texnika hisoboti (PR-F, alohida aylanish): soatda bir marta smena va SmartGPS shablonlari → vehicle_days (app/gps/texnika.py).
 МСП/konteyner tashriflari (H3, alohida aylanish): har 30 daqiqada SmartGPS tashrif shablonlari → gps_visits (app/gps/visits.py).
-GPS arxivi (A bosqich, alohida aylanish): kechasi yakunlangan kunning xom xabarlari → S3 (app/gps/archive.py); standart — o'chiq."""
+GPS arxivi (A bosqich, alohida aylanish): kechasi yakunlangan kunning xom xabarlari → S3 (app/gps/archive.py); standart — o'chiq.
+Shartnoma geozonalari → SmartGPS (2026-12-21, alohida aylanish, har 30 s): yozish tokeni tekshiruvi, admin sinov yozuvi, navbat,
+soatda bir marta drift (app/gps/writer.py — o'qish klientidan alohida, o'z ruxsat ro'yxati bilan)."""
 import asyncio
 import logging
 import signal
@@ -241,6 +243,27 @@ async def visits_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> 
         await runner.poller.close()
 
 
+async def zone_write_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
+    """Shartnoma geozonalari (2026-12-21): navbat har 30 s, drift — soatda bir marta. Xatosi boshqa aylanishlarga ta'sir qilmaydi."""
+    from app.gps import writer
+    last_drift = 0.0
+    while not stop.is_set():
+        try:
+            now = asyncio.get_running_loop().time()
+            check = now - last_drift >= writer.DRIFT_EVERY.total_seconds()
+            if check:
+                last_drift = now
+            r = await writer.tick(sessionmaker, check_drift=check)
+            if r.get("written") or r.get("drift"):
+                log.info("SmartGPS geozonalari: %s", r)
+        except Exception:
+            log.exception("geozona yozish aylanishi xatosi")
+        try:
+            await asyncio.wait_for(stop.wait(), TICK_S)
+        except asyncio.TimeoutError:
+            pass
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # har daqiqalik jonli so'rovlar jurnalni to'ldirmasin
@@ -271,6 +294,7 @@ async def main() -> None:
     vis_task = asyncio.create_task(visits_loop(SessionLocal, stop))
     rec_task = asyncio.create_task(recalc_loop(SessionLocal, stop))
     arc_task = asyncio.create_task(archive_loop(SessionLocal, stop))
+    zw_task = asyncio.create_task(zone_write_loop(SessionLocal, stop))
     while not stop.is_set():
         try:
             await tick(SessionLocal)
@@ -280,7 +304,7 @@ async def main() -> None:
             await asyncio.wait_for(stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
-    await asyncio.gather(live_task, cov_task, tex_task, vis_task, rec_task, arc_task, return_exceptions=True)
+    await asyncio.gather(live_task, cov_task, tex_task, vis_task, rec_task, arc_task, zw_task, return_exceptions=True)
     # Baza ulanishlari sikl yopilishidan OLDIN yopiladi — aks holda to'xtashda «Event loop is closed» traceback chiqadi
     from app.db.session import engine
     await engine.dispose()

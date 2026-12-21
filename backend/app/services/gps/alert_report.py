@@ -21,7 +21,8 @@ from app.services.normalize import key as search_key
 
 KINDS = tuple(alerts_view.ORDER)
 KIND_UZ = {"no_entry": "Texnika kirmagan", "cov_same": "Qamrov o'zgarmagan", "out_long": "Hududdan tashqarida", "no_gps": "GPS signali yo'q",
-           "gps_missing": "GPS'da topilmadi", "sv_missing": "Svodka: topilmadi", "sv_letters": "Svodka: harflar"}
+           "gps_missing": "GPS'da topilmadi", "sv_missing": "Svodka: topilmadi", "sv_letters": "Svodka: harflar",
+           "zone_error": "SmartGPS: geozona yozilmadi", "zone_drift": "SmartGPS: geozona o'zgargan"}
 SORTS = ("day", "district", "kind", "vehicles", "places", "minutes_to_ack", "by", "note")
 
 

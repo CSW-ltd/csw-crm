@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { HasharItem, HasharList, HasharOptions, ArchiveStatus, ZoneChange, FleetYearData, FirmList, PassportBody, VehicleFileKind, VehiclePassport, TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { CrmZones, HasharItem, HasharList, HasharOptions, ArchiveStatus, ZoneChange, FleetYearData, FirmList, PassportBody, VehicleFileKind, VehiclePassport, TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus , RecalcState, Waybill, WaybillCheck} from "@/types";
 
 /** Server sahifalaydigan ro'yxat: ustun bo'yicha tartib */
@@ -17,8 +17,13 @@ export const sitesApi = {
 export const locationsApi = {
   queue: (district_id?: number) => api.get<LocationQueue>("/gps/locations", { params: { district_id } }).then((r) => r.data),
   info: (customerId: number) => api.get<LocationInfo>(`/customers/${customerId}/location`).then((r) => r.data),
-  confirm: (customerId: number, body: { lat: number; lng: number; geofence: Geofence; cadastre?: string | null; comment?: string | null }) =>
-    api.post(`/gps/locations/${customerId}/confirm`, body).then((r) => r.data),
+  confirm: (customerId: number, body: { lat: number; lng: number; geofence: Geofence; cadastre?: string | null; comment?: string | null; smartgps?: boolean }) =>
+    api.post<{ smartgps: string | null }>(`/gps/locations/${customerId}/confirm`, body).then((r) => r.data),
+  /** Joylashuv → SmartGPS (2026-12-21): shartnoma geozonalari; yozadi gps-worker */
+  zones: (district_id?: number) => api.get<CrmZones>("/gps/zones", { params: { district_id } }).then((r) => r.data),
+  zonesSend: (customer_ids: number[]) => api.post<{ queued: number }>("/gps/zones/send", { customer_ids }).then((r) => r.data),
+  zoneRetry: (id: number) => api.post(`/gps/zones/${id}/retry`).then((r) => r.data),
+  zoneDelete: (id: number, note: string) => api.post(`/gps/zones/${id}/delete`, { note }).then((r) => r.data),
 };
 
 export const notificationsApi = {
@@ -661,7 +666,7 @@ export const dispatchApi = {
   createSource: (body: { system: string; server: string; account: string; district_id: number | null; unit_group: string | null }) =>
     api.post<{ id: number }>("/dispatch/sources", body).then((r) => r.data),
   updateSource: (id: number, body: { district_id?: number | null; unit_group?: string | null; account?: string; backup_account?: string | null;
-    is_active?: boolean; templates?: Record<string, string | null>; poligon?: number[] }) =>
+    is_active?: boolean; templates?: Record<string, string | null>; poligon?: number[]; write_resource_id?: number; crm_group?: string | null }) =>
     api.patch(`/dispatch/sources/${id}`, body).then((r) => r.data),
   sourceZones: (id: number) => api.get<{ id: number; name: string | null; kind: string }[]>(`/dispatch/sources/${id}/zones`).then((r) => r.data),
   coverageSettings: () => api.get<CoverageSettings>("/dispatch/coverage-settings").then((r) => r.data),
@@ -673,11 +678,13 @@ export const dispatchApi = {
   archiveZoneChanges: () => api.get<ZoneChange[]>("/dispatch/archive/zone-changes").then((r) => r.data),
   connectUrl: (id: number, redirect: string) =>
     api.get<{ url: string }>(`/dispatch/sources/${id}/connect-url`, { params: { redirect } }).then((r) => r.data.url),
-  setToken: (id: number, token: string, slot: GpsSlot = "main") =>
+  setToken: (id: number, token: string, slot: GpsSlot | "write" = "main") =>
     api.put<{ token_status: string }>(`/dispatch/sources/${id}/token`, { token }, { params: { slot } }).then((r) => r.data),
-  clearToken: (id: number, slot: GpsSlot = "main") => api.delete(`/dispatch/sources/${id}/token`, { params: { slot } }).then((r) => r.data),
+  clearToken: (id: number, slot: GpsSlot | "write" = "main") => api.delete(`/dispatch/sources/${id}/token`, { params: { slot } }).then((r) => r.data),
   removeSource: (id: number) => api.delete(`/dispatch/sources/${id}`).then((r) => r.data),
   sync: (id: number) => api.post(`/dispatch/sources/${id}/sync`).then((r) => r.data),
+  /** «Sinov yozuvi»: worker sinov geozonasini yaratib darhol o'chiradi */
+  writeTest: (id: number) => api.post(`/dispatch/sources/${id}/write-test`).then((r) => r.data),
   log: (id: number) => api.get<GpsSyncLogRow[]>(`/dispatch/sources/${id}/log`).then((r) => r.data),
 };
 

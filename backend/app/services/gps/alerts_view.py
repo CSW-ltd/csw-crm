@@ -14,7 +14,8 @@ from app.models import GpsAlert, GpsObject, Mahalla, User, Vehicle, WorkSchedule
 from app.services import access, schedule
 
 TZ = timezone(timedelta(hours=5))
-ORDER = {"no_entry": 1, "cov_same": 1, "out_long": 2, "no_gps": 3, "gps_missing": 3, "sv_missing": 4, "sv_letters": 5}
+ORDER = {"no_entry": 1, "cov_same": 1, "out_long": 2, "no_gps": 3, "gps_missing": 3, "sv_missing": 4, "sv_letters": 5,
+         "zone_error": 6, "zone_drift": 6}  # zone_* — SmartGPS shartnoma geozonasi (app/gps/writer.py), note — geozona nomi
 
 
 NOTE_MIN = 10
@@ -57,6 +58,9 @@ async def _context(db: AsyncSession, alerts: list[GpsAlert]) -> dict[int, tuple[
         Vehicle.id.in_({a.vehicle_id for a in alerts if a.vehicle_id} or {-1})))).all())
     out = {}
     for a in alerts:
+        if a.kind.startswith("zone_"):
+            out[a.id] = ([], [a.note] if a.note else [])
+            continue
         if a.mahalla_id:
             out[a.id] = (sorted(by_m.get((a.day, a.mahalla_id), [])), [mnames[a.mahalla_id]] if a.mahalla_id in mnames else [])
             continue

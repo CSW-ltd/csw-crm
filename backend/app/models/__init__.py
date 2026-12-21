@@ -799,6 +799,42 @@ class GpsSource(TimestampMixin, Base):
     token_checked_at: Mapped[datetime | None] = mapped_column(DateTime)  # oxirgi har soatlik tekshiruv
     # ok | degraded (bitta token o'lik, ikkinchisi ishlayapti) | down (ishlaydigan token yo'q) — ogohlantirish faqat o'zgarganda
     alert_state: Mapped[str] = mapped_column(String(10), default="ok", server_default="ok")
+    # Yozish tokeni (0071, 2026-12-21): faqat shartnoma geozonalari «CRM yuridiklar» guruhiga (app/gps/writer.py, gps-worker).
+    # O'qish tokenlaridan alohida; resurs — admin tanlaydi (write_resource_id). Ro'yxat va sinov natijasi — settings JSON'da.
+    write_token_enc: Mapped[str | None] = mapped_column(Text)
+    write_token_status: Mapped[str] = mapped_column(String(10), default="none", server_default="none")
+    write_token_user: Mapped[str | None] = mapped_column(String(100))
+    write_token_set_at: Mapped[datetime | None] = mapped_column(DateTime)
+    write_resource_id: Mapped[int | None] = mapped_column(Integer)
+    write_resource_name: Mapped[str | None] = mapped_column(String(150))
+
+
+class CustomerZone(TimestampMixin, Base):
+    """Shartnoma (korxona) geozonasi SmartGPS'da (0071): tuman ulanishining «CRM yuridiklar» guruhiga gps-worker yozadi.
+    API faqat navbatga qo'yadi (state=pending, op=create|update|delete), worker bajaradi. Holat: pending | ok | error (5 urinishdan
+    keyin) | drift (SmartGPS'da qo'lda o'zgargan / o'chirilgan — CRM o'zgarmaydi) | deleted. payload — yuboriladigan geozona (JSON),
+    payload_hash / remote_hash — solishtirish uchun."""
+    __tablename__ = "customer_zones"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id", ondelete="CASCADE"), unique=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("gps_sources.id"))
+    ext_resource_id: Mapped[int | None] = mapped_column(Integer)
+    ext_zone_id: Mapped[int | None] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(200))
+    payload: Mapped[str] = mapped_column(Text)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    remote_hash: Mapped[str | None] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending", index=True)
+    op: Mapped[str] = mapped_column(String(10), default="create", server_default="create")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime)
+    written_at: Mapped[datetime | None] = mapped_column(DateTime)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    delete_note: Mapped[str | None] = mapped_column(String(500))
 
 
 class GeozoneGroup(Base):

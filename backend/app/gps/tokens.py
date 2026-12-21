@@ -24,9 +24,11 @@ from app.services import notifications, situation
 
 SLOTS = ("main", "backup")
 CHECK_EVERY = timedelta(hours=1)
-LABEL = {"main": "Asosiy token", "backup": "Zaxira token"}
+LABEL = {"main": "Asosiy token", "backup": "Zaxira token", "write": "Yozish tokeni"}
+# "write" — yozish tokeni (0071): SLOTS'da emas, o'qish/sinxron/ogohlantirish aylanishlarida qatnashmaydi (app/gps/writer.py)
 _F = {"main": ("token_enc", "token_status", "token_user", "token_set_at"),
-      "backup": ("backup_token_enc", "backup_token_status", "backup_token_user", "backup_token_set_at")}
+      "backup": ("backup_token_enc", "backup_token_status", "backup_token_user", "backup_token_set_at"),
+      "write": ("write_token_enc", "write_token_status", "write_token_user", "write_token_set_at")}
 
 
 def enc(src: GpsSource, slot: str) -> str | None:
@@ -38,7 +40,7 @@ def status(src: GpsSource, slot: str) -> str:
 
 
 def account(src: GpsSource, slot: str) -> str:
-    return (src.backup_account or src.account) if slot == "backup" else src.account
+    return (src.backup_account or src.account) if slot == "backup" else src.account  # yozish tokeni — asosiy akkaunt
 
 
 def set_slot(src: GpsSource, slot: str, *, token_enc: str | None = ..., status_: str | None = None, user: str | None = ...,

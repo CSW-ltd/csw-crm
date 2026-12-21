@@ -156,5 +156,8 @@ async def confirm_location(db: AsyncSession, customer_id: int, body: LocationCon
     cust.location_status, cust.location_source = LocationStatus.confirmed, "manager"
     _event(db, actor, "customer_updated", cust, f"Manager koordinatani tasdiqladi: {cust.fixed_no} «{cust.name}» — {cust.lat:.6f}, {cust.lng:.6f}",
            {"changes": f"{cust.lat:.6f}, {cust.lng:.6f}"})
+    if actor is not None:  # SmartGPS'da geozonasi bo'lsa — yangilanadi (manager yangisini yubormaydi)
+        from app.services.gps import crm_zones
+        await crm_zones.on_location_saved(db, actor, cust, False)
     await situation.commit(db)
     return await _load(db, cust.id)

@@ -13,7 +13,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError, invalid, not_found
 from app.db.base import utcnow
 from app.gps import objects, tokens
-from app.gps.client import login_url, valid_token
+from app.gps.client import WRITE_ACCESS, login_url, valid_token
 from app.models import AppSetting, District, Geozone, GeozoneGroup, GpsObject, GpsSource, GpsSyncLog, User, VehicleLink
 from app.services import situation
 
@@ -84,10 +84,20 @@ async def overview(db: AsyncSession) -> dict:
                     "groups": groups.get(s.id, 0), "vehicles_linked": links.get(s.id, 0),
                     "templates": objects.templates_of(s), "poligon": poligon_of(s), "seen_templates": objects.settings_of(s).get("seen_templates") or [],
                     "objects": {"msp": objs.get(s.id, {}).get("msp", 0), "kon": objs.get(s.id, {}).get("kon", 0)},
+                    "write": _write_info(s),
                     "last_stats": json.loads(last.stats) if last and last.stats else None})
     alive = bool(seen and utcnow() - seen < timedelta(seconds=WORKER_ALIVE_S))
     return {"worker": {"seen_at": _iso(seen), "alive": alive, "enabled": get_settings().gps_worker_enabled},
             "encryption_ready": secretbox.available(), "sources": out}
+
+
+def _write_info(s: GpsSource) -> dict:
+    """Yozish tokeni (2026-12-21): holati, resurs, guruh nomi, resurslar ro'yxati va oxirgi sinov — tokenning o'zi emas."""
+    st = objects.settings_of(s)
+    return {"status": tokens.status(s, "write"), "user": s.write_token_user, "set_at": _iso(s.write_token_set_at),
+            "resource_id": s.write_resource_id, "resource_name": s.write_resource_name, "resources": st.get("write_resources") or [],
+            "group": (st.get("crm_group") or "").strip() or None, "error": st.get("write_error"), "test": st.get("write_test"),
+            "test_requested": bool(st.get("write_test_requested"))}
 
 
 async def create(db: AsyncSession, actor: User, system: str, server: str, account: str, district_id: int | None,
@@ -130,6 +140,16 @@ async def update(db: AsyncSession, source_id: int, data: dict) -> GpsSource:
                 src.backup_token_status = "pending"
     if "is_active" in data and data["is_active"] is not None:
         src.is_active = bool(data["is_active"])
+    if data.get("write_resource_id") is not None:  # yozish tokeni ko'radigan resurslardan biri
+        rid = int(data["write_resource_id"])
+        found = next((r for r in objects.settings_of(src).get("write_resources") or [] if int(r.get("id") or 0) == rid), None)
+        if found is None:
+            raise invalid("gps_bad_resource", "Resurs yozish tokeni ko'radigan ro'yxatda yo'q")
+        src.write_resource_id, src.write_resource_name = rid, str(found.get("name") or rid)[:150]
+    if "crm_group" in data:
+        sett = objects.settings_of(src)
+        sett["crm_group"] = (data["crm_group"] or "").strip()[:150] or None
+        src.settings = json.dumps(sett, ensure_ascii=False)
     if data.get("poligon") is not None:  # PR-G2: tuman poligon(lar)i — shu ulanishning poligon/doira geozonalari
         ids = sorted(set(data["poligon"]))
         ok = set((await db.execute(select(Geozone.id).where(Geozone.id.in_(ids or [-1]), Geozone.source_id == src.id,
@@ -182,14 +202,16 @@ def connect_url(src: GpsSource, redirect: str, request_host: str | None) -> str:
     if request_host and u.netloc.lower() != request_host.lower():
         raise invalid("gps_bad_redirect", "Qaytish manzili shu sayt bo'lishi kerak")
     path = u.path.rstrip("/")
-    if not (path.endswith(f"/gps-callback/{src.id}") or path.endswith(f"/gps-callback/{src.id}/backup")):
+    if not any(path.endswith(f"/gps-callback/{src.id}{x}") for x in ("", "/backup", "/write")):
         raise invalid("gps_bad_redirect", "Qaytish manzili noto'g'ri")
+    if path.endswith("/write"):  # yozish tokeni: o'qish + oddiy ma'lumotni o'zgartirish (faqat geozonalar — app/gps/writer.py)
+        return login_url(src.server, redirect, access=WRITE_ACCESS)
     return login_url(src.server, redirect)
 
 
 def _slot(slot: str) -> str:
-    if slot not in tokens.SLOTS:
-        raise invalid("gps_bad_slot", "Token turi: main yoki backup")
+    if slot not in (*tokens.SLOTS, "write"):
+        raise invalid("gps_bad_slot", "Token turi: main, backup yoki write")
     return slot
 
 
@@ -202,10 +224,15 @@ async def set_token(db: AsyncSession, actor: User, source_id: int, token: str, s
     if not secretbox.available():
         raise AppError(503, "gps_encryption_off", "GPS_ENC_KEY sozlanmagan — token saqlanmaydi")
     tokens.set_slot(src, slot, token_enc=secretbox.encrypt(token), status_="pending", user=None, set_at=utcnow())
-    if slot == "main" or tokens.status(src, "main") != "ok":
+    if slot == "write":
+        sett = objects.settings_of(src)
+        sett.pop("write_error", None)
+        src.settings = json.dumps(sett, ensure_ascii=False)
+    elif slot == "main" or tokens.status(src, "main") != "ok":
         src.sync_requested_at = utcnow()
-    src.last_error = None
-    label = "zaxira tokeni" if slot == "backup" else "tokeni"
+    if slot != "write":
+        src.last_error = None
+    label = {"backup": "zaxira tokeni", "write": "yozish tokeni"}.get(slot, "tokeni")
     situation.activity(db, "act_gps_connect", f"GPS {label} yangilandi: {src.server} ({tokens.account(src, slot)})",
                        params={"server": src.server, "slot": slot}, actor_id=actor.id, district_id=src.district_id)
     await db.commit()
@@ -216,11 +243,12 @@ async def clear_token(db: AsyncSession, actor: User, source_id: int, slot: str =
     src = await _get(db, source_id)
     slot = _slot(slot)
     tokens.set_slot(src, slot, token_enc=None, status_="none", user=None)
-    tokens.pick_active(src)
-    if not tokens.has_any(src):
-        src.sync_requested_at = None
-    src.alert_state = tokens.state(src)  # admin o'zi o'chirdi — ogohlantirish emas
-    label = "zaxira tokeni" if slot == "backup" else "tokeni"
+    if slot != "write":
+        tokens.pick_active(src)
+        if not tokens.has_any(src):
+            src.sync_requested_at = None
+        src.alert_state = tokens.state(src)  # admin o'zi o'chirdi — ogohlantirish emas
+    label = {"backup": "zaxira tokeni", "write": "yozish tokeni"}.get(slot, "tokeni")
     situation.activity(db, "act_gps_connect", f"GPS {label} o'chirildi: {src.server} ({tokens.account(src, slot)})",
                        params={"server": src.server, "slot": slot}, actor_id=actor.id, district_id=src.district_id)
     await db.commit()
@@ -233,8 +261,8 @@ async def delete(db: AsyncSession, actor: User, source_id: int) -> None:
     from sqlalchemy import delete as sa_delete
     from app.db.base import Base
     src = await _get(db, source_id)
-    if tokens.has_any(src):
-        raise AppError(409, "source_has_token", "Avval asosiy va zaxira tokenni uzing")
+    if tokens.has_any(src) or tokens.enc(src, "write"):
+        raise AppError(409, "source_has_token", "Avval asosiy, zaxira va yozish tokenini uzing")
     used = []
     for t in Base.metadata.sorted_tables:
         for fk in t.foreign_keys:
@@ -248,6 +276,22 @@ async def delete(db: AsyncSession, actor: User, source_id: int) -> None:
                        actor_id=actor.id, district_id=src.district_id)
     await db.delete(src)
     await db.commit()
+
+
+async def request_write_test(db: AsyncSession, actor: User, source_id: int) -> GpsSource:
+    """«Sinov yozuvi»: worker tanlangan resursda sinov geozonasini yaratib darhol o'chiradi (huquq yetarlimi — tekshiruv)."""
+    src = await _get(db, source_id)
+    if tokens.status(src, "write") != "ok":
+        raise invalid("gps_write_not_ready", "Yozish tokeni ulanmagan yoki tekshirilmagan")
+    if not src.write_resource_id:
+        raise invalid("gps_write_no_resource", "Avval resursni tanlang")
+    sett = objects.settings_of(src)
+    sett["write_test_requested"] = utcnow().isoformat(timespec="seconds")
+    src.settings = json.dumps(sett, ensure_ascii=False)
+    situation.activity(db, "act_gps_connect", f"SmartGPS sinov yozuvi so'raldi: {src.server} ({src.account})", params={"server": src.server},
+                       actor_id=actor.id, district_id=src.district_id)
+    await db.commit()
+    return src
 
 
 async def request_sync(db: AsyncSession, source_id: int) -> GpsSource:
