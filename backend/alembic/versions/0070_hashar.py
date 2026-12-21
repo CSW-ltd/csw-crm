@@ -22,8 +22,8 @@ def upgrade() -> None:
         sa.Column("to_district_id", sa.Integer, sa.ForeignKey("districts.id", name="fk_hashar_to"), nullable=False),
         sa.Column("status", sa.String(12), nullable=False),
         sa.Column("service", sa.String(12), nullable=False, server_default="individual"),
-        sa.Column("mahalla_ids", sa.Text, nullable=False, server_default="[]"),
-        sa.Column("object_ids", sa.Text, nullable=False, server_default="[]"),
+        sa.Column("mahalla_ids", sa.Text, nullable=False),  # MySQL: TEXT ustunda DEFAULT yo'q (1101) — sukut modelda
+        sa.Column("object_ids", sa.Text, nullable=False),  # MySQL: TEXT ustunda DEFAULT yo'q (1101) — sukut modelda
         sa.Column("note", sa.String(500)),
         sa.Column("requested_by_id", sa.Integer, sa.ForeignKey("users.id", name="fk_hashar_req"), nullable=False),
         sa.Column("decided_by_id", sa.Integer, sa.ForeignKey("users.id", name="fk_hashar_dec")),
