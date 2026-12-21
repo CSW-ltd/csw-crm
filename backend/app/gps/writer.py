@@ -147,7 +147,9 @@ async def _set_group(c: WialonWriter, rid: int, gid: int, name: str, zns: list[i
 
 def _zone_params(rid: int, zid: int, mode: str, data: dict) -> dict:
     return {"itemId": rid, "id": zid, "callMode": mode, "n": data["n"], "d": data.get("d", ""), "t": data["t"], "w": 0, "f": 0,
-            "c": data.get("c", 0), "tc": 0xFF000000, "ts": 12, "min": 0, "max": 19, "path": "", "libId": "", "p": data["p"]}
+            "c": data.get("c", 0), "tc": 0xFF000000, "ts": 12, "min": 0, "max": 19, "path": "", "libId": "",
+            # navbatdagi eski payload'da poligon nuqtalari r'siz bo'lishi mumkin (2026-12-21 gacha) — Wialon {x, y, r} talab qiladi
+            "p": [{"x": float(q["x"]), "y": float(q["y"]), "r": int(q.get("r") or 0)} for q in data["p"]]}
 
 
 async def test_write(db: AsyncSession, src: GpsSource, *, transport=None) -> None:

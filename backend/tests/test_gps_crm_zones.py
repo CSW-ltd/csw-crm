@@ -212,3 +212,37 @@ async def test_clients_refuse_unlisted_commands():
         with pytest.raises(GpsForbidden):
             await c.call("unit/update_name", {})
     assert writer.write_ok(0x700) and not writer.write_ok(0x300) and not writer.write_ok(0xF00) and not writer.write_ok(-1)
+
+
+async def test_polygon_zone_and_retry_pending_with_error(world, client_factory, sessionmaker):
+    """2026-12-21 (prod): poligon nuqtalari r'siz yuborilgan — Wialon xato 4. Endi {x, y, r: 0}; navbatdagi eski payload ham
+    to'g'rilanib yuboriladi; xato bilan qayta urinish kutayotgan geozona «Qayta yuborish» bilan darhol yangidan tuziladi."""
+    import json
+    admin, gps = await client_factory("admin"), await client_factory("gps")
+    cid = world["customer"].id
+    await _source(admin, world["districts"]["a"])
+    await writer.tick(sessionmaker, transport=T)
+    poly = {"type": "polygon", "points": [[40.6410, 72.2385], [40.6420, 72.2385], [40.6420, 72.2395], [40.6410, 72.2395]]}
+    r = await gps.post(f"/api/v1/gps/locations/{cid}/confirm", json={"lat": 40.6415, "lng": 72.2390, "geofence": poly})
+    assert r.json()["smartgps"] == "pending"
+    # Eski (tuzatishdan oldingi) payload: nuqtalarda r yo'q — worker baribir to'g'ri yuboradi
+    async with sessionmaker() as db:
+        row = (await db.execute(select(CustomerZone).where(CustomerZone.customer_id == cid))).scalar_one()
+        data = json.loads(row.payload)
+        data["p"] = [{"x": q["x"], "y": q["y"]} for q in data["p"]]
+        row.payload = json.dumps(data)
+        await db.commit()
+    assert (await writer.tick(sessionmaker, transport=T))["written"] == 1
+    row = await _row(sessionmaker, cid)
+    z = mock_server.STATE["zones"][row.ext_zone_id]
+    assert row.state == "ok" and z["t"] == 2 and len(z["p"]) == 4 and all(q["r"] == 0 for q in z["p"])
+    # Xato bilan qayta urinish kutayotgan geozona: «Qayta yuborish» ruxsat, urinishlar 0 dan
+    async with sessionmaker() as db:
+        await db.execute(update(CustomerZone).values(state="pending", attempts=2, last_error="resource/update_zone: xato 4",
+                                                     next_try_at=None))
+        await db.commit()
+    item = next(x for x in (await gps.get("/api/v1/gps/zones")).json()["items"] if x["customer_id"] == cid)
+    assert (await gps.post(f"/api/v1/gps/zones/{item['id']}/retry")).status_code == 200
+    row = await _row(sessionmaker, cid)
+    assert (row.state, row.attempts, row.last_error) == ("pending", 0, None)
+    assert all(q["r"] == 0 for q in json.loads(row.payload)["p"])

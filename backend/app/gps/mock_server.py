@@ -213,10 +213,23 @@ async def ajax(request: Request):
             return JSONResponse({"error": 7, "reason": "mock: o'qish tokeni bilan o'zgartirib bo'lmaydi"})
         if STATE.get("write_fail"):
             return JSONResponse({"error": STATE["write_fail"]})
+        if svc == "resource/update_zone" and params.get("callMode") in ("create", "update") and not _zone_ok(params):
+            return JSONResponse({"error": 4, "reason": "VALIDATE_PARAMS_ERROR: {n: text, t: uint, w: uint, f: uint, c: uint, "
+                                                      "p: [{x: double, y: double, r: uint}]}"})
         return JSONResponse(_update(svc, params))
     if svc == "resource/get_zone_data":
         return JSONResponse([STATE["zones"][i] for i in params.get("col") or [] if i in STATE["zones"]])
     return JSONResponse({"error": 5, "reason": f"mock: {svc} qo'llab-quvvatlanmaydi"})
+
+
+def _zone_ok(params: dict) -> bool:
+    """Wialon resource/update_zone parametr turlari (haqiqiy serverdagi VALIDATE_PARAMS_ERROR kabi)."""
+    uint = lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0  # noqa: E731
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+    p = params.get("p")
+    return (isinstance(params.get("n"), str) and all(uint(params.get(k)) for k in ("t", "w", "f", "c"))
+            and isinstance(p, list) and bool(p) and all(isinstance(q, dict) and num(q.get("x")) and num(q.get("y")) and uint(q.get("r"))
+                                                       for q in p))
 
 
 def _update(svc: str, params: dict):

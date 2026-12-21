@@ -56,7 +56,8 @@ def shape(c: Customer) -> tuple[int, list[dict]] | None:
     if gf.get("type") == "circle":
         return 3, [{"x": round(c.lng, 7), "y": round(c.lat, 7), "r": int(round(float(gf.get("radius") or 0)))}]
     if gf.get("type") == "polygon":
-        return 2, [{"x": round(p[1], 7), "y": round(p[0], 7)} for p in gf.get("points") or []]
+        # Wialon har nuqtada {x, y, r} talab qiladi (r yo'q — xato 4); poligon nuqtasida r = 0
+        return 2, [{"x": round(p[1], 7), "y": round(p[0], 7), "r": 0} for p in gf.get("points") or []]
     return None
 
 
@@ -208,9 +209,10 @@ async def _row(db: AsyncSession, zone_id: int, actor: User) -> CustomerZone:
 
 
 async def retry(db: AsyncSession, actor: User, zone_id: int) -> dict:
-    """«Qayta yuborish»: xato yoki qo'lda o'zgargan geozonaga CRM'dagi joylashuv qayta yoziladi."""
+    """«Qayta yuborish»: xato, qo'lda o'zgargan yoki xato bilan qayta urinish kutayotgan geozonaga CRM'dagi joylashuv qayta
+    yoziladi (payload yangidan tuziladi, urinishlar 0 dan)."""
     row = await _row(db, zone_id, actor)
-    if row.state not in ("error", "drift"):
+    if not (row.state in ("error", "drift") or (row.state == "pending" and row.last_error)):
         raise invalid("zone_not_failed", "Faqat xato yoki SmartGPS'da o'zgargan geozona qayta yuboriladi")
     if row.op == "delete":
         row.state, row.attempts, row.next_try_at, row.last_error = "pending", 0, None, None

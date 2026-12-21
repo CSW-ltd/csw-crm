@@ -117,7 +117,7 @@ export function CrmZones({ districtId }: { districtId?: number }) {
                   {x.state === "ok" || x.state === "drift" ? when(x.written_at) : `${when(x.requested_at)}${x.requested_by ? ` · ${x.requested_by}` : ""}`}
                   {x.state === "pending" && x.attempts ? ` · ${t("cz_attempts", { n: x.attempts })}` : ""}</Typography></TableCell>
               <TableCell align="right">{canWrite && <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                {(x.state === "error" || x.state === "drift") && <Button size="small" disabled={busy} data-cz-retry={x.id}
+                {(x.state === "error" || x.state === "drift" || (x.state === "pending" && !!x.error && x.op !== "delete")) && <Button size="small" disabled={busy} data-cz-retry={x.id}
                   onClick={() => act(() => locationsApi.zoneRetry(x.id), "cz_retry_ok")}>{t("cz_retry")}</Button>}
                 {x.state !== "deleted" && !(x.state === "pending" && x.op === "delete") && <Button size="small" color="error" disabled={busy} data-cz-delete={x.id}
                   onClick={() => setDel({ item: x, note: "" })}>{t("delete")}</Button>}
