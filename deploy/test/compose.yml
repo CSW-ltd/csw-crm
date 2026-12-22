@@ -51,6 +51,8 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_SECURE: "false"
       TZ: Asia/Tashkent
+      CSW_SCENARIOS: "1"  # faqat test server: python -m app.scenarios (sun'iy sinov ma'lumoti) ishlashiga ruxsat
+      GPS_MOCK_CENTER: ${GPS_MOCK_CENTER:-40.6415,72.2390}  # gps-mock bilan bir xil (ssenariy geozonalari joyi)
     healthcheck:  # migratsiyalar (alembic) tugab, ilova javob bergandan keyin «healthy» — gps-worker shuni kutadi
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
       interval: 10s
@@ -96,6 +98,7 @@ services:
     environment:
       APP_ENV: demo
       GPS_MOCK_CENTER: ${GPS_MOCK_CENTER:-40.6415,72.2390}  # sun'iy mashinalar shu nuqta atrofida aylanadi (sukut — demo Asaka)
+      GPS_MOCK_SCENARIOS: "1"  # test ssenariylari geozonalari (app/scenarios, `[TEST] YURIDIKLAR` guruhi)
     networks: [internal]
     logging: *logging
 

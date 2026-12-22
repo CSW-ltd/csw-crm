@@ -177,6 +177,18 @@ Parollarni almashtirish: `.env` dagi `DEMO_CREDENTIALS` → `../deploy.sh $(cat 
 
 Test serverga haqiqiy ma'lumot yuklanmaydi.
 
+**Test ssenariylari (2026-12-22):** har funksiya uchun sun'iy sinov ma'lumoti — `backend/app/scenarios/<nom>.py`. `deploy.sh` (faqat
+`deploy/test`) har deploydan keyin `python -m app.scenarios --all` ishga tushiradi: yo'g'ini qo'shadi, sinovchi o'zgartirgan yozuvlarga
+tegmaydi. Ruxsat — compose'dagi `CSW_SCENARIOS=1` (prod compose'da yo'q). Qo'lda:
+
+```bash
+../dc exec -T api python -m app.scenarios --list
+../dc exec -T api python -m app.scenarios zone_pick --reset   # shu ssenariy [TEST] yozuvlarini boshlang'ich holatga qaytarish
+```
+
+GPS ssenariylari gps-mock'ga ulangan ulanish tumanida yaratiladi (Admin › Geozonalar › «Ulanish qo'shish»: `http://gps-mock:8765`,
+`test_akkaunt`); ulanish bo'lmasa — csw.gps tumanida, ogohlantirish bilan. csw.gps va csw.yurist'ga shu tuman avtomatik biriktiriladi.
+
 ## Reestrni bazaga yuklash (faqat prod, bir marta)
 
 Haqiqiy reestr fayllari faqat prod serverga vaqtincha ko'chiriladi (repoga va test serverga — hech qachon):

@@ -1,0 +1,34 @@
+"""Test ssenariylari (2026-12-22): testga chiqadigan har bosqich uchun mavjud test bazasiga SUN'IY sinov ma'lumoti.
+
+    python -m app.scenarios --list
+    python -m app.scenarios --all              # deploy.sh (faqat deploy/test) har deploydan keyin: yo'g'ini qo'shadi
+    python -m app.scenarios zone_pick --reset  # shu ssenariy yozuvlarini boshlang'ich holatga qaytaradi
+
+- Bazani tozalamaydi (`app.seed`dan farqi): faqat o'z yozuvlarini (`[TEST]` nomi, `TS-…` raqami) yaratadi / tiklaydi; qayta
+  ishga tushirilsa takrorlamaydi, sinovchi o'zgartirgan holatga `--reset`siz tegmaydi.
+- Faqat `CSW_SCENARIOS=1` (deploy/test/compose.yml) yoki APP_ENV demo / development / test / local bo'lsa ishlaydi; prod'da — hech qachon.
+- Yangi ssenariy: `app/scenarios/<nom>.py` — `TITLE`, `async def apply(db, reset: bool) -> list[str]` (hisobot qatorlari) va
+  `SCENARIOS`ga qo'shiladi. Haqiqiy korxona / shaxs ma'lumoti ishlatilmaydi."""
+from __future__ import annotations
+
+import os
+
+from app.core.config import get_settings
+
+SAFE_ENVS = {"demo", "development", "dev", "test", "local"}
+
+
+class ScenarioError(RuntimeError):
+    pass
+
+
+def allowed() -> bool:
+    s = get_settings()
+    if (s.didox_mode or "").lower() == "live":
+        return False
+    return os.environ.get("CSW_SCENARIOS") == "1" or (s.app_env or "").lower() in SAFE_ENVS
+
+
+def registry() -> dict:
+    from app.scenarios import zone_pick
+    return {"zone_pick": zone_pick}

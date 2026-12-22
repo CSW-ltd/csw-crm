@@ -141,4 +141,10 @@ if [[ "$edge_changed" == 1 ]]; then
 fi
 
 echo "✓ $new ishlayapti: $(compose "$new" exec -T api python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/api/v1/health').read().decode())")"
+
+# ---------- 5. test ssenariylari (faqat deploy/test): sun'iy sinov ma'lumoti — yo'g'i qo'shiladi, mavjudiga tegilmaydi ----------
+if [[ "$env_name" == test ]]; then
+  echo "→ test ssenariylari (python -m app.scenarios --all)"
+  compose "$new" exec -T api python -m app.scenarios --all || echo "⚠ ssenariylar to'liq bajarilmadi — deploy o'z joyida; qo'lda: ../dc exec -T api python -m app.scenarios --all" >&2
+fi
 docker image prune -f >/dev/null

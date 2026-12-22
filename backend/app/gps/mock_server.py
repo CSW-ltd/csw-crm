@@ -56,6 +56,35 @@ def _mfy2() -> dict:
     return out
 
 
+SCENARIO_GROUP = 50
+
+
+def _sq(name: str, lat: float, lng: float, d: float, c: int = 0x887744) -> dict:
+    return {"n": name, "d": "", "t": 2, "w": 2, "c": c,
+            "p": [{"x": round(lng + dx, 6), "y": round(lat + dy, 6), "r": 0} for dx, dy in ((-d, -d), (d, -d), (d, d), (-d, d))]}
+
+
+def scenario_zones(center: tuple[float, float] | None = None) -> dict[int, dict]:
+    """Test ssenariysi `zone_pick` (app/scenarios) uchun yuridik geozonalar — «[TEST] YURIDIKLAR» guruhi, markazdan ~2–5 km
+    shimoli-sharqda (sun'iy mashinalar aylanasi va «Test MFY» chegaralaridan tashqarida). FAQAT SUN'IY MA'LUMOT."""
+    lat, lng = center or _center()
+    b = (lat + 0.02, lng + 0.02)  # ssenariy maydoni markazi
+    big = [{"x": round(b[1] + 0.005 + 0.002 * math.cos(2 * math.pi * k / 320), 7),
+            "y": round(b[0] - 0.004 + 0.002 * math.sin(2 * math.pi * k / 320), 7), "r": 0} for k in range(320)]
+    zs = {
+        201: _sq("[TEST] Bog'bon Savdo", b[0], b[1], 0.0006),
+        202: {"n": "[TEST] Doira Servis", "d": "", "t": 3, "w": 80, "c": 0x887744,
+              "p": [{"x": round(b[1] + 0.004, 6), "y": round(b[0], 6), "r": 80}]},
+        203: _sq("[TEST] Ikki Nom", b[0] + 0.003, b[1], 0.0005),
+        204: _sq("[TEST] IKKI NOM", b[0] + 0.003, b[1] + 0.002, 0.0005),
+        205: _sq("[TEST] Uzoq Ombor", b[0] + 0.03, b[1] + 0.03, 0.0008),
+        206: {"n": "[TEST] Katta Bozor", "d": "", "t": 2, "w": 2, "c": 0x887744, "p": big},
+        207: _sq("[TEST] Band Obyekt", b[0] + 0.0012, b[1], 0.0004),
+        208: _sq("[TEST] Yashil Choyxona", b[0] - 0.003, b[1] - 0.003, 0.0005),
+    }
+    return {i: {"id": i, **z} for i, z in zs.items()}
+
+
 STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     "tokens": {MOCK_TOKEN: {"user": MOCK_USER, "at": 0x300}, MOCK_WRITE_TOKEN: {"user": MOCK_USER, "at": 0x700}},
     "zones": {
@@ -101,6 +130,10 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     "calls": [],
     "sids": set(),  # ochiq sessiyalar; testlar tozalasa — sessiya eskirgan (xato 1)
 }
+
+if os.environ.get("GPS_MOCK_SCENARIOS") == "1":  # test server (deploy/test/compose.yml): ssenariy geozonalari; pytest'da yo'q
+    STATE["zones"].update(scenario_zones())
+    STATE["zgroups"][SCENARIO_GROUP] = {"id": SCENARIO_GROUP, "n": "[TEST] YURIDIKLAR", "zns": sorted(scenario_zones())}
 
 
 WORK = (7 * 60, 15 * 60)    # sun'iy ish kuni (Toshkent vaqti, daqiqa): shu oraliqda aylanib yuradi
