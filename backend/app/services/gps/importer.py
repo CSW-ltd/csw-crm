@@ -14,7 +14,7 @@ import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, invalid
@@ -114,11 +114,15 @@ def zone_from_wialon(z: dict, resource_id: int) -> Zone | None:
     return _zone(f) if f else None
 
 
-async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, int], Zone]) -> tuple[dict, dict]:
-    """Geozonalarni xesh bo'yicha yangilaydi; ro'yxatda yo'qlari is_active=False. Qaytaradi: (sonlar, {kalit: geozone.id})."""
+async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, int], Zone], *,
+                       hold: set | None = None) -> tuple[dict, dict]:
+    """Geozonalarni xesh bo'yicha yangilaydi; ro'yxatda yo'qlari is_active=False — `hold`dagilar bundan mustasno (ommaviy o'chirish
+    himoyasi, services/gps/zones_gone.py): faol qoladi, gone_at belgilanadi. Qaytgan geozonadan belgi olinadi.
+    Qaytaradi: (sonlar, {kalit: geozone.id} — faqat kelganlari)."""
     existing = {(g.ext_resource_id, g.ext_id): g for g in (await db.execute(select(Geozone).where(Geozone.source_id == source_id))).scalars()}
     first, fresh = not existing, set()
-    n = {"new": 0, "changed": 0, "deactivated": 0}
+    n = {"new": 0, "changed": 0, "deactivated": 0, "held": 0}
+    now = utcnow()
     for k, z in zones.items():
         g = existing.get(k)
         if g is None:
@@ -128,15 +132,22 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
             fresh.add(id(g))
             n["new"] += 1
         elif g.hash == z.hash and g.is_active:
+            if g.gone_at is not None:
+                g.gone_at = None
             continue
         else:
             n["changed"] += 1
         g.kind, g.name, g.width_m, g.radius_m, g.color, g.hash, g.is_active = z.kind, z.name, z.width, z.radius, z.color, z.hash, True
+        g.gone_at = None
         g.coords = json.dumps(z.coords, separators=(",", ":"))
         g.min_lat, g.max_lat, g.min_lng, g.max_lng = z.bbox
     for k, g in existing.items():
         if k not in zones and g.is_active:
-            g.is_active = False
+            if hold and k in hold:
+                g.gone_at = g.gone_at or now
+                n["held"] += 1
+                continue
+            g.is_active, g.gone_at = False, None
             n["deactivated"] += 1
     await db.flush()
     await _versions(db, list(existing.values()), fresh, first)
@@ -381,14 +392,21 @@ async def apply_mahallas(db: AsyncSession, source_id: int, district_id: int, mah
             m.is_active = False
             stats["mahallas_deactivated"] += 1
     await db.flush()
+    present = set(zid.values())
     for x in mahallas:
         m = rows[x["key"]]
         want = {(zid[k], "stick") for k in x["sticks"] if k in zid}
         if x["boundary"] and x["boundary"] in zid:
             want.add((zid[x["boundary"]], "boundary"))
-        have = {(r.geozone_id, r.role) for r in (await db.execute(select(MahallaGeozone).where(MahallaGeozone.mahalla_id == m.id))).scalars()}
-        if want != have:
-            await db.execute(delete(MahallaGeozone).where(MahallaGeozone.mahalla_id == m.id))
-            db.add_all([MahallaGeozone(mahalla_id=m.id, geozone_id=g, role=r) for g, r in sorted(want)])
+        rows_ = list((await db.execute(select(MahallaGeozone).where(MahallaGeozone.mahalla_id == m.id))).scalars())
+        have = {(r.geozone_id, r.role) for r in rows_}
+        # SmartGPS'da yo'q (faolsiz / saqlab turilgan) geozonaning bog'lanishi o'chirilmaydi — geozona qaytsa tiklanadi;
+        # faqat SmartGPS'da bor, lekin endi boshqa mahallaga tegishli bo'lgani olinadi
+        drop = [r for r in rows_ if (r.geozone_id, r.role) not in want and r.geozone_id in present]
+        add = sorted(want - have)
+        if drop or add:
+            for r in drop:
+                await db.delete(r)
+            db.add_all([MahallaGeozone(mahalla_id=m.id, geozone_id=g, role=r) for g, r in add])
             stats["links_changed"] += 1
     return stats

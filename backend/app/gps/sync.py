@@ -23,6 +23,7 @@ from app.models import Geozone, GeozoneGroup, GpsSource, GpsSyncLog
 from app.services import situation
 from app.services.gps import fleet
 from app.services.gps.importer import Zone, apply_mahallas, upsert_zones, zone_from_wialon
+from app.services.gps import zones_gone
 from app.services.gps.names import mfy_key
 
 F_BASE, F_ZONES, F_ZGROUPS = 0x1, 0x1000, 0x100000
@@ -153,7 +154,13 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
             raise GpsError("SmartGPS'dan birorta geozona kelmadi — CRM'dagi geozonalar o'zgartirilmadi")
         missing: list[str] = []
         warn_m: list[str] = []
-        zn, zid = await upsert_zones(db, src.id, zones)
+        hold, lost_new, guard = set(), 0, False
+        if src.district_id:  # ommaviy o'chirish himoyasi (services/gps/zones_gone.py)
+            cur = {(g.ext_resource_id, g.ext_id): g for g in (await db.execute(select(Geozone).where(
+                Geozone.source_id == src.id, Geozone.is_active.is_(True)))).scalars()}
+            hold, lost_new, guard = zones_gone.plan(cur, set(zones))
+        zn, zid = await upsert_zones(db, src.id, zones, hold=hold)
+        await zones_gone.after_sync(db, src, hold, lost_new, guard, active)
         gn = await _upsert_groups(db, src.id, groups)
         fl = (await fleet.sync_vehicles(db, src.id, src.district_id, units, limited=limited) if src.district_id
               else await fleet.sync_global(db, src.id, units))
@@ -202,6 +209,8 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
             warn.append(f"SmartGPS'da boshqa akkauntga ko'chirilgan texnika shu tumanga o'tkazildi: {fl['vehicles_moved']} ta")
         warn += [f"Hisobot shabloni «{m}» SmartGPS'da topilmadi" for m in missing]
         warn += warn_m
+        if hold:
+            warn.append(f"SmartGPS'da {len(hold)} ta geozona yo'q — ommaviy o'chirish himoyasi: admin tasdig'igacha CRM'da saqlanmoqda")
         src.last_error = "; ".join(warn)[:500] or None
     except GpsError as e:  # bazaga yozish faqat barcha ma'lumot olingandan keyin — bu yerda yarim yozilgan narsa yo'q
         log.error = str(e)[:500]

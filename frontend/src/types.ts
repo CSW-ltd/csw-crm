@@ -481,7 +481,7 @@ export interface GpsSyncStats { resources: number; zones: number; zones_new: num
   groups: number; groups_new: number; groups_changed: number; groups_deactivated: number; units: number; vehicles_linked: number;
   vehicles_created?: number; vehicles_deactivated?: number; vehicles_renamed?: number; vehicles_moved?: number; mahallas?: number; mahallas_created?: number; mahallas_no_sticks?: number; mahallas_no_boundary?: number;
   unit_group_found: boolean; msp_total?: number; msp_groups?: number; kon_total?: number; kon_groups?: number;
-  templates_missing?: string[] }
+  templates_missing?: string[]; zones_held?: number }
 export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; server: string; account: string; district_id: number | null;
   district: string | null; unit_group: string | null; is_active: boolean; token_status: GpsTokenStatus; token_user: string | null;
   token_set_at: string | null; sync_requested: boolean; last_sync_at: string | null; last_error: string | null; zones: number; groups: number;
@@ -491,7 +491,9 @@ export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; serve
   backup_account: string | null; backup_token_status: GpsTokenStatus; backup_token_user: string | null; backup_token_set_at: string | null;
   active_slot: GpsSlot; token_checked_at: string | null; alert_state: string;
   /** 2026-12-21: yozish tokeni (faqat shartnoma geozonalari korxona turi bo'yicha mavjud guruhga) */
-  write: GpsWriteInfo }
+  write: GpsWriteInfo;
+  /** G1a (2026-12-22): ommaviy o'chirish himoyasi — SmartGPS'da yo'qolgan, admin tasdig'igacha CRM'da faol geozonalar */
+  zones_gone: { state: "pending" | "kept"; n: number; at: string | null; by: string | null } | null }
 export type GpsSlot = "main" | "backup";
 export interface GpsWriteInfo { status: GpsTokenStatus; user: string | null; set_at: string | null; resource_id: number | null; resource_name: string | null;
   resources: { id: number; name: string }[]; error: string | null; test: { at: string; ok: boolean; error: string | null } | null;

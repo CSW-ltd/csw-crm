@@ -161,6 +161,18 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
               {(s.templates.msp || s.templates.kon) && <Typography variant="caption" display="block" color="text.secondary" data-objects>
                 {t("gpsc_objects", { m: s.objects.msp, k: s.objects.kon })}</Typography>}
               {s.last_error && <Typography variant="caption" display="block" color="error">{s.last_error}</Typography>}
+              {s.zones_gone && <Alert severity={s.zones_gone.state === "pending" ? "warning" : "info"} sx={{ mt: 1, py: 0 }} data-zones-gone={s.zones_gone.state}>
+                {s.zones_gone.state === "pending" ? t("gpsc_gone_pending", { n: s.zones_gone.n, t: when(s.zones_gone.at) })
+                  : t("gpsc_gone_kept", { n: s.zones_gone.n, by: s.zones_gone.by ?? "" })}
+                <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
+                  <Button size="small" color="error" variant="outlined" data-action="gone-confirm" onClick={async () => {
+                    if (await confirmDialog(t("gpsc_gone_confirm_q", { n: s.zones_gone!.n }), t("gpsc_gone_confirm"), t("cancel"), `${s.server} · ${s.district ?? ""}`))
+                      act(() => dispatchApi.zonesGone(s.id, "confirm").then(() => toast(t("gpsc_gone_confirmed"), "success")));
+                  }}>{t("gpsc_gone_confirm")}</Button>
+                  {s.zones_gone.state === "pending" && <Button size="small" variant="contained" disableElevation data-action="gone-keep"
+                    onClick={() => act(() => dispatchApi.zonesGone(s.id, "keep").then(() => toast(t("gpsc_gone_kept_ok"), "success")))}>{t("gpsc_gone_keep")}</Button>}
+                </Stack>
+              </Alert>}
             </TableCell>
             {/* Amallar: tez-tez kerakli tugmalar ko'rinadi, qolganlari «⋮» menyusida — jadval kengligiga sig'adi */}
             <TableCell align="right" sx={{ width: 230 }}>

@@ -32,7 +32,7 @@ export const SITUATION_KINDS = ["account_locked", "act_suspect", "request_failed
   "user_deactivated", "user_activated", "password_reset", "district_deactivated", "district_activated", "vehicle_deactivated",
   "vehicle_activated", "settings_changed", "contract_template_changed", "staff_pending", "staff_approved", "staff_rejected", "staff_updated", "access_changed",
   "vehicle_created", "vehicle_updated", "customer_created", "customer_updated", "district_radius_changed", "request_overdue", "order_locked", "order_reprint",
-  "request_reassigned", "contract_deleted", "location_mismatch", "location_changed", "mfa_enabled", "mfa_reset", "mfa_backup_used", "gps_token_dead", "gps_token_down", "didox_account_changed", "didox_down", "didox_ok",
+  "request_reassigned", "contract_deleted", "location_mismatch", "location_changed", "mfa_enabled", "mfa_reset", "mfa_backup_used", "gps_token_dead", "gps_token_down", "gps_zones_gone", "didox_account_changed", "didox_down", "didox_ok",
   "gps_no_entry", "gps_day_summary", "schedule_changed", "head_staff", "head_function", "head_cleanup", "vehicle_repair", "vehicle_transfer", "hashar", "smartgps_zone", "schedule_missed", "server_error", "data_error"] as const;
 
 const LEVEL_ICON = {

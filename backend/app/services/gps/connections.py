@@ -70,6 +70,8 @@ async def overview(db: AsyncSession) -> dict:
                                           .group_by(GpsObject.source_id, GpsObject.kind))).all():
         objs.setdefault(sid, {})[kind] = n
     districts = {d.id: d.name for d in (await db.execute(select(District))).scalars()}
+    from app.services.gps import zones_gone
+    held = await zones_gone.held_counts(db)
     out = []
     for s in (await db.execute(select(GpsSource).order_by(GpsSource.id))).scalars():
         last = (await db.execute(select(GpsSyncLog).where(GpsSyncLog.source_id == s.id).order_by(GpsSyncLog.id.desc()).limit(1))).scalar_one_or_none()
@@ -84,7 +86,7 @@ async def overview(db: AsyncSession) -> dict:
                     "groups": groups.get(s.id, 0), "vehicles_linked": links.get(s.id, 0),
                     "templates": objects.templates_of(s), "poligon": poligon_of(s), "seen_templates": objects.settings_of(s).get("seen_templates") or [],
                     "objects": {"msp": objs.get(s.id, {}).get("msp", 0), "kon": objs.get(s.id, {}).get("kon", 0)},
-                    "write": _write_info(s),
+                    "write": _write_info(s), "zones_gone": zones_gone.status(s, held.get(s.id, 0)),
                     "last_stats": json.loads(last.stats) if last and last.stats else None})
     alive = bool(seen and utcnow() - seen < timedelta(seconds=WORKER_ALIVE_S))
     from app.services import business_types as bt

@@ -901,11 +901,14 @@ class Geozone(Base):
     color: Mapped[str | None] = mapped_column(String(9))
     hash: Mapped[str] = mapped_column(String(64))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
+    # SmartGPS'da yo'qolgan, lekin ommaviy o'chirish himoyasi bilan admin tasdig'igacha faol qoldirilgan (services/gps/zones_gone.py)
+    gone_at: Mapped[datetime | None] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class MahallaGeozone(Base):
-    """Mahalla ↔ geozona: role="stick" (tayoqcha) yoki "boundary" (chegara). Bitta tayoqcha bir nechta mahallada bo'lishi mumkin."""
+    """Mahalla ↔ geozona: role="stick" (tayoqcha) yoki "boundary" (chegara). Bitta tayoqcha bir nechta mahallada bo'lishi mumkin.
+    Geozona SmartGPS'da yo'qolsa bog'lanish o'chirilmaydi (geozona faolsiz — hisoblarda qatnashmaydi; qaytsa bog'lanish tiklanadi)."""
     __tablename__ = "mahalla_geozones"
     mahalla_id: Mapped[int] = mapped_column(ForeignKey("mahallas.id", ondelete="CASCADE"), primary_key=True)
     geozone_id: Mapped[int] = mapped_column(ForeignKey("geozones.id", ondelete="CASCADE"), primary_key=True, index=True)

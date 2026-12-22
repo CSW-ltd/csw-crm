@@ -701,6 +701,7 @@ export const dispatchApi = {
   sync: (id: number) => api.post(`/dispatch/sources/${id}/sync`).then((r) => r.data),
   /** «Sinov yozuvi»: worker sinov geozonasini yaratib darhol o'chiradi */
   writeTest: (id: number) => api.post(`/dispatch/sources/${id}/write-test`).then((r) => r.data),
+  zonesGone: (id: number, action: "confirm" | "keep") => api.post(`/dispatch/sources/${id}/zones-gone`, { action }).then((r) => r.data),
   log: (id: number) => api.get<GpsSyncLogRow[]>(`/dispatch/sources/${id}/log`).then((r) => r.data),
 };
 

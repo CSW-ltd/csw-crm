@@ -10,7 +10,7 @@ from app.api.deps import DB, require_perm
 from app.core.errors import invalid
 from app.gps import tokens
 from app.models import User
-from app.services.gps import archive_view, connections, cov_settings, importer
+from app.services.gps import archive_view, connections, cov_settings, importer, zones_gone
 
 router = APIRouter(prefix="/dispatch", tags=["dispatch"])
 Import = Depends(require_perm("dispatch.import"))
@@ -194,6 +194,16 @@ async def write_test(source_id: int, user: User = Connect, db: AsyncSession = DB
 async def request_sync(source_id: int, user: User = Connect, db: AsyncSession = DB) -> dict:
     await connections.request_sync(db, source_id)
     return {"ok": True}
+
+
+class ZonesGoneIn(BaseModel):
+    action: str = Field(max_length=10)  # confirm | keep
+
+
+@router.post("/sources/{source_id}/zones-gone")
+async def zones_gone_resolve(source_id: int, body: ZonesGoneIn, user: User = Connect, db: AsyncSession = DB) -> dict:
+    """Ommaviy o'chirish himoyasi: SmartGPS'da yo'qolgan geozonalar — «Tasdiqlash» (CRM'da ham faolsizlanadi) yoki «Saqlab turish»."""
+    return await zones_gone.resolve(db, user, source_id, body.action)
 
 
 @router.get("/sources/{source_id}/zones")
