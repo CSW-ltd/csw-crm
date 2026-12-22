@@ -929,6 +929,10 @@ class GeozoneFolder(Base):
     district_id: Mapped[int | None] = mapped_column(ForeignKey("districts.id"), index=True)
     geozone_group_id: Mapped[int | None] = mapped_column(ForeignKey("geozone_groups.id"), unique=True)
     auto: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    # G1b-1: tugunning o'z chizmasi (respublika / viloyat / tuman chegarasi yoki «papkaga aylantirilgan» geozona) — bitta geozona
+    # faqat bitta tugunda; mahalla_id — mahalla avto papkasi (chizma — chegara, tayoqchalar — avto tarkib, sinxrondan)
+    geozone_id: Mapped[int | None] = mapped_column(ForeignKey("geozones.id", ondelete="SET NULL"), unique=True)
+    mahalla_id: Mapped[int | None] = mapped_column(ForeignKey("mahallas.id", ondelete="SET NULL"), unique=True)
     sort: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -941,6 +945,8 @@ class GeozoneFolderItem(Base):
     folder_id: Mapped[int] = mapped_column(ForeignKey("geozone_folders.id", ondelete="CASCADE"), primary_key=True)
     geozone_id: Mapped[int] = mapped_column(ForeignKey("geozones.id", ondelete="CASCADE"), primary_key=True, index=True)
     added_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # sinxron qo'ygan a'zolik (mahalla tayoqchalari) — qo'lda olinmaydi
+    auto: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

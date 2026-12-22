@@ -5,20 +5,23 @@ import ChevronIcon from "@mui/icons-material/ChevronRight";
 import FolderIcon from "@mui/icons-material/FolderOutlined";
 import MoreIcon from "@mui/icons-material/MoreVert";
 import CloseIcon from "@mui/icons-material/Close";
+import ShapeIcon from "@mui/icons-material/PentagonOutlined";
 import { geozonesApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { GZ_COLOR } from "@/components/GeozoneMap";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { GzHit, GzLayer, GzNode, GzShape, GzTree, GzZoneCard } from "@/types";
+import type { GzHit, GzLayer, GzNode, GzPlacement, GzShape, GzTree, GzZoneCard } from "@/types";
 
 const GeozoneMap = lazy(() => import("@/components/GeozoneMap"));
 const LAYERS: GzLayer[] = ["boundary", "stick", "msp", "kon", "contract", "poligon", "other"];
 const fmt = (n: number) => n.toLocaleString("ru-RU");
 const U = (did: number) => -did;  // «Guruhsiz» virtual tugun id'si (manfiy — tuman id)
 type Dlg = { kind: "create" | "rename"; node: GzNode; name: string } | { kind: "move"; node: GzNode; to: number | "" }
-  | { kind: "delete"; node: GzNode; note: string } | { kind: "add"; zone: GzZoneCard; to: number | "" };
+  | { kind: "delete"; node: GzNode; note: string } | { kind: "add"; zone: GzZoneCard; to: number | "" }
+  | { kind: "node"; zone: GzZoneCard; to: number | "" } | { kind: "shape"; node: GzNode; q: string; hits: GzHit[] | null }
+  | { kind: "place"; data: GzPlacement | null; off: Set<number> };
 
 /**
  * Dispatch «Geozonalar» (G1a, 2026-12-22): chapda cheksiz guruh daraxti (Respublika › Viloyat › Tuman › …; SmartGPS guruhlari —
@@ -107,6 +110,22 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
     return () => clearTimeout(h);
   }, [q, districtId, fail]);
 
+  const openFolder = (id: number) => {
+    setOpen((o) => { const x = new Set(o); for (let p = byId.get(id)?.parent_id ?? null; p != null; p = byId.get(p)?.parent_id ?? null) x.add(p); return x; });
+    setSelFolder(id); setCard(null); setHits(null); setQ("");
+  };
+  const openPlace = () => {
+    if (districtId == null) return;
+    setDlg({ kind: "place", data: null, off: new Set() });
+    geozonesApi.placement(districtId).then((data) => setDlg((d) => (d?.kind === "place" ? { ...d, data } : d))).catch(fail);
+  };
+  useEffect(() => {  // chizma tanlash dialogida qidiruv
+    if (dlg?.kind !== "shape" || dlg.q.trim().length < 2) return;
+    const q2 = dlg.q.trim();
+    const h = setTimeout(() => geozonesApi.search(q2, dlg.node.district_id ?? undefined)
+      .then((hits) => setDlg((d) => (d?.kind === "shape" && d.q.trim() === q2 ? { ...d, hits } : d))).catch(fail), 250);
+    return () => clearTimeout(h);
+  }, [dlg, fail]);
   const toggleShown = (id: number) => setShown((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const run = async (fn: () => Promise<unknown>, ok: MessageKey) => {
     try { await fn(); toast(t(ok), "success"); setDlg(null); await load(); if (card) pickZone(card.id, false); } catch (e) { fail(e); }
@@ -125,15 +144,17 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
           <ChevronIcon fontSize="small" sx={{ transform: isOpen ? "rotate(90deg)" : "none", transition: "transform .15s" }} />
         </IconButton>
         <Checkbox size="small" sx={{ p: 0.25 }} checked={shown.has(n.id)} onChange={() => toggleShown(n.id)} inputProps={{ "aria-label": t("gz_show") }} />
-        <FolderIcon fontSize="small" sx={{ color: n.auto ? "success.main" : "warning.main" }} />
+        <FolderIcon fontSize="small" sx={{ color: n.kind === "sgroup" ? "success.main" : n.kind === "mahalla" ? "info.main" : "warning.main" }} />
         <Box component="button" onClick={() => { setSelFolder(n.id); setCard(null); }} sx={{ flex: 1, minWidth: 0, textAlign: "left", border: 0, bgcolor: "transparent",
           font: "inherit", fontSize: 13.5, fontWeight: 600, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "text.primary" }}>
           {n.name}</Box>
-        {n.auto && <Tooltip title={t("gz_auto_hint")}><Chip size="small" label="SmartGPS" color="success" variant="outlined" sx={{ height: 20 }} /></Tooltip>}
+        {n.geozone_id != null && <Tooltip title={t("gz_has_shape")}><ShapeIcon sx={{ fontSize: 16, color: "primary.main" }} data-gz-shape={n.name} /></Tooltip>}
+        {n.kind === "sgroup" && <Tooltip title={t("gz_auto_hint")}><Chip size="small" label="SmartGPS" color="success" variant="outlined" sx={{ height: 20 }} /></Tooltip>}
+        {n.kind === "mahalla" && <Tooltip title={t("gz_mahalla_hint")}><Chip size="small" label={t("gz_mfy")} color="info" variant="outlined" sx={{ height: 20 }} /></Tooltip>}
         {n.gone > 0 && <Tooltip title={t("gz_gone_hint")}><Chip size="small" label={t("gz_gone_n", { n: n.gone })} color="warning" sx={{ height: 20 }} /></Tooltip>}
         <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
           {n.level === "group" ? `${fmt(n.own)} / ${fmt(n.total)}` : fmt(n.total)}</Typography>
-        {canGroups && (n.can_add || n.can_move) && <IconButton size="small" sx={{ p: 0.25 }} aria-label={t("more")} data-gz-menu={n.name}
+        {canGroups && (n.can_add || n.can_move || n.can_shape) && <IconButton size="small" sx={{ p: 0.25 }} aria-label={t("more")} data-gz-menu={n.name}
           onClick={(e) => setMenu({ el: e.currentTarget, node: n })}><MoreIcon fontSize="small" /></IconButton>}
       </Stack>);
       if (isOpen) {
@@ -165,6 +186,8 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
           <Typography variant="body2" color="text.secondary">
             {district ? t("gz_sub", { d: district.name, n: fmt(district.total) }) : t("gz_sub_all", { n: fmt(tree?.zones ?? 0) })}</Typography>
         </Box>
+        {canGroups && districtId != null && <Tooltip title={t("gz_place_hint")}><Button variant="outlined" onClick={openPlace} data-action="gz-place">
+          {t("gz_place")}</Button></Tooltip>}
       </Stack>
       <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" data-gz-layers>
         {(["all", ...LAYERS] as const).map((l) => <Chip key={l} clickable onClick={() => setLayer(l)} variant={layer === l ? "filled" : "outlined"}
@@ -206,6 +229,8 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
             </Stack>
             {card && <Stack spacing={1} sx={{ mt: 1 }}>
               {card.gone_at && <Alert severity="warning" sx={{ py: 0 }}>{t("gz_card_gone")}</Alert>}
+              {card.node && <Alert severity="info" sx={{ py: 0 }} action={<Button size="small" onClick={() => openFolder(card.node!.id)} data-action="gz-open-node">
+                {t("gz_open_folder")}</Button>}>{t("gz_is_node", { f: card.node.name })}</Alert>}
               <Box sx={{ display: "grid", gridTemplateColumns: "120px 1fr", gap: "4px 10px", fontSize: 13 }}>
                 <Typography variant="body2" color="text.secondary">{t("gz_kind")}</Typography><Typography variant="body2">{card.kind_uz} · {t(`gz_layer_${card.layer}` as MessageKey)}</Typography>
                 {card.area_m2 != null && <><Typography variant="body2" color="text.secondary">{t("gz_area")}</Typography>
@@ -223,12 +248,18 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
               <Typography variant="body2" fontWeight={600}>{t("gz_groups_of", { n: card.folders.length })}</Typography>
               {card.folders.map((f) => { const node = byId.get(f.id); return <Stack key={f.id} direction="row" alignItems="center" spacing={0.5}>
                 <Typography variant="body2" sx={{ flex: 1 }}>{f.path.slice(2).join(" › ")}</Typography>
-                {canGroups && node && !node.auto && node.can_add && <Tooltip title={t("gz_remove_from")}><IconButton size="small" data-gz-unfile={f.id}
+                {canGroups && node && node.can_items && !f.locked && <Tooltip title={t("gz_remove_from")}><IconButton size="small" data-gz-unfile={f.id}
                   onClick={() => run(() => geozonesApi.setItems(f.id, [], [card.id]), "gz_removed")}><CloseIcon fontSize="small" /></IconButton></Tooltip>}
               </Stack>; })}
               {!card.folders.length && <Typography variant="body2" color="text.secondary">{t("gz_ungrouped")}</Typography>}
-              {canGroups && <Button size="small" variant="outlined" sx={{ alignSelf: "flex-start" }} data-action="gz-add"
-                onClick={() => setDlg({ kind: "add", zone: card, to: "" })}>{t("gz_add_to")}</Button>}
+              {canGroups && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                <Button size="small" variant="outlined" data-action="gz-add" onClick={() => setDlg({ kind: "add", zone: card, to: "" })}>{t("gz_add_to")}</Button>
+                {!card.node && <Tooltip title={t("gz_make_node_hint")}><Button size="small" variant="outlined" data-action="gz-make-node" onClick={() => {
+                  const first = card.folders.map((f) => byId.get(f.id)).find((n) => n && n.can_add && n.kind !== "sgroup");
+                  const dn = tree?.nodes.find((n) => n.level === "district" && n.district_id === card.district_id);
+                  setDlg({ kind: "node", zone: card, to: first?.id ?? dn?.id ?? "" });
+                }}>{t("gz_make_node")}</Button></Tooltip>}
+              </Stack>}
               <Typography variant="caption" color="text.secondary">{t("gz_edit_later")}</Typography>
             </Stack>}
             {folder && <Stack spacing={1} sx={{ mt: 1 }}>
@@ -237,10 +268,18 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
                 <Typography variant="body2" color="text.secondary">{t("gz_own")}</Typography><Typography variant="body2">{fmt(folder.own)}</Typography>
                 <Typography variant="body2" color="text.secondary">{t("gz_total")}</Typography><Typography variant="body2">{fmt(folder.total)}</Typography>
               </Box>
-              {folder.auto && <Alert severity="info" sx={{ py: 0 }}>{t("gz_auto_hint")}</Alert>}
+              {folder.kind === "sgroup" && <Alert severity="info" sx={{ py: 0 }}>{t("gz_auto_hint")}</Alert>}
+              {folder.kind === "mahalla" && <Alert severity="info" sx={{ py: 0 }}>{t("gz_mahalla_hint")}</Alert>}
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <ShapeIcon fontSize="small" color={folder.geozone_id ? "primary" : "disabled"} />
+                <Typography variant="body2" sx={{ flex: 1 }}>{folder.geozone_id ? t("gz_shape_has") : t("gz_shape_none")}</Typography>
+                {folder.geozone_id != null && <Button size="small" onClick={() => pickZone(folder.geozone_id!, true)} data-action="gz-shape-open">{t("gz_shape_open")}</Button>}
+              </Stack>
               <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                 <Button size="small" variant="contained" disableElevation onClick={() => setShown(new Set([folder.id]))}>{t("gz_only_this")}</Button>
                 {canGroups && folder.can_add && <Button size="small" variant="outlined" onClick={() => setDlg({ kind: "create", node: folder, name: "" })}>{t("gz_new_sub")}</Button>}
+                {canGroups && folder.can_shape && <Button size="small" variant="outlined" data-action="gz-shape"
+                  onClick={() => setDlg({ kind: "shape", node: folder, q: "", hits: null })}>{t("gz_shape_set")}</Button>}
               </Stack>
             </Stack>}
           </Paper>}
@@ -251,12 +290,13 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
         {menu && [
           menu.node.can_add && <MenuItem key="c" data-gz-act="create" onClick={() => { setDlg({ kind: "create", node: menu.node, name: "" }); setMenu(null); }}>{t("gz_new_sub")}</MenuItem>,
           menu.node.can_edit && <MenuItem key="r" data-gz-act="rename" onClick={() => { setDlg({ kind: "rename", node: menu.node, name: menu.node.name }); setMenu(null); }}>{t("gz_rename")}</MenuItem>,
+          menu.node.can_shape && <MenuItem key="s" data-gz-act="shape" onClick={() => { setDlg({ kind: "shape", node: menu.node, q: "", hits: null }); setMenu(null); }}>{t("gz_shape_set")}</MenuItem>,
           menu.node.can_move && <MenuItem key="m" data-gz-act="move" onClick={() => { setDlg({ kind: "move", node: menu.node, to: "" }); setMenu(null); }}>{t("gz_move")}</MenuItem>,
           menu.node.can_edit && <MenuItem key="d" data-gz-act="delete" sx={{ color: "error.main" }} onClick={() => { setDlg({ kind: "delete", node: menu.node, note: "" }); setMenu(null); }}>{t("gz_delete")}</MenuItem>,
         ].filter(Boolean)}
       </Menu>
 
-      <Dialog open={!!dlg} onClose={() => setDlg(null)} fullWidth maxWidth="sm">
+      <Dialog open={!!dlg} onClose={() => setDlg(null)} fullWidth maxWidth={dlg?.kind === "place" ? "md" : "sm"}>
         {dlg && (dlg.kind === "create" || dlg.kind === "rename") && <>
           <DialogTitle>{dlg.kind === "create" ? t("gz_new_sub_in", { f: dlg.node.name }) : t("gz_rename")}</DialogTitle>
           <DialogContent><TextField autoFocus fullWidth label={t("gz_name")} sx={{ mt: 1 }} value={dlg.name} inputProps={{ maxLength: 200 }}
@@ -286,8 +326,8 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
             <Button color="error" variant="contained" disabled={dlg.note.trim().length < (tree?.note_min ?? 15)} data-action="gz-delete"
               onClick={() => run(() => geozonesApi.deleteFolder(dlg.node.id, dlg.note), "gz_deleted")}>{t("gz_delete")}</Button></DialogActions>
         </>}
-        {dlg?.kind === "add" && (() => { const have = new Set(dlg.zone.folders.map((f) => f.id)); const opts = targets((n) => !n.auto && n.can_add
-          && (n.level === "group" || n.level === "district") && n.district_id === dlg.zone.district_id && !have.has(n.id)); return <>
+        {dlg?.kind === "add" && (() => { const have = new Set(dlg.zone.folders.map((f) => f.id)); const opts = targets((n) => n.can_items
+          && (n.level === "group" || n.level === "district") && n.district_id === dlg.zone.district_id && !have.has(n.id) && n.geozone_id !== dlg.zone.id); return <>
           <DialogTitle>{t("gz_add_title", { z: dlg.zone.name ?? "" })}</DialogTitle>
           <DialogContent><TextField select fullWidth sx={{ mt: 1 }} label={t("gz_add_to")} value={dlg.to} id="gz-add-to"
             onChange={(e) => setDlg({ ...dlg, to: Number(e.target.value) })}>
@@ -296,6 +336,65 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
           <DialogActions><Button onClick={() => setDlg(null)}>{t("cancel")}</Button>
             <Button variant="contained" disabled={dlg.to === ""} data-action="gz-save" onClick={() => run(() => geozonesApi.setItems(Number(dlg.to), [dlg.zone.id], []),
               "gz_added")}>{t("gz_add")}</Button></DialogActions></>; })()}
+        {dlg?.kind === "node" && (() => { const opts = targets((n) => n.can_add && n.district_id === dlg.zone.district_id
+          && (n.level === "group" || n.level === "district")); return <>
+          <DialogTitle>{t("gz_make_node_title", { z: dlg.zone.name ?? "" })}</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("gz_make_node_hint")}</Typography>
+            <TextField select fullWidth label={t("gz_move_to")} value={dlg.to} id="gz-node-to" onChange={(e) => setDlg({ ...dlg, to: Number(e.target.value) })}>
+              {opts.map((o) => <MenuItem key={o.id} value={o.id}>{o.label}</MenuItem>)}</TextField></DialogContent>
+          <DialogActions><Button onClick={() => setDlg(null)}>{t("cancel")}</Button>
+            <Button variant="contained" disabled={dlg.to === ""} data-action="gz-save" onClick={async () => {
+              try { const r = await geozonesApi.makeNode(dlg.zone.id, Number(dlg.to)); toast(t("gz_node_made"), "success"); setDlg(null); await load(); openFolder(r.id); }
+              catch (e) { fail(e); }
+            }}>{t("gz_make_node")}</Button></DialogActions></>; })()}
+        {dlg?.kind === "shape" && <>
+          <DialogTitle>{t("gz_shape_title", { f: dlg.node.name })}</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{t("gz_shape_hint")}</Typography>
+            <TextField autoFocus fullWidth size="small" label={t("gz_search")} value={dlg.q} id="gz-shape-q" onChange={(e) => setDlg({ ...dlg, q: e.target.value, hits: null })} />
+            <Box sx={{ mt: 1, maxHeight: 320, overflow: "auto" }}>
+              {(dlg.hits ?? []).filter((h) => h.kind !== "line").map((h) => <Box key={h.id} component="button" data-gz-shape-hit={h.name}
+                onClick={() => run(() => geozonesApi.setShape(dlg.node.id, h.id), "gz_saved")}
+                sx={{ display: "block", width: "100%", textAlign: "left", border: 0, bgcolor: "transparent", px: 1, py: 0.75, font: "inherit", cursor: "pointer",
+                  borderRadius: 1, "&:hover": { bgcolor: "action.hover" } }}>
+                <Typography variant="body2" fontWeight={600}>{h.name ?? `#${h.id}`}</Typography>
+                <Typography variant="caption" color="text.secondary">{h.folders.map((f) => f.path.slice(-2).join(" › ")).join(" · ") || t("gz_ungrouped")}</Typography>
+              </Box>)}
+              {dlg.hits && !dlg.hits.length && <Typography color="text.secondary" sx={{ p: 1 }}>{t("gz_nothing")}</Typography>}
+            </Box>
+          </DialogContent>
+          <DialogActions>
+            {dlg.node.geozone_id != null && <Button color="error" sx={{ mr: "auto" }} data-action="gz-shape-clear"
+              onClick={() => run(() => geozonesApi.setShape(dlg.node.id, null), "gz_saved")}>{t("gz_shape_clear")}</Button>}
+            <Button onClick={() => setDlg(null)}>{t("cancel")}</Button></DialogActions>
+        </>}
+        {dlg?.kind === "place" && (() => { const items = dlg.data?.items ?? []; const n = items.filter((i) => !dlg.off.has(i.zone_id)).length; return <>
+          <DialogTitle>{t("gz_place_title")}</DialogTitle>
+          <DialogContent>
+            {!dlg.data ? <Box sx={{ p: 3, textAlign: "center" }}><CircularProgress /></Box> : <>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{t("gz_place_sum", { c: dlg.data.candidates, m: items.length, u: dlg.data.unplaced })}</Typography>
+              {items.length > 0 && <Stack direction="row" alignItems="center" sx={{ borderBottom: 1, borderColor: "divider", pb: 0.5 }}>
+                <Checkbox size="small" checked={!dlg.off.size} indeterminate={dlg.off.size > 0 && dlg.off.size < items.length}
+                  onChange={() => setDlg({ ...dlg, off: dlg.off.size ? new Set() : new Set(items.map((i) => i.zone_id)) })} inputProps={{ "aria-label": t("gz_place_all") }} />
+                <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{t("gz_place_col_zone")}</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{t("gz_place_col_to")}</Typography>
+              </Stack>}
+              <Box sx={{ maxHeight: 420, overflow: "auto" }}>
+                {items.map((i) => <Stack key={i.zone_id} direction="row" alignItems="center" data-gz-place={i.name} sx={{ minHeight: 34 }}>
+                  <Checkbox size="small" checked={!dlg.off.has(i.zone_id)} onChange={() => { const off = new Set(dlg.off); if (off.has(i.zone_id)) off.delete(i.zone_id); else off.add(i.zone_id); setDlg({ ...dlg, off }); }} />
+                  <Stack direction="row" alignItems="center" spacing={0.75} sx={{ flex: 1, minWidth: 0 }}>
+                    <Box component="span" sx={{ width: 10, height: 10, borderRadius: "3px", bgcolor: GZ_COLOR[i.layer], flexShrink: 0 }} />
+                    <Typography variant="body2" noWrap>{i.name ?? `#${i.zone_id}`}</Typography>
+                  </Stack>
+                  <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }} noWrap title={i.path.join(" › ")}>→ {i.path.join(" › ")}</Typography>
+                </Stack>)}
+              </Box>
+            </>}
+          </DialogContent>
+          <DialogActions><Button onClick={() => setDlg(null)}>{t("cancel")}</Button>
+            <Button variant="contained" disabled={!n} data-action="gz-place-apply" onClick={() => run(() => geozonesApi.place(items.filter((i) => !dlg.off.has(i.zone_id))
+              .map((i) => ({ zone_id: i.zone_id, folder_id: i.folder_id }))), "gz_placed")}>{t("gz_place_apply", { n })}</Button></DialogActions></>; })()}
       </Dialog>
     </Stack>
   );

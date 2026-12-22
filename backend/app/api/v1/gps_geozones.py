@@ -78,6 +78,47 @@ async def folder_items(folder_id: int, body: ItemsIn, user: User = Gps, db: Asyn
     return await zone_tree.set_items(db, user, folder_id, body.add, body.remove)
 
 
+class NodeIn(BaseModel):
+    geozone_id: int
+    parent_id: int
+
+
+class ShapeIn(BaseModel):
+    geozone_id: int | None = None
+
+
+class PlaceItem(BaseModel):
+    zone_id: int
+    folder_id: int
+
+
+class PlaceIn(BaseModel):
+    items: list[PlaceItem] = Field(max_length=5000)
+
+
+@router.post("/nodes")
+async def make_node(body: NodeIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """G1b-1: «Papkaga aylantirish» — geozona tugunga aylanadi, ichiga boshqa geozonalar qo'yiladi."""
+    return await zone_tree.make_node(db, user, body.geozone_id, body.parent_id)
+
+
+@router.put("/folders/{folder_id}/shape")
+async def folder_shape(folder_id: int, body: ShapeIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Tugunning o'z chizmasi — mavjud geozona (respublika / viloyat / tuman chegarasi …); null — olib tashlash."""
+    return await zone_tree.set_shape(db, user, folder_id, body.geozone_id)
+
+
+@router.get("/placement")
+async def placement(district_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """«Joylashtirish» takliflari: tasniflanmagan geozona → uni o'z ichiga oladigan eng chuqur chizmali tugun."""
+    return await zone_tree.placement(db, user, district_id)
+
+
+@router.post("/placement")
+async def place(body: PlaceIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_tree.place(db, user, [(i.zone_id, i.folder_id) for i in body.items])
+
+
 @router.get("/{geozone_id}")
 async def zone(geozone_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
     return await zone_tree.zone(db, user, geozone_id)

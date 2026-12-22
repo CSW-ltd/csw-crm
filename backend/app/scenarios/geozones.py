@@ -2,8 +2,9 @@
 
 gps-mock ulanishli tumanda: Respublika › Viloyat › Tuman (avtomatik), SmartGPS guruhlari avto papka bo'lib (jumladan
 «[TEST] YURIDIKLAR»), va qo'lda tuzilgan 7 bo'g'inli `[TEST]` zanjir: Tuman › [TEST] Yuridiklar › [TEST] Bozorlar ›
-[TEST] Markaziy bozor › [TEST] Qator A. «[TEST] Bog'bon Savdo» ikki guruhda (bir nechta guruh), «[TEST] Katta Bozor» (320 nuqta)
-— Qator A'da. Qayta ishga tushsa tegmaydi; `--reset` — faqat shu tumandagi qo'lda yaratilgan `[TEST]` guruhlarni qayta tuzadi.
+[TEST] Markaziy bozor › [TEST] Qator A. «[TEST] Bog'bon Savdo» ikki guruhda (bir nechta guruh). G1b-1: «[TEST] Markaziy bozor»
+guruhining o'z chizmasi — «[TEST] Katta Bozor» (320 nuqtali poligon); mahallalar (Test MFY-…) — avto papkalar (chegara — chizma,
+tayoqchalar ichida); «Joylashtirish» — Test МСП / konteynerlar «Test MFY-1» ichiga taklif qilinadi. Qayta ishga tushsa tegmaydi; `--reset` — faqat shu tumandagi qo'lda yaratilgan `[TEST]` guruhlarni qayta tuzadi.
 FAQAT SUN'IY MA'LUMOT."""
 from __future__ import annotations
 
@@ -14,7 +15,8 @@ from app.scenarios.zone_pick import _mock_source
 
 TITLE = "Geozonalar sahifasi: cheksiz guruh daraxti"
 CHAIN = ["[TEST] Yuridiklar", "[TEST] Bozorlar", "[TEST] Markaziy bozor", "[TEST] Qator A"]
-ITEMS = {"[TEST] Yuridiklar": [201, 208], "[TEST] Qator A": [201, 206]}
+ITEMS = {"[TEST] Yuridiklar": [201, 208], "[TEST] Qator A": [201, 202]}
+SHAPE = ("[TEST] Markaziy bozor", 206)
 
 
 async def apply(db, reset: bool = False, *, transport=None) -> list[str]:
@@ -53,11 +55,14 @@ async def apply(db, reset: bool = False, *, transport=None) -> list[str]:
             if e in zones:
                 db.add(GeozoneFolderItem(folder_id=made[name], geozone_id=zones[e]))
                 n += 1
+    if SHAPE[1] in zones and (await db.execute(select(GeozoneFolder).where(GeozoneFolder.geozone_id == zones[SHAPE[1]]))).scalar_one_or_none() is None:
+        (await db.get(GeozoneFolder, made[SHAPE[0]])).geozone_id = zones[SHAPE[1]]
     await db.commit()
     out = [f"  {len(CHAIN)} ta [TEST] guruh (tuman «{df.name}» ostida, 7 bo'g'in), {n} ta geozona biriktirildi"]
     if n < 4:
         out.append("  ! [TEST] geozonalari to'liq emas — avval `python -m app.scenarios zone_pick`")
     out += ["  kutiladi: dispatch › Geozonalar — O'zbekiston Respublikasi › viloyat › tuman › [TEST] Yuridiklar › … › [TEST] Qator A;",
             "  «[TEST] YURIDIKLAR» — SmartGPS avto papkasi (nomi / tarkibi o'zgarmaydi, ko'chiriladi);",
-            "  «[TEST] Bog'bon Savdo» kartasida ikki guruh yo'li; «[TEST] Katta Bozor» — 320 nuqtali poligon xaritada"]
+            "  «[TEST] Bog'bon Savdo» kartasida ikki guruh yo'li; «[TEST] Markaziy bozor» chizmasi — «[TEST] Katta Bozor» (320 nuqta);",
+            "  mahallalar «Test MFY-…» — chegarasi bilan papka; «Joylashtirish» — МСП / konteynerlar → «Test MFY-1»"]
     return out

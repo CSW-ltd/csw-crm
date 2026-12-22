@@ -60,8 +60,10 @@ async def test_tree_auto_and_groups(world, client_factory, sessionmaker):
     assert dist["total"] == 23 and t["zones"] == 23
     test = _by(nodes, "[TEST] YURIDIKLAR")
     assert test["auto"] and test["parent_id"] == dist["id"] and test["own"] == 8 and not test["can_edit"] and test["can_move"]
-    # 15 ta asosiy geozonadan guruhsizlari: 1–15 dan guruhlarda bo'lmaganlari (3 — MFY-1 chegarasi)
-    assert dist["ungrouped"] == 23 - len({4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 2} | set(mock_server.scenario_zones(CENTER)))
+    # hammasi guruhda: SmartGPS guruhlari + mahalla papkalari (chegara — chizma, tayoqchalar — avto tarkib)
+    assert dist["ungrouped"] == 0
+    m1 = _by(nodes, "Test MFY-1")
+    assert (m1["kind"], m1["shape_kind"], m1["own"], m1["can_edit"], m1["can_shape"]) == ("mahalla", "polygon", 2, False, False)
     assert not root["can_add"] and not reg["can_add"] and dist["can_add"]  # respublika / viloyat — faqat rahbar / admin
     assert (await gps.post(f"{API}/folders", json={"parent_id": reg["id"], "name": "Viloyat guruhi"})).status_code == 403
     assert (await admin.post(f"{API}/folders", json={"parent_id": reg["id"], "name": "Viloyat guruhi"})).status_code == 200
@@ -154,10 +156,73 @@ async def test_scenario_geozones(world, client_factory, sessionmaker):
     gps = await client_factory("gps")
     nodes = (await gps.get(f"{API}/tree")).json()["nodes"]
     qa, y = _by(nodes, "[TEST] Qator A"), _by(nodes, "[TEST] Yuridiklar")
-    assert qa["own"] == 2 and y["total"] == 3
+    assert qa["own"] == 2 and y["total"] == 4  # 201, 208, 202 + «Markaziy bozor» chizmasi (206)
+    assert _by(nodes, "[TEST] Markaziy bozor")["shape_kind"] == "polygon"
     async with sessionmaker() as db:
         assert "allaqachon" in (await sc.apply(db))[0]
         out = await sc.apply(db, reset=True)
     assert "4 ta [TEST] guruh" in out[0]
     nodes = (await gps.get(f"{API}/tree")).json()["nodes"]
     assert len([n for n in nodes if n["name"] == "[TEST] Qator A"]) == 1
+
+
+async def test_nodes_shapes_placement(world, client_factory, sessionmaker):
+    """G1b-1: tugun chizmasi, papkaga aylantirish, mahalla avto papkasi, «Joylashtirish»."""
+    admin, sid = await _setup(world, client_factory, sessionmaker)
+    gps = await client_factory("gps")
+    did = world["districts"]["a"]
+    nodes = (await gps.get(f"{API}/tree")).json()["nodes"]
+    root, reg, dist, m1 = (_by(nodes, n) for n in ("O'zbekiston Respublikasi", "Andijon viloyati", "Asaka tumani", "Test MFY-1"))
+    g3, g4, g5, g1, g206, g201 = [await _gid(sessionmaker, sid, e) for e in (3, 4, 5, 1, 206, 201)]
+
+    # mahalla papkasi: tayoqchani olib bo'lmaydi, qo'lda qo'shilgani — erkin; nomi / chizmasi qulf
+    r = await gps.put(f"{API}/folders/{m1['id']}/items", json={"remove": [g1]})
+    assert r.json()["error"]["code"] == "folder_item_auto"
+    assert (await gps.put(f"{API}/folders/{m1['id']}/shape", json={"geozone_id": g206})).json()["error"]["code"] == "folder_auto"
+    assert (await gps.put(f"{API}/folders/{m1['id']}/items", json={"add": [g4]})).json()["added"] == 1
+    assert (await gps.put(f"{API}/folders/{m1['id']}/items", json={"remove": [g4]})).json()["removed"] == 1
+
+    # respublika / viloyat chizmasi — faqat rahbar / admin; tuman chizmasi — tuman xodimi ham; bitta geozona — bitta tugun
+    assert (await gps.put(f"{API}/folders/{root['id']}/shape", json={"geozone_id": g206})).status_code == 403
+    assert (await gps.put(f"{API}/folders/{dist['id']}/shape", json={"geozone_id": g3})).json()["error"]["code"] == "folder_shape_taken"
+    assert (await admin.put(f"{API}/folders/{root['id']}/shape", json={"geozone_id": g206})).status_code == 200
+    assert (await admin.put(f"{API}/folders/{root['id']}/shape", json={"geozone_id": None})).json()["geozone_id"] is None
+
+    # papkaga aylantirish: «[TEST] Katta Bozor» → tugun, ichiga geozona; sanoq va xarita
+    r = await gps.post(f"{API}/nodes", json={"geozone_id": g206, "parent_id": dist["id"]})
+    assert r.status_code == 200, r.text
+    kb = r.json()["id"]
+    assert (await gps.post(f"{API}/nodes", json={"geozone_id": g206, "parent_id": dist["id"]})).json()["error"]["code"] == "folder_shape_taken"
+    assert (await gps.put(f"{API}/folders/{kb}/items", json={"add": [g201]})).json()["added"] == 1
+    assert (await gps.put(f"{API}/folders/{kb}/items", json={"add": [g206]})).json()["error"]["code"] == "folder_shape_self"
+    nodes = (await gps.get(f"{API}/tree")).json()["nodes"]
+    k = next(n for n in nodes if n["id"] == kb)
+    assert (k["name"], k["geozone_id"], k["shape_kind"], k["own"], k["can_edit"]) == ("[TEST] Katta Bozor", g206, "polygon", 1, True)
+    sh = (await gps.get(f"{API}/shapes", params={"folders": str(kb)})).json()["zones"]
+    assert {z["id"] for z in sh} == {g206, g201} and next(z for z in sh if z["id"] == g206)["node"] == kb
+    card = (await gps.get(f"{API}/{g206}")).json()
+    assert card["node"]["id"] == kb and card["node"]["path"][-1] == "[TEST] Katta Bozor"
+
+    # joylashtirish: МСП / konteynerlar → «Test MFY-1» (chegara ichida)
+    pl = (await gps.get(f"{API}/placement", params={"district_id": did})).json()
+    sug = {i["zone_id"]: i for i in pl["items"]}
+    assert sug[g4]["folder_id"] == m1["id"] and sug[g4]["path"] == ["Test MFY-1"] and g5 in sug
+    assert g201 not in sug and g206 not in sug  # tasniflangan / tugun
+    r = await gps.post(f"{API}/placement", json={"items": [{"zone_id": g4, "folder_id": m1["id"]}, {"zone_id": g5, "folder_id": m1["id"]}]})
+    assert r.json() == {"placed": 2, "folders": 1}
+    pl2 = (await gps.get(f"{API}/placement", params={"district_id": did})).json()
+    assert g4 not in {i["zone_id"] for i in pl2["items"]} and pl2["candidates"] == pl["candidates"] - 2
+    assert (await gps.post(f"{API}/placement", json={"items": [{"zone_id": g4, "folder_id": dist["id"]}]})).json()["error"]["code"] == "folder_level"
+
+    # tugun o'chirilsa — chizmasi oddiy geozona bo'lib ota guruhga (yo'qolmaydi)
+    r = await gps.post(f"{API}/folders/{kb}/delete", json={"note": "Katta bozor papkasi endi kerak emas"})
+    assert r.json() == {"moved_folders": 0, "moved_zones": 2}
+    card = (await gps.get(f"{API}/{g206}")).json()
+    assert card["node"] is None and any(f["path"][-1] == "Asaka tumani" for f in card["folders"])
+
+    # boshqa tuman xodimi — joylashtirish takliflari yo'q
+    async with sessionmaker() as db:
+        db.add(User(username="gps_c", password_hash=hash_password(PASSWORD), full_name="GPS C", role=Role.gps, district_id=world["districts"]["b"]))
+        await db.commit()
+    other = await client_factory("gps_c")
+    assert (await other.get(f"{API}/placement", params={"district_id": did})).status_code == 403

@@ -48,7 +48,7 @@ export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, 
         const on = z.id === selected;
         const color = on ? "#1f5fbf" : z.gone ? "#c2410c" : GZ_COLOR[z.layer];
         const opt = { color, weight: on ? 4 : z.layer === "stick" ? 5 : 2, opacity: 0.9, dashArray: z.gone ? "6 5" : undefined,
-          fillOpacity: on ? 0.3 : 0.12 };
+          fillOpacity: on ? 0.3 : z.node ? 0.04 : 0.12 };  // tugun chizmasi (papka) — ichidagilar ko'rinsin
         const tip = <Tooltip sticky>{z.name ?? `#${z.id}`}</Tooltip>;
         const ev = { click: () => onPick(z.id) };
         if (z.kind === "circle") return <Circle key={z.id} center={ll(z.coords as number[])} radius={z.radius ?? z.width ?? 10} pathOptions={opt} eventHandlers={ev}>{tip}</Circle>;

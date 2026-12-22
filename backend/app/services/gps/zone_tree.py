@@ -10,7 +10,12 @@
 - Bitta geozona bir nechta guruhda bo'la oladi; son — o'zida va ichidagilar bilan (takrorsiz). Hech bir guruhda bo'lmagan tuman
   geozonalari — tuman papkasida «Guruhsiz» (virtual).
 - Guruh o'chirilsa (izoh ≥15) ichidagi guruh va geozonalar ota guruhga o'tadi; geozonaning o'zi o'chmaydi.
-- SmartGPS'ga hech narsa yozilmaydi (geozona tahriri, tasdiq, «Tiklash» — G1b)."""
+- G1b-1: tugun = papka + ixtiyoriy o'z chizmasi (`geozone_id`): respublika / viloyat / tuman chegarasi mavjud SmartGPS geozonasidan
+  tanlanadi (`set_shape`), istalgan geozona «papkaga aylantiriladi» (`make_node`) — ichiga boshqa geozonalar qo'yiladi, cheksiz.
+  Har mahalla — tuman ostida avto papka (`mahalla_id`): nomi va chizmasi (chegara) sinxrondan, tayoqchalar — avto tarkib (`auto`
+  a'zolik, qo'lda olinmaydi), qo'lda qo'shilgan geozonalar (МСП, konteyner …) erkin. «Joylashtirish» (`placement` / `place`):
+  hali tasniflanmagan geozona markazini o'z ichiga oladigan eng chuqur chizmali tugun taklif qilinadi, xodim ommaviy tasdiqlaydi.
+- SmartGPS'ga hech narsa yozilmaydi (geozona tahriri, tasdiq, «Tiklash» — G1b-3/4)."""
 from __future__ import annotations
 
 import json
@@ -20,7 +25,7 @@ from collections import defaultdict
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import forbidden, invalid, not_found
+from app.core.errors import AppError, forbidden, invalid, not_found
 from app.models import (Customer, CustomerZone, District, Geozone, GeozoneFolder, GeozoneFolderItem, GeozoneGroup, GeozoneVersion,
                         GpsObject, GpsSource, Mahalla, MahallaGeozone, Region, User)
 from app.services import access, situation
@@ -29,6 +34,19 @@ ROOT_NAME = "O'zbekiston Respublikasi"
 NOTE_MIN = 15
 SHAPES_MAX = 8000
 KIND_UZ = {"polygon": "Poligon", "line": "Chiziq", "circle": "Doira"}
+
+
+def _items_locked(f: GeozoneFolder) -> bool:
+    """SmartGPS guruhi avto papkasi — tarkibi to'liq sinxrondan (mahalla papkasida faqat avto a'zoliklar qulflangan)."""
+    return f.auto and f.geozone_group_id is not None
+
+
+def _kind(f: GeozoneFolder) -> str:
+    if f.auto and f.geozone_group_id is not None:
+        return "sgroup"
+    if f.auto and f.mahalla_id is not None:
+        return "mahalla"
+    return f.level
 
 
 def _clean(name: str | None) -> str:
@@ -112,6 +130,57 @@ async def sync_groups(db: AsyncSession, src: GpsSource) -> dict:
                                                                  GeozoneFolderItem.geozone_id.in_(have - want)))
             db.add_all([GeozoneFolderItem(folder_id=f.id, geozone_id=z) for z in sorted(want - have)])
             n["folders_items"] += 1
+    n.update(await _sync_mahallas(db, src.district_id, df, held))
+    return n
+
+
+async def _sync_mahallas(db: AsyncSession, district_id: int, df: GeozoneFolder, held: set[int]) -> dict:
+    """Tuman mahallalari → avto papkalar: nomi, chizmasi (chegara), avto tarkib (tayoqchalar). Faolsiz mahalla — oddiy guruh."""
+    n = {"mahalla_new": 0}
+    mahs = list((await db.execute(select(Mahalla).where(Mahalla.district_id == district_id))).scalars())
+    if not mahs:
+        return n
+    folders = {f.mahalla_id: f for f in (await db.execute(select(GeozoneFolder).where(
+        GeozoneFolder.mahalla_id.in_([m.id for m in mahs])))).scalars()}
+    links: dict[int, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
+    act = set((await db.execute(select(Geozone.id).join(MahallaGeozone, MahallaGeozone.geozone_id == Geozone.id)
+                                .where(MahallaGeozone.mahalla_id.in_([m.id for m in mahs]), Geozone.is_active.is_(True)))).scalars())
+    for mid, gid, role in (await db.execute(select(MahallaGeozone.mahalla_id, MahallaGeozone.geozone_id, MahallaGeozone.role)
+                                            .where(MahallaGeozone.mahalla_id.in_([m.id for m in mahs])))).all():
+        if gid in act:
+            links[mid][role].append(gid)
+    shaped = dict((await db.execute(select(GeozoneFolder.geozone_id, GeozoneFolder.id).where(GeozoneFolder.geozone_id.is_not(None)))).all())
+    for m in sorted(mahs, key=lambda m: m.name):
+        f = folders.get(m.id)
+        if not m.is_active:
+            if f is not None and f.auto:
+                f.auto = False
+                await db.execute(GeozoneFolderItem.__table__.update().where(GeozoneFolderItem.folder_id == f.id).values(auto=False))
+            continue
+        if f is None:
+            f = GeozoneFolder(parent_id=df.id, name=m.name[:200], level="group", district_id=district_id, region_id=df.region_id,
+                              mahalla_id=m.id, auto=True)
+            db.add(f)
+            await db.flush()
+            n["mahalla_new"] += 1
+        else:
+            f.auto, f.name = True, m.name[:200]
+        bnd = sorted(links[m.id].get("boundary", []))
+        if bnd and f.geozone_id not in bnd:
+            free = [g for g in bnd if shaped.get(g) in (None, f.id)]
+            if free:  # boshqa tugunning chizmasi bo'lgan chegara olinmaydi
+                shaped.pop(f.geozone_id, None)
+                f.geozone_id = free[0]
+                shaped[free[0]] = f.id
+        want = set(links[m.id].get("stick", [])) - {f.geozone_id}
+        rows = {i.geozone_id: i for i in (await db.execute(select(GeozoneFolderItem).where(GeozoneFolderItem.folder_id == f.id))).scalars()}
+        for gid, it in rows.items():
+            if it.auto and gid not in want and gid not in held:
+                await db.delete(it)
+            elif gid in want and not it.auto:
+                it.auto = True
+        db.add_all([GeozoneFolderItem(folder_id=f.id, geozone_id=g, auto=True) for g in sorted(want - set(rows))])
+    await db.flush()
     return n
 
 
@@ -165,7 +234,12 @@ async def tree(db: AsyncSession, user: User, district_id: int | None = None) -> 
                                  .outerjoin(GeozoneFolder, GeozoneFolder.geozone_group_id == GeozoneGroup.id)
                                  .where(GeozoneGroup.is_active.is_(True), GpsSource.district_id.is_not(None),
                                         GpsSource.is_active.is_(True), GeozoneFolder.id.is_(None)))).scalars())
-    for sid in lack:
+    # mahalla papkasi yo'q faol mahallalar (G1b-1 dan oldingi sinxron)
+    lack_d = set((await db.execute(select(Mahalla.district_id).outerjoin(GeozoneFolder, GeozoneFolder.mahalla_id == Mahalla.id)
+                                   .where(Mahalla.is_active.is_(True), GeozoneFolder.id.is_(None)))).scalars())
+    if lack_d:
+        lack |= set((await db.execute(select(GpsSource.id).where(GpsSource.district_id.in_(lack_d), GpsSource.is_active.is_(True)))).scalars())
+    for sid in sorted(lack):
         await sync_groups(db, await db.get(GpsSource, sid))
     await db.commit()
     folders, sc = await _visible(db, user, district_id)
@@ -184,6 +258,9 @@ async def tree(db: AsyncSession, user: User, district_id: int | None = None) -> 
         s = set(items.get(f.id, ()))
         for c in kids.get(f.id, []):
             s |= walk(c)
+            if c.geozone_id in zd:
+                s.add(c.geozone_id)
+        s.discard(f.geozone_id)
         total[f.id] = s
         return s
 
@@ -193,14 +270,19 @@ async def tree(db: AsyncSession, user: User, district_id: int | None = None) -> 
     for gid, did in zd.items():
         by_d[did].add(gid)
     held = set((await db.execute(select(Geozone.id).where(Geozone.is_active.is_(True), Geozone.gone_at.is_not(None)))).scalars())
+    shape_ids = {f.geozone_id for f in folders if f.geozone_id}
+    sk = dict((await db.execute(select(Geozone.id, Geozone.kind).where(Geozone.id.in_(shape_ids or {-1}), Geozone.is_active.is_(True)))).all())
     nodes = []
     for f in folders:
+        man = _can_manage(user, f)
         node = {"id": f.id, "parent_id": f.parent_id if f.parent_id in ids else None, "name": f.name, "level": f.level, "auto": f.auto,
-                "district_id": f.district_id, "own": len(items.get(f.id, ())), "total": len(total.get(f.id, ())),
-                "gone": len(total.get(f.id, set()) & held), "can_add": _can_manage(user, f), "can_edit": _can_edit(user, f) and not f.auto,
-                "can_move": _can_edit(user, f)}
+                "kind": _kind(f), "district_id": f.district_id, "own": len(items.get(f.id, ())), "total": len(total.get(f.id, ())),
+                "gone": len(total.get(f.id, set()) & held), "can_add": man, "can_edit": _can_edit(user, f) and not f.auto,
+                "can_move": _can_edit(user, f), "can_items": man and not _items_locked(f) and f.level not in ("republic", "region"),
+                "can_shape": man and _kind(f) != "mahalla",
+                "geozone_id": f.geozone_id if f.geozone_id in sk else None, "shape_kind": sk.get(f.geozone_id)}
         if f.level == "district":
-            node["ungrouped"] = len(by_d.get(f.district_id, set()) - total.get(f.id, set()))
+            node["ungrouped"] = len(by_d.get(f.district_id, set()) - total.get(f.id, set()) - {f.geozone_id})
             node["total"] = len(by_d.get(f.district_id, set()))
         nodes.append(node)
     return {"nodes": nodes, "note_min": NOTE_MIN, "zones": len(zd)}
@@ -251,15 +333,18 @@ async def shapes(db: AsyncSession, user: User, folder_ids: list[int], ungrouped:
         access.check_scope(user, did)
     zd = await _zone_districts(db, sc)
     want: set[int] = set()
+    node_of = dict((await db.execute(select(GeozoneFolder.geozone_id, GeozoneFolder.id).where(GeozoneFolder.geozone_id.is_not(None)))).all())
     if folder_ids:
         sub = await _subtree(db, set(folder_ids))
         want |= {g for g in (await db.execute(select(GeozoneFolderItem.geozone_id).where(GeozoneFolderItem.folder_id.in_(sub)))).scalars()
                  if g in zd}
+        want |= {g for g, fid in node_of.items() if fid in sub and g in zd}  # tugunlarning o'z chizmasi
     if ungrouped:
         dfs = {f.district_id: f.id for f in (await db.execute(select(GeozoneFolder).where(GeozoneFolder.level == "district",
                                                                                           GeozoneFolder.district_id.in_(ungrouped)))).scalars()}
-        filed = set((await db.execute(select(GeozoneFolderItem.geozone_id).where(
-            GeozoneFolderItem.folder_id.in_(await _subtree(db, set(dfs.values())) or {-1})))).scalars())
+        dsub = await _subtree(db, set(dfs.values()))
+        filed = set((await db.execute(select(GeozoneFolderItem.geozone_id).where(GeozoneFolderItem.folder_id.in_(dsub or {-1})))).scalars())
+        filed |= {g for g, fid in node_of.items() if fid in dsub}
         want |= {g for g, d in zd.items() if d in ungrouped and g not in filed}
     ids = sorted(want)[:SHAPES_MAX]
     layer = await _layers(db, set(ids))
@@ -267,7 +352,8 @@ async def shapes(db: AsyncSession, user: User, folder_ids: list[int], ungrouped:
     for i in range(0, len(ids), 900):
         for g in (await db.execute(select(Geozone).where(Geozone.id.in_(ids[i:i + 900])))).scalars():
             rows.append({"id": g.id, "name": g.name, "kind": g.kind, "coords": json.loads(g.coords), "radius": g.radius_m, "width": g.width_m,
-                         "color": g.color, "layer": layer.get(g.id, "other"), "gone": g.gone_at is not None, "district_id": zd.get(g.id)})
+                         "color": g.color, "layer": layer.get(g.id, "other"), "gone": g.gone_at is not None, "district_id": zd.get(g.id),
+                         "node": node_of.get(g.id)})
     return {"zones": rows, "truncated": len(want) > SHAPES_MAX}
 
 
@@ -314,7 +400,9 @@ async def zone(db: AsyncSession, user: User, geozone_id: int) -> dict:
         raise not_found("Geozona")
     access.check_scope(user, src.district_id)
     folders = {f.id: f for f in (await db.execute(select(GeozoneFolder))).scalars()}
-    fids = list((await db.execute(select(GeozoneFolderItem.folder_id).where(GeozoneFolderItem.geozone_id == g.id))).scalars())
+    irows = (await db.execute(select(GeozoneFolderItem.folder_id, GeozoneFolderItem.auto).where(GeozoneFolderItem.geozone_id == g.id))).all()
+    fids = [fid for fid, _ in irows]
+    locked = {fid for fid, au in irows if au or (fid in folders and _items_locked(folders[fid]))}
     area, per = _metrics(g)
     mq = (select(Mahalla.name, MahallaGeozone.role).join(MahallaGeozone, MahallaGeozone.mahalla_id == Mahalla.id)
           .where(MahallaGeozone.geozone_id == g.id))
@@ -330,9 +418,11 @@ async def zone(db: AsyncSession, user: User, geozone_id: int) -> dict:
             "gone_at": g.gone_at.isoformat() if g.gone_at else None, "ext_id": g.ext_id, "district_id": src.district_id,
             "district": d.name if d else None, "layer": (await _layers(db, {g.id})).get(g.id, "other"),
             "area_m2": round(area) if area else None, "perimeter_m": round(per) if per else None, "radius_m": g.radius_m, "width_m": g.width_m,
-            "folders": _paths(folders, fids), "mahallas": mah,
+            "folders": [{**p, "locked": p["id"] in locked} for p in _paths(folders, fids)], "mahallas": mah,
             "customer": {"id": cust[0], "name": cust[1], "linked": bool(cust[2])} if cust else None,
-            "versions": vers, "updated_at": g.updated_at.isoformat() if g.updated_at else None, "coords": json.loads(g.coords)}
+            "versions": vers, "updated_at": g.updated_at.isoformat() if g.updated_at else None, "coords": json.loads(g.coords),
+            "node": next(({"id": f.id, "name": f.name, "path": _paths(folders, [f.id])[0]["path"]} for f in folders.values()
+                          if f.geozone_id == g.id), None)}
 
 
 async def search(db: AsyncSession, user: User, q: str, district_id: int | None = None) -> list[dict]:
@@ -417,6 +507,9 @@ async def remove(db: AsyncSession, actor: User, folder_id: int, note: str) -> di
     for c in kids:
         c.parent_id = f.parent_id
     mine = set((await db.execute(select(GeozoneFolderItem.geozone_id).where(GeozoneFolderItem.folder_id == f.id))).scalars())
+    if f.geozone_id:  # tugun chizmasi oddiy geozona bo'lib ota guruhga
+        mine.add(f.geozone_id)
+        f.geozone_id = None
     parent_has = set((await db.execute(select(GeozoneFolderItem.geozone_id).where(GeozoneFolderItem.folder_id == f.parent_id))).scalars())
     db.add_all([GeozoneFolderItem(folder_id=f.parent_id, geozone_id=g, added_by_id=actor.id) for g in sorted(mine - parent_has)])
     await db.execute(delete(GeozoneFolderItem).where(GeozoneFolderItem.folder_id == f.id))
@@ -432,7 +525,7 @@ async def set_items(db: AsyncSession, actor: User, folder_id: int, add: list[int
     f = await _folder(db, folder_id)
     if not _can_manage(actor, f):
         raise forbidden("Bu guruh tarkibini o'zgartirish huquqi yo'q")
-    if f.auto:
+    if _items_locked(f):
         raise invalid("folder_auto", "SmartGPS guruhi — nomi va tarkibi SmartGPS'dan keladi")
     if f.level in ("republic", "region"):
         raise invalid("folder_level", "Geozona respublika / viloyat papkasiga emas, uning ichidagi guruhga qo'shiladi")
@@ -444,9 +537,169 @@ async def set_items(db: AsyncSession, actor: User, folder_id: int, add: list[int
     new = sorted(set(add) - have)
     db.add_all([GeozoneFolderItem(folder_id=f.id, geozone_id=g, added_by_id=actor.id) for g in new])
     gone = set(remove_) & have
+    if gone & set((await db.execute(select(GeozoneFolderItem.geozone_id).where(GeozoneFolderItem.folder_id == f.id,
+                                                                               GeozoneFolderItem.auto.is_(True)))).scalars()):
+        raise invalid("folder_item_auto", "Mahalla tayoqchasi — tarkibi SmartGPS mahalla shablonidan keladi")
+    if f.geozone_id in add:
+        raise invalid("folder_shape_self", "Bu geozona — shu guruhning o'z chizmasi")
     if gone:
         await db.execute(delete(GeozoneFolderItem).where(GeozoneFolderItem.folder_id == f.id, GeozoneFolderItem.geozone_id.in_(gone)))
     if new or gone:
         _log(db, actor, f, f"Geozona guruhi tarkibi: «{f.name}» — qo'shildi {len(new)}, olindi {len(gone)} — {actor.full_name}", "items")
     await db.commit()
     return {"added": len(new), "removed": len(gone)}
+
+
+# --- G1b-1: tugun chizmasi, papkaga aylantirish, joylashtirish -----------------------------------------------------------------
+
+async def _taken(db: AsyncSession, geozone_id: int, except_id: int | None = None) -> None:
+    other = (await db.execute(select(GeozoneFolder).where(GeozoneFolder.geozone_id == geozone_id))).scalar_one_or_none()
+    if other is not None and other.id != except_id:
+        raise AppError(422, "folder_shape_taken", f"Bu geozona allaqachon «{other.name}» guruhining chizmasi", {"folder": other.name})
+
+
+async def make_node(db: AsyncSession, actor: User, geozone_id: int, parent_id: int) -> dict:
+    """«Papkaga aylantirish»: geozona tugunga aylanadi (nomi — geozona nomi), ichiga boshqa geozonalar qo'yiladi."""
+    parent = await _folder(db, parent_id)
+    if not _can_manage(actor, parent):
+        raise forbidden("Bu guruh ichida yangi guruh ochish huquqi yo'q")
+    zd = await _zone_districts(db, None)
+    if geozone_id not in zd or parent.district_id is None or zd[geozone_id] != parent.district_id:
+        raise invalid("folder_zone_scope", "Geozona boshqa tumanniki yoki faol emas")
+    await _taken(db, geozone_id)
+    g = await db.get(Geozone, geozone_id)
+    f = GeozoneFolder(parent_id=parent.id, name=_clean(g.name or f"#{g.ext_id}"), level="group", district_id=parent.district_id,
+                      region_id=parent.region_id, geozone_id=g.id, created_by_id=actor.id)
+    db.add(f)
+    await db.execute(delete(GeozoneFolderItem).where(GeozoneFolderItem.folder_id == parent.id, GeozoneFolderItem.geozone_id == g.id,
+                                                     GeozoneFolderItem.auto.is_(False)))
+    await db.flush()
+    _log(db, actor, f, f"Geozona papkaga aylantirildi: «{f.name}» («{parent.name}» ichida) — {actor.full_name}", "node")
+    await db.commit()
+    return {"id": f.id}
+
+
+async def set_shape(db: AsyncSession, actor: User, folder_id: int, geozone_id: int | None) -> dict:
+    """Tugunning o'z chizmasi — mavjud SmartGPS geozonasi (respublika / viloyat / tuman chegarasi va h.k.) yoki olib tashlash."""
+    f = await _folder(db, folder_id)
+    if not _can_manage(actor, f):
+        raise forbidden("Bu guruh chizmasini o'zgartirish huquqi yo'q")
+    if _kind(f) == "mahalla":
+        raise invalid("folder_auto", "Mahalla chegarasi — SmartGPS mahalla shablonidan keladi")
+    if geozone_id is not None:
+        zd = await _zone_districts(db, access.scope(actor))
+        did = zd.get(geozone_id)
+        if did is None:
+            raise invalid("folder_zone_scope", "Geozona boshqa tumanniki yoki faol emas")
+        if f.district_id is not None and did != f.district_id:
+            raise invalid("folder_zone_scope", "Geozona boshqa tumanniki yoki faol emas")
+        if f.level == "region" and (await db.get(District, did)).region_id != f.region_id:
+            raise invalid("folder_zone_scope", "Geozona boshqa viloyatniki")
+        await _taken(db, geozone_id, f.id)
+        await db.execute(delete(GeozoneFolderItem).where(GeozoneFolderItem.folder_id == f.id, GeozoneFolderItem.geozone_id == geozone_id))
+    old, f.geozone_id = f.geozone_id, geozone_id
+    if old and old != geozone_id and f.parent_id and f.level == "group":  # eski chizma yo'qolmasin — ota guruhga
+        has = (await db.execute(select(GeozoneFolderItem).where(GeozoneFolderItem.folder_id == f.parent_id,
+                                                                GeozoneFolderItem.geozone_id == old))).scalar_one_or_none()
+        if has is None:
+            db.add(GeozoneFolderItem(folder_id=f.parent_id, geozone_id=old, added_by_id=actor.id))
+    g = await db.get(Geozone, geozone_id) if geozone_id else None
+    _log(db, actor, f, f"Guruh chizmasi: «{f.name}» — {('«' + (g.name or '#') + '»') if g else 'olib tashlandi'} — {actor.full_name}",
+         "shape")
+    await db.commit()
+    return {"id": f.id, "geozone_id": geozone_id}
+
+
+def _rep_point(g: Geozone) -> tuple[float, float] | None:
+    """Geozonaning vakil nuqtasi (lat, lng): doira — markaz, poligon — uchlar o'rtachasi, chiziq — o'rta uchi."""
+    try:
+        c = json.loads(g.coords)
+    except ValueError:
+        return None
+    if g.kind == "circle":
+        return (float(c[1]), float(c[0])) if isinstance(c, list) and len(c) >= 2 and not isinstance(c[0], list) else None
+    pts = [p for p in c if isinstance(p, (list, tuple)) and len(p) >= 2]
+    if not pts:
+        return None
+    if g.kind == "line":
+        p = pts[len(pts) // 2]
+        return float(p[1]), float(p[0])
+    if len(pts) > 3 and pts[0] == pts[-1]:
+        pts = pts[:-1]
+    return sum(float(p[1]) for p in pts) / len(pts), sum(float(p[0]) for p in pts) / len(pts)
+
+
+async def placement(db: AsyncSession, user: User, district_id: int) -> dict:
+    """«Joylashtirish» takliflari: hali tasniflanmagan (hech bir CRM / mahalla guruhida emas — faqat SmartGPS guruhida yoki
+    guruhsiz) geozona uchun — vakil nuqtasini o'z ichiga oladigan ENG CHUQUR chizmali tugun (teng bo'lsa — kichigi)."""
+    from app.services.gps.zone_pick import contains
+    access.check_scope(user, district_id)
+    dists = await ensure_skeleton(db)
+    df = dists.get(district_id)
+    if df is None:
+        return {"items": [], "unplaced": 0, "candidates": 0}
+    folders = {f.id: f for f in (await db.execute(select(GeozoneFolder))).scalars()}
+    sub = await _subtree(db, {df.id})
+    depth = {}
+    for fid in sub:
+        d, p = 0, fid
+        while p is not None and p in folders:
+            d, p = d + 1, folders[p].parent_id
+        depth[fid] = d
+    zd = await _zone_districts(db, {district_id})
+    zones = {g.id: g for g in (await db.execute(select(Geozone).where(Geozone.id.in_(list(zd) or [-1])))).scalars()}
+    targets = [(folders[fid], zones[folders[fid].geozone_id]) for fid in sub
+               if fid != df.id and folders[fid].geozone_id in zones and zones[folders[fid].geozone_id].kind in ("polygon", "circle")
+               and not _items_locked(folders[fid]) and _can_manage(user, folders[fid])]
+    area = {f.id: (_metrics(g)[0] or 0) for f, g in targets}
+    classified = {g for fid, g in (await db.execute(select(GeozoneFolderItem.folder_id, GeozoneFolderItem.geozone_id))).all()
+                  if fid in sub and fid != df.id and not _items_locked(folders[fid])}
+    classified |= {f.geozone_id for f in folders.values() if f.geozone_id}
+    cand = [g for gid, g in zones.items() if gid not in classified]
+    layer = await _layers(db, {g.id for g in cand})
+    items, unplaced = [], 0
+    for g in sorted(cand, key=lambda g: (g.name or "", g.id)):
+        pt = _rep_point(g)
+        best = None
+        if pt:
+            for f, sg in targets:
+                if sg.id == g.id or not contains(sg, pt[0], pt[1]):
+                    continue
+                key = (depth[f.id], -area[f.id])
+                if best is None or key > best[0]:
+                    best = (key, f)
+        if best is None:
+            unplaced += 1
+            continue
+        f = best[1]
+        items.append({"zone_id": g.id, "name": g.name, "kind": g.kind, "layer": layer.get(g.id, "other"), "folder_id": f.id,
+                      "path": _paths(folders, [f.id])[0]["path"][3:]})
+    return {"items": items, "unplaced": unplaced, "candidates": len(cand)}
+
+
+async def place(db: AsyncSession, actor: User, pairs: list[tuple[int, int]]) -> dict:
+    """Takliflarni ommaviy tasdiqlash: [(geozona, guruh)] — har guruh huquq / tuman bo'yicha tekshiriladi."""
+    by_f: dict[int, set[int]] = defaultdict(set)
+    for gid, fid in pairs:
+        by_f[fid].add(gid)
+    zd = await _zone_districts(db, None)
+    n, dist = 0, None
+    for fid, gids in by_f.items():
+        f = await _folder(db, fid)
+        if not _can_manage(actor, f):
+            raise forbidden("Bu guruh tarkibini o'zgartirish huquqi yo'q")
+        if _items_locked(f) or f.level in ("republic", "region", "district"):
+            raise invalid("folder_level", "Geozona bu papkaga joylashtirilmaydi")
+        if any(zd.get(g) != f.district_id for g in gids):
+            raise invalid("folder_zone_scope", "Geozona boshqa tumanniki yoki faol emas")
+        have = set((await db.execute(select(GeozoneFolderItem.geozone_id).where(GeozoneFolderItem.folder_id == f.id))).scalars())
+        new = sorted(gids - have - {f.geozone_id})
+        db.add_all([GeozoneFolderItem(folder_id=f.id, geozone_id=g, added_by_id=actor.id) for g in new])
+        n += len(new)
+        dist = dist or f.district_id
+    if n:
+        d = await db.get(District, dist)
+        situation.activity(db, "act_geozone_folder", f"Geozonalar joylashtirildi: {n} ta, {len(by_f)} ta guruhga — {actor.full_name}",
+                           params={"folder": d.name if d else "", "what": "place", "by": actor.full_name}, district_id=dist, actor_id=actor.id)
+    await db.commit()
+    return {"placed": n, "folders": len(by_f)}
