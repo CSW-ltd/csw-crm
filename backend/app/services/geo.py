@@ -40,11 +40,13 @@ def coords_error(lat: float | None, lng: float | None) -> str | None:
 
 # --- Geofence: obyekt chegarasi (GPS tasdiqlaydi) ---
 # {"type": "circle", "radius": 150}  — markaz korxona nuqtasi (lat/lng)
-# {"type": "polygon", "points": [[lat, lng], ...]}  — 3..200 nuqta
+# {"type": "polygon", "points": [[lat, lng], ...]}  — 3..200 nuqta (SmartGPS geozonasidan olingani — 3..2000, radius 1..50 km)
 GEOFENCE_RADIUS = (10, 3000)
+GEOFENCE_POINTS = 200
+SMARTGPS_POINTS, SMARTGPS_RADIUS = 2000, (1, 50_000)
 
 
-def geofence_error(gf: dict | None) -> str | None:
+def geofence_error(gf: dict | None, *, max_points: int = GEOFENCE_POINTS, radius: tuple[int, int] = GEOFENCE_RADIUS) -> str | None:
     """None — to'g'ri (yoki bo'sh). Aks holda xato kodi."""
     if gf is None:
         return None
@@ -52,12 +54,12 @@ def geofence_error(gf: dict | None) -> str | None:
         return "bad_geofence"
     if gf.get("type") == "circle":
         r = gf.get("radius")
-        if not isinstance(r, (int, float)) or not GEOFENCE_RADIUS[0] <= r <= GEOFENCE_RADIUS[1]:
+        if not isinstance(r, (int, float)) or not radius[0] <= r <= radius[1]:
             return "bad_radius"
         return None
     if gf.get("type") == "polygon":
         pts = gf.get("points")
-        if not isinstance(pts, list) or not 3 <= len(pts) <= 200:
+        if not isinstance(pts, list) or not 3 <= len(pts) <= max_points:
             return "bad_polygon"
         for p in pts:
             if not (isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p)

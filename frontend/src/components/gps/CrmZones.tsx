@@ -64,7 +64,7 @@ export function CrmZones({ districtId }: { districtId?: number }) {
   const send = () => act(async () => { await locationsApi.zonesSend([...picked]); setPicked(new Set()); }, "cz_sent");
   const remove = async () => {
     if (!del) return;
-    await act(() => locationsApi.zoneDelete(del.item.id, del.note.trim()), "cz_delete_queued");
+    await act(() => locationsApi.zoneDelete(del.item.id, del.note.trim()), del.item.linked ? "cz_unlinked" : "cz_delete_queued");
     setDel(null);
   };
   const allOnPage = pu.rows.length > 0 && pu.rows.every((x) => picked.has(x.customer_id));
@@ -112,6 +112,7 @@ export function CrmZones({ districtId }: { districtId?: number }) {
                 {x.error && <Typography variant="caption" display="block" color={x.state === "drift" ? "info.main" : "error"}>{x.error}</Typography>}
                 {x.delete_note && <Typography variant="caption" display="block" color="text.secondary">{t("cz_delete_note_shown", { n: x.delete_note })}</Typography>}</TableCell>
               <TableCell><Chip size="small" color={COLOR[x.state]} label={t(`cz_s_${x.state}` as MessageKey) + (x.state === "pending" && x.op === "delete" ? ` · ${t("cz_op_delete")}` : "")} />
+                {x.linked && <Chip size="small" color="info" variant="outlined" sx={{ ml: 0.5 }} label={t("cz_linked")} title={t("cz_linked_hint")} />}
                 {x.need_delete && <Chip size="small" color="error" variant="outlined" sx={{ ml: 0.5 }} label={t("cz_f_need_delete")} />}
                 <Typography variant="caption" display="block" color="text.secondary">
                   {x.state === "ok" || x.state === "drift" ? when(x.written_at) : `${when(x.requested_at)}${x.requested_by ? ` · ${x.requested_by}` : ""}`}
@@ -120,7 +121,7 @@ export function CrmZones({ districtId }: { districtId?: number }) {
                 {(x.state === "error" || x.state === "drift" || (x.state === "pending" && !!x.error && x.op !== "delete")) && <Button size="small" disabled={busy} data-cz-retry={x.id}
                   onClick={() => act(() => locationsApi.zoneRetry(x.id), "cz_retry_ok")}>{t("cz_retry")}</Button>}
                 {x.state !== "deleted" && !(x.state === "pending" && x.op === "delete") && <Button size="small" color="error" disabled={busy} data-cz-delete={x.id}
-                  onClick={() => setDel({ item: x, note: "" })}>{t("delete")}</Button>}
+                  onClick={() => setDel({ item: x, note: "" })}>{t(x.linked ? "cz_unlink" : "delete")}</Button>}
               </Stack>}</TableCell>
             </TableRow>)}</TableBody>
           </Table></TableContainer>
@@ -129,16 +130,17 @@ export function CrmZones({ districtId }: { districtId?: number }) {
         </>}
       </Stack>
       <Dialog open={!!del} onClose={() => setDel(null)} fullWidth maxWidth="sm">
-        <DialogTitle>{t("cz_delete_title")}</DialogTitle>
+        <DialogTitle>{t(del?.item.linked ? "cz_unlink_title" : "cz_delete_title")}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" sx={{ mb: 1.5 }}>{del?.item.name}</Typography>
+          {del?.item.linked && <Alert severity="info" sx={{ mb: 1.5 }}>{t("cz_unlink_hint")}</Alert>}
           <TextField fullWidth multiline minRows={2} autoFocus id="cz-delete-note" label={t("cz_delete_note", { n: data.delete_note_min })}
             value={del?.note ?? ""} onChange={(e) => del && setDel({ ...del, note: e.target.value })} inputProps={{ maxLength: 500 }}
             helperText={del && del.note.trim().length < data.delete_note_min ? t("cz_min_left", { n: data.delete_note_min - del.note.trim().length }) : " "} />
         </DialogContent>
         <DialogActions><Button onClick={() => setDel(null)}>{t("cancel")}</Button>
           <Button color="error" variant="contained" disableElevation id="cz-delete-ok" onClick={remove}
-            disabled={busy || !del || del.note.trim().length < data.delete_note_min}>{t("delete")}</Button></DialogActions>
+            disabled={busy || !del || del.note.trim().length < data.delete_note_min}>{t(del?.item.linked ? "cz_unlink" : "delete")}</Button></DialogActions>
       </Dialog>
     </Paper>
   );

@@ -15,7 +15,9 @@
 Aylanish (worker `zone_write_loop`, har 30 s): yangi yozish tokenini tekshirish va resurslar ro'yxati → admin «Sinov yozuvi»
 (sinov geozonasini yaratib darhol o'chiradi) → navbat (`customer_zones.state=pending`): xato — 5 marta qayta urinish (1, 2, 4, 8
 daqiqa), keyin `error` + ogohlantirish → soatda bir marta drift: SmartGPS'dagi geozona CRM yuborganidan farq qilsa yoki o'chirilgan
-bo'lsa — `drift` + ogohlantirish (CRM o'zgarmaydi; dispetcher «Qayta yuborish» bilan CRM'dagisini qayta yozadi)."""
+bo'lsa — `drift` + ogohlantirish (CRM o'zgarmaydi; dispetcher «Qayta yuborish» bilan CRM'dagisini qayta yozadi).
+- Bog'langan geozona (`linked`, 2026-12-22) — SmartGPS'dagi mavjud geozona: faqat shakli (tur, nuqtalar, radius) yangilanadi; nomi,
+  tavsifi, ko'rinishi va guruhi o'zidagidek qoladi; hech qachon o'chirilmaydi."""
 from __future__ import annotations
 
 import json
@@ -264,7 +266,30 @@ async def _resolve(db: AsyncSession, row: CustomerZone) -> None:
         a.ended_at = utcnow()
 
 
+async def _apply_linked(c: WialonWriter, row: CustomerZone) -> None:
+    """Bog'langan (CRM yaratmagan) geozona: faqat shakli yoziladi, qolgani SmartGPS'dagidek."""
+    rid, zid = int(row.ext_resource_id), int(row.ext_zone_id)
+    got = await c.call("resource/get_zone_data", {"itemId": rid, "col": [zid], "flags": 0x1F}) or []
+    z = next((x for x in got if isinstance(x, dict) and x.get("id") is not None and int(x["id"]) == zid), None)
+    if z is None:
+        raise GpsError("Bog'langan geozona SmartGPS'da topilmadi (o'chirilganmi?)", 7)
+    data = json.loads(row.payload)
+    data = {**data, "n": str(z.get("n") or row.name), "d": str(z.get("d") or "")}
+    style = {k: z.get(k) for k in ("f", "c", "tc", "ts", "min", "max", "path", "libId", "w") if z.get(k) is not None}
+    await c.call("resource/update_zone", _zone_params(rid, zid, "update", data, style), retries=1)
+    if data["n"] != row.name:  # SmartGPS'da nomi o'zgargan bo'lsa — drift bermasin
+        row.name, row.payload = data["n"], json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        row.payload_hash = crm_zones.shape_hash(data["n"], data["t"], data["p"])
+    row.state, row.remote_hash, row.written_at, row.checked_at = "ok", row.payload_hash, utcnow(), utcnow()
+
+
 async def _apply(c: WialonWriter, src: GpsSource, row: CustomerZone, own: set[int], cache: dict) -> None:
+    if row.linked and row.op != "delete" and row.ext_zone_id:
+        await _apply_linked(c, row)
+        return
+    if row.linked:  # bog'langan geozona SmartGPS'dan o'chirilmaydi
+        row.state, row.remote_hash = "deleted", None
+        return
     rid = int(row.ext_resource_id or src.write_resource_id)
     r = await _resource(c, rid)
     zg = {int(g["id"]): g for g in (r.get("zg") or {}).values() if g.get("id") is not None}
@@ -304,7 +329,7 @@ async def _apply(c: WialonWriter, src: GpsSource, row: CustomerZone, own: set[in
 async def upgrade_payloads(db: AsyncSession) -> int:
     """Eski versiyadagi (nomida STIR, tavsifda CRM, doira radiusi w'siz, guruhi bitta) geozonalar — bir marta yangidan yoziladi."""
     rows = list((await db.execute(select(CustomerZone).where(CustomerZone.state.in_(["pending", "ok", "drift", "error"]),
-                                                             CustomerZone.op != "delete"))).scalars())
+                                                             CustomerZone.op != "delete", CustomerZone.linked.is_(False)))).scalars())
     n = 0
     for row in rows:
         try:
@@ -357,7 +382,8 @@ async def process(sessionmaker: async_sessionmaker, *, transport=None) -> int:
                     _mark_dead(src, e)
                     await db.commit()
                 continue
-            mine = {int(z) for z in (await db.execute(select(CustomerZone.ext_zone_id).where(CustomerZone.ext_zone_id.is_not(None)))).scalars()}
+            mine = {int(z) for z in (await db.execute(select(CustomerZone.ext_zone_id).where(CustomerZone.ext_zone_id.is_not(None),
+                                                                                             CustomerZone.linked.is_(False)))).scalars()}
             cache: dict = {}
             try:
                 for zid in ids:

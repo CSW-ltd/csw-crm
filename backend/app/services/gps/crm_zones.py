@@ -10,7 +10,11 @@ alohida yozish tokeni) bajaradi.
   faqat bazada (`ext_zone_id`). Payload versiyasi `v` — eski versiyadagi yozuvlarni worker bir marta yangidan yozadi.
 - Amaldagi shartnoma qolmasa — «O'chirish kerak» ro'yxatida; dispetcher izoh (≥15) bilan o'chiradi (avtomatik emas).
 - Eski tasdiqlanganlar avtomatik yozilmaydi — «Yuborilmagan»dan tanlab yuboriladi.
-- Xato (5 urinishdan keyin), SmartGPS'da qo'lda o'zgargani — worker ogohlantiradi; «Qayta yuborish» CRM'dagisini qayta yozadi."""
+- Xato (5 urinishdan keyin), SmartGPS'da qo'lda o'zgargani — worker ogohlantiradi; «Qayta yuborish» CRM'dagisini qayta yozadi.
+- Bog'langan geozona (2026-12-22, `linked`, `services/gps/zone_pick.py`): «Joylashuvni tasdiqlash»da SmartGPS'dagi mavjud geozona
+  tanlansa — yangi geozona yaratilmaydi, qator o'sha geozonaga bog'lanadi (holati `ok`, nomi — SmartGPS'dagi). Keyin joylashuv
+  o'zgarsa worker faqat shaklni yangilaydi (nomi, tavsifi, guruhi, ko'rinishi SmartGPS'dagidek); standartlashtirish (`v`) unga
+  tegmaydi; «O'chirish» — faqat bog'lanish uziladi, SmartGPS'dagi geozona qoladi."""
 from __future__ import annotations
 
 import hashlib
@@ -59,9 +63,12 @@ def shape(c: Customer) -> tuple[int, list[dict]] | None:
 
 def shape_hash(name: str | None, t: int | None, p: list[dict] | None, w: float | None = None) -> str:
     """Bizning payload va SmartGPS'dagi geozona (get_zone_data) uchun bir xil xesh: nom, tur, nuqtalar (6 xona), doira radiusi
-    (Wialon doira radiusini `w`da saqlaydi; nuqtadagi `r` bo'lmasa — `w`)."""
+    (Wialon doira radiusini `w`da saqlaydi; nuqtadagi `r` bo'lmasa — `w`). Poligonning yopuvchi (birinchisiga teng oxirgi) nuqtasi
+    hisobga olinmaydi — SmartGPS'dan olingan geozona shakli bilan bir xil bo'lsin."""
     pts = [[round(float(q.get("y") or 0), 6), round(float(q.get("x") or 0), 6),
             *([round(float(q.get("r") or w or 0))] if t == 3 else [])] for q in p or []]
+    if t == 2 and len(pts) > 3 and pts[0] == pts[-1]:
+        pts = pts[:-1]
     raw = json.dumps([(name or "").strip(), int(t or 0), pts], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -129,6 +136,10 @@ async def district_sources(db: AsyncSession, district_ids: list[int] | None = No
 
 def _queue(row: CustomerZone, data: dict, actor: User | None) -> None:
     deleted = row.state == "deleted" or row.ext_zone_id is None
+    if deleted:
+        row.linked = False  # bog'lanish uzilgan — endi CRM o'z geozonasini yaratadi
+    elif row.linked:
+        data = {**data, "n": row.name}  # bog'langan geozona nomi — SmartGPS'dagidek
     row.name, row.payload = data["n"], json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     row.payload_hash = shape_hash(data["n"], data["t"], data["p"])
     row.op = "create" if deleted else "update"
@@ -150,7 +161,7 @@ async def on_location_saved(db: AsyncSession, actor: User, c: Customer, want: bo
     if row is None:
         row = CustomerZone(customer_id=c.id, district_id=c.district_id, name=data["n"], payload="{}", payload_hash="")
         db.add(row)
-    elif live and row.state == "ok" and row.payload_hash == shape_hash(data["n"], data["t"], data["p"]):
+    elif live and row.state == "ok" and row.payload_hash == shape_hash(row.name if row.linked else data["n"], data["t"], data["p"]):
         return row.state  # o'zgarish yo'q
     row.district_id = c.district_id
     _queue(row, data, actor)
@@ -197,7 +208,7 @@ async def overview(db: AsyncSession, actor: User, district_ids: list[int] | None
                       "contract": nums.get(r.customer_id), "district_id": r.district_id, "district": dnames.get(r.district_id),
                       "name": r.name, "state": r.state, "op": r.op, "attempts": r.attempts, "error": r.last_error,
                       "written_at": _iso(r.written_at), "requested_at": _iso(r.requested_at), "requested_by": users.get(r.requested_by_id),
-                      "delete_note": r.delete_note, "need_delete": r.state in ACTIVE and r.op != "delete" and r.customer_id not in live})
+                      "delete_note": r.delete_note, "linked": r.linked, "need_delete": r.state in ACTIVE and r.op != "delete" and r.customer_id not in live})
     taken = select(CustomerZone.customer_id).where(CustomerZone.state != "deleted")
     cands = list((await db.execute(select(Customer).where(
         Customer.district_id.in_(dids or [-1]), Customer.location_status == LocationStatus.confirmed, Customer.geofence.is_not(None),
@@ -284,19 +295,23 @@ async def delete(db: AsyncSession, actor: User, zone_id: int, note: str) -> dict
         raise invalid("zone_delete_note", f"Izoh kamida {DELETE_NOTE_MIN} belgi")
     if row.state == "deleted" or (row.op == "delete" and row.state == "pending"):
         return {"id": row.id, "state": row.state}
-    if row.ext_zone_id is None:  # SmartGPS'ga hali yozilmagan — navbatdan olinadi
+    if row.linked:  # SmartGPS'dagi mavjud geozona — o'chirilmaydi, faqat bog'lanish uziladi
+        row.state, row.op, row.attempts, row.next_try_at, row.last_error = "deleted", "delete", 0, None, None
+    elif row.ext_zone_id is None:  # SmartGPS'ga hali yozilmagan — navbatdan olinadi
         row.state, row.op = "deleted", "delete"
     else:
         row.state, row.op, row.attempts, row.next_try_at, row.last_error = "pending", "delete", 0, None, None
     row.delete_note, row.requested_by_id, row.requested_at = text, actor.id, utcnow()
     c = await db.get(Customer, row.customer_id)
     params = {"zone": row.name, "by": actor.full_name, "note": text}
-    msg = f"SmartGPS geozonasi o'chirilmoqda: «{row.name}» — {actor.full_name}. Izoh: {text}"
-    situation.add(db, SituationLevel.info, "smartgps_zone", msg, params={**params, "what": "delete"}, district_id=row.district_id,
+    what = "unlink" if row.linked else "delete"
+    msg = (f"SmartGPS geozonasi bilan bog'lanish uzildi (geozona SmartGPS'da qoldi): «{row.name}» — {actor.full_name}. Izoh: {text}"
+           if row.linked else f"SmartGPS geozonasi o'chirilmoqda: «{row.name}» — {actor.full_name}. Izoh: {text}")
+    situation.add(db, SituationLevel.info, "smartgps_zone", msg, params={**params, "what": what}, district_id=row.district_id,
                   actor_id=actor.id, ref=("customer", c.id if c else row.customer_id))
     for u in await _heads(db):
         if u.id != actor.id:
-            notifications.add(db, u.id, "smartgps_zone", msg, params={**params, "what": "delete"}, actor_id=actor.id,
+            notifications.add(db, u.id, "smartgps_zone", msg, params={**params, "what": what}, actor_id=actor.id,
                               ref=("customer", row.customer_id))
     await situation.commit(db)
     await notifications.publish(db)
@@ -304,7 +319,8 @@ async def delete(db: AsyncSession, actor: User, zone_id: int, note: str) -> dict
 
 
 def status_of(row: CustomerZone | None) -> dict | None:
-    return {"state": row.state, "op": row.op, "error": row.last_error, "written_at": _iso(row.written_at)} if row else None
+    return ({"state": row.state, "op": row.op, "error": row.last_error, "written_at": _iso(row.written_at), "linked": row.linked}
+            if row else None)
 
 
 async def status(db: AsyncSession, customer_id: int) -> dict | None:

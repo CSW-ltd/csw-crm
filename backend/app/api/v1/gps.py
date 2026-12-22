@@ -17,7 +17,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
-from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, crm_zones, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, transfers,
+from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, crm_zones, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, transfers, zone_pick,
                               recalc, repairs, vehicles_view, visits_view, waybills, yearly)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -643,6 +643,26 @@ async def location_queue(district_id: int | None = Query(None), user: User = Loc
     if district_id:
         access.check_scope(user, district_id)
     return await locations.queue(db, user, [district_id] if district_id else None)
+
+
+@router.get("/locations/auto-match")
+async def location_auto_match(district_id: int | None = Query(None), user: User = Locator, db: AsyncSession = DB) -> dict:
+    """Avto-moslash (2026-12-22): navbatdagi korxona ↔ SmartGPS'dagi nomi mos yagona bo'sh geozona (legal nuqtasi ichida yoki yo'q)."""
+    if district_id:
+        access.check_scope(user, district_id)
+    return await zone_pick.auto_match(db, user, [district_id] if district_id else None)
+
+
+@router.post("/locations/auto-match")
+async def location_auto_apply(body: zone_pick.AutoIn, user: User = Locator, db: AsyncSession = DB) -> dict:
+    """Belgilangan juftlarni tasdiqlash — har biri SmartGPS geozonasiga bog'lanadi (SmartGPS'ga yozilmaydi)."""
+    return await zone_pick.auto_apply(db, user, body)
+
+
+@router.get("/locations/{customer_id}/zones")
+async def location_zones(customer_id: int, q: str | None = Query(None, max_length=100), user: User = Locator, db: AsyncSession = DB) -> dict:
+    """«SmartGPS geozonasidan»: korxona tumanidagi tanlanadigan geozonalar (taklif, masofa, guruh, band)."""
+    return await zone_pick.candidates(db, user, customer_id, q)
 
 
 @router.post("/locations/{customer_id}/confirm")

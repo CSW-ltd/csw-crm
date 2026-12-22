@@ -219,7 +219,7 @@ class Customer(TimestampMixin, Base):
     # Koordinata kim tomonidan: legal (shartnomada) | driver (birinchi tashrif) | manager (tasdiq/qo'lda)
     location_source: Mapped[str | None] = mapped_column(String(10))
     # Obyekt chegarasi (JSON: circle radius yoki polygon nuqtalari) va uni tasdiqlagan GPS xodimi
-    geofence: Mapped[str | None] = mapped_column(Text)
+    geofence: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
     location_confirmed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     location_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
     source: Mapped[str] = mapped_column(String(10), default="manual", server_default="manual")
@@ -835,6 +835,9 @@ class CustomerZone(TimestampMixin, Base):
     written_at: Mapped[datetime | None] = mapped_column(DateTime)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     delete_note: Mapped[str | None] = mapped_column(String(500))
+    # 0072: SmartGPS'dagi mavjud (CRM yaratmagan) geozonaga bog'langan — nomi / guruhi / ko'rinishiga tegilmaydi, faqat shakli
+    # yangilanadi; bog'lanish uzilsa SmartGPS'dan o'chirilmaydi
+    linked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
 
 
 class GeozoneGroup(Base):

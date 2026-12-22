@@ -13,7 +13,7 @@ from app.db.base import utcnow
 from app.models import Contract, Customer, SituationEvent, User
 from app.models.enums import LocationStatus, SituationLevel
 from app.services import access, notifications, schedule, situation
-from app.services.geo import coords_error, distance_m, geofence_error
+from app.services.geo import SMARTGPS_POINTS, SMARTGPS_RADIUS, coords_error, distance_m, geofence_error
 
 QUEUE_STATUSES = ("signed", "returned", "approved", "draft", "review", "ready", "sent")  # shartnomasi bor korxonalar (loyiha va B2 jarayoni ham)
 
@@ -94,49 +94,74 @@ class ConfirmIn(BaseModel):
     cadastre: str | None = Field(None, max_length=40)
     comment: str | None = Field(None, max_length=500)
     smartgps: bool = True  # «SmartGPS'ga kiritilsin» (2026-12-21); geozonasi bor korxonada baribir yangilanadi
+    geozone_id: int | None = None  # SmartGPS'dagi mavjud geozona (2026-12-22): shakl serverda o'sha geozonadan olinadi
 
 
-async def confirm(db: AsyncSession, actor: User, customer_id: int, body: ConfirmIn) -> dict:
-    """«Tasdiqlash» — o'zgarishsiz; «O'zgartirish» — nuqta/geofence/kadastr farq qilsa izoh majburiy."""
-    c = await db.get(Customer, customer_id, with_for_update=True)
-    if not c:
-        raise not_found("customer")
-    access.check_scope(actor, c.district_id)
-    if code := coords_error(body.lat, body.lng):
-        raise invalid(f"coords_{code}", "Koordinata noto'g'ri")
-    if code := geofence_error(body.geofence):
-        raise invalid(code, "Geofence noto'g'ri (radius 10–3000 m yoki 3+ nuqtali poligon)")
-    cad = (body.cadastre or "").strip() or None
+async def _save(db: AsyncSession, actor: User, c: Customer, lat: float, lng: float, gf: dict, cadastre: str | None,
+                comment: str | None, zone_name: str | None = None) -> None:
+    """Joylashuvni yozadi va jurnalga tushiradi (commit — chaqiruvchida). Legal kiritganidan farq qilsa izoh majburiy."""
+    cad = (cadastre or "").strip() or None
     old_gf = geofence_of(c)
-    moved = c.lat is None or c.lng is None or distance_m(c.lat, c.lng, body.lat, body.lng) > 1
+    moved = c.lat is None or c.lng is None or distance_m(c.lat, c.lng, lat, lng) > 1
     # Legal'ning ma'lumoti o'zgardi: nuqta siljidi, legal chizgan geofence boshqacha yoki kadastr boshqa (geofence qo'shish — o'zgarish emas)
-    changed = moved or (old_gf is not None and old_gf != body.geofence) or (cad is not None and c.cadastre is not None and cad != c.cadastre)
+    changed = moved or (old_gf is not None and old_gf != gf) or (cad is not None and c.cadastre is not None and cad != c.cadastre)
     had_legal = c.lat is not None and c.lng is not None and c.location_source == "legal"
-    comment = (body.comment or "").strip()
+    comment = (comment or "").strip()
     if changed and had_legal and len(comment) < 3:
         raise invalid("comment_required", "Legal kiritgan joylashuv o'zgartirildi — izoh majburiy")
-    c.lat, c.lng, c.geofence = body.lat, body.lng, json.dumps(body.geofence)
+    c.lat, c.lng, c.geofence = lat, lng, json.dumps(gf)
     if cad is not None:
         c.cadastre = cad
     c.location_status, c.location_source = LocationStatus.confirmed, "gps"
     c.location_confirmed_by_id, c.location_confirmed_at = actor.id, utcnow()
     ct = await _last_contract(db, c.id)
     num = ct.display_number if ct else "—"
+    via = f" (SmartGPS geozonasi «{zone_name}»)" if zone_name else ""
     if changed and had_legal:
-        params = {"customer": c.name, "contract": num, "comment": comment, "gps": actor.full_name}
+        params = {"customer": c.name, "contract": num, "comment": comment, "gps": actor.full_name, **({"zone": zone_name} if zone_name else {})}
         situation.add(db, SituationLevel.info, "location_changed",
-                      f"GPS joylashuvni o'zgartirdi: {num} «{c.name}» — {actor.full_name}: {comment}",
+                      f"GPS joylashuvni o'zgartirdi{via}: {num} «{c.name}» — {actor.full_name}: {comment}",
                       params=params, district_id=c.district_id, actor_id=actor.id, ref=("customer", c.id))
         if ct and ct.created_by_id and ct.created_by_id != actor.id:
             notifications.add(db, ct.created_by_id, "location_changed",
                               f"{actor.full_name} joylashuvni o'zgartirdi: {num} «{c.name}» — {comment}",
                               params=params, actor_id=actor.id, ref=("customer", c.id))
     else:
-        situation.activity(db, "act_location_confirmed", f"GPS joylashuvni tasdiqladi: {num} «{c.name}»",
-                           params={"customer": c.name, "contract": num}, district_id=c.district_id, actor_id=actor.id,
-                           ref=("customer", c.id))
-    from app.services.gps import crm_zones
-    zone = await crm_zones.on_location_saved(db, actor, c, body.smartgps)
+        situation.activity(db, "act_location_confirmed", f"GPS joylashuvni tasdiqladi{via}: {num} «{c.name}»",
+                           params={"customer": c.name, "contract": num, **({"zone": zone_name} if zone_name else {})},
+                           district_id=c.district_id, actor_id=actor.id, ref=("customer", c.id))
+
+
+async def apply_zone(db: AsyncSession, actor: User, c: Customer, geozone_id: int, *, comment: str | None, cadastre: str | None) -> str:
+    """SmartGPS'dagi mavjud geozona bilan tasdiqlash (commit — chaqiruvchida): shakl geozonadan, `customer_zones` unga bog'lanadi."""
+    from app.services.gps import zone_pick
+    g = await zone_pick.resolve(db, c, geozone_id)
+    sh = zone_pick.shape_for(g, c)
+    if sh is None:
+        raise invalid("zone_not_pickable", "Geozona shakli o'qilmadi")
+    if code := geofence_error(sh["geofence"], max_points=SMARTGPS_POINTS, radius=SMARTGPS_RADIUS):
+        raise invalid(code, "Geozona shakli CRM'ga mos emas")
+    await _save(db, actor, c, sh["lat"], sh["lng"], sh["geofence"], cadastre, comment, zone_name=g.name or "—")
+    return await zone_pick.link(db, actor, c, g)
+
+
+async def confirm(db: AsyncSession, actor: User, customer_id: int, body: ConfirmIn) -> dict:
+    """«Tasdiqlash» — o'zgarishsiz; «O'zgartirish» — nuqta/geofence/kadastr farq qilsa izoh majburiy.
+    `geozone_id` — SmartGPS'dagi mavjud geozona tanlangan: yuborilgan shakl e'tiborsiz, SmartGPS'ga hech narsa yozilmaydi."""
+    c = await db.get(Customer, customer_id, with_for_update=True)
+    if not c:
+        raise not_found("customer")
+    access.check_scope(actor, c.district_id)
+    if body.geozone_id is not None:
+        zone = await apply_zone(db, actor, c, body.geozone_id, comment=body.comment, cadastre=body.cadastre)
+    else:
+        if code := coords_error(body.lat, body.lng):
+            raise invalid(f"coords_{code}", "Koordinata noto'g'ri")
+        if code := geofence_error(body.geofence):
+            raise invalid(code, "Geofence noto'g'ri (radius 10–3000 m yoki 3+ nuqtali poligon)")
+        await _save(db, actor, c, body.lat, body.lng, body.geofence, body.cadastre, body.comment)
+        from app.services.gps import crm_zones
+        zone = await crm_zones.on_location_saved(db, actor, c, body.smartgps)
     await situation.commit(db)
     await notifications.publish(db)
     return brief(c) | {"smartgps": zone}

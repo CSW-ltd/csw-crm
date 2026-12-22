@@ -501,7 +501,8 @@ export interface GpsWriteInfo { status: GpsTokenStatus; user: string | null; set
 export type CrmZoneState = "pending" | "ok" | "error" | "drift" | "deleted";
 export interface CrmZoneItem { id: number; customer_id: number; customer: string; code: string | null; contract: string | null; district_id: number;
   district: string | null; name: string; state: CrmZoneState; op: "create" | "update" | "delete"; attempts: number; error: string | null;
-  written_at: string | null; requested_at: string | null; requested_by: string | null; delete_note: string | null; need_delete: boolean }
+  written_at: string | null; requested_at: string | null; requested_by: string | null; delete_note: string | null; need_delete: boolean;
+  linked?: boolean }
 export interface CrmZoneUnsent { customer_id: number; customer: string; code: string | null; contract: string | null; district_id: number;
   district: string | null; confirmed_at: string | null }
 export interface CrmZones { items: CrmZoneItem[]; unsent: CrmZoneUnsent[]; ready: Record<string, boolean>; can_write: boolean; delete_note_min: number }
@@ -534,6 +535,14 @@ export interface LocationQueueItem {
   state: "pending" | "missing";
 }
 export interface LocationQueue { items: LocationQueueItem[]; confirmed_today: number }
+/** SmartGPS'dagi mavjud geozona (2026-12-22): tanlansa — shakl CRM'ga, shartnoma o'sha geozonaga bog'lanadi. */
+export interface PickZone { id: number; name: string; kind: "polygon" | "circle"; groups: string[]; distance_m: number | null; match: "exact" | "part" | null;
+  suggest: boolean; color: string | null; taken: { customer: string; contract: string | null } | null; mine: boolean;
+  lat: number; lng: number; geofence: Geofence }
+export interface PickZones { items: PickZone[]; total: number; has_sources: boolean }
+export interface AutoMatchItem { customer: LocationQueueItem["customer"]; contract: LocationQueueItem["contract"]; state: LocationQueueItem["state"];
+  zone: { id: number; name: string; kind: "polygon" | "circle"; groups: string[]; match: "exact" | "part"; distance_m: number | null; color: string | null } }
+export interface AutoMatch { items: AutoMatchItem[]; queue: number }
 /** L: joylashuv holati — kim/qachon tasdiqlagan, GPS legal nuqtasini ko'chirgan bo'lsa izohi */
 export interface LocationInfo { status: string; source: string | null; lat: number | null; lng: number | null; has_geofence: boolean;
   confirmed_by: string | null; confirmed_at: string | null; change: { comment: string | null } | null }

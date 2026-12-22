@@ -1,6 +1,7 @@
 /** Obyekt xaritasi (Leaflet + OSM / sun'iy yo'ldosh): nuqta, radius (doira) yoki poligon geofence.
  * onChange bo'lmasa — faqat ko'rish. `pointOnly` (L, legal) — faqat nuqta: xaritani bosish yoki sudrash, chegara yo'q.
- * `others` (L, GPS navbati) — boshqa kutilayotgan nuqtalar (sariq), bosilsa `onPickOther`. Chizish Geoman orqali (pm:create → qiymat → qatlam olib tashlanadi, xarita props'dan chiziladi). */
+ * `others` (L, GPS navbati) — boshqa kutilayotgan nuqtalar (sariq), bosilsa `onPickOther`.
+ * `zones` (2026-12-22) — SmartGPS'dagi mavjud geozonalar (kulrang, band — qizil uzuq chiziq), bosilsa `onPickZone`; tanlangani — `pickedZone`. Chizish Geoman orqali (pm:create → qiymat → qatlam olib tashlanadi, xarita props'dan chiziladi). */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import UndoIcon from "@mui/icons-material/Undo";
@@ -19,8 +20,10 @@ L.Icon.Default.mergeOptions({ iconUrl, iconRetinaUrl, shadowUrl });
 
 export interface MapValue { lat: number | null; lng: number | null; geofence: Geofence | null }
 export interface MapOther { id: number; lat: number; lng: number; label: string }
+export interface MapZone { id: number; name: string; lat: number; lng: number; geofence: Geofence; taken?: boolean }
 interface Props { value: MapValue; onChange?: (v: MapValue) => void; height?: number; error?: string; pointOnly?: boolean;
-  others?: MapOther[]; onPickOther?: (id: number) => void; hint?: string }
+  others?: MapOther[]; onPickOther?: (id: number) => void; hint?: string;
+  zones?: MapZone[]; onPickZone?: (id: number) => void; pickedZone?: number | null }
 
 /** pointOnly: xaritani bosish — nuqta shu yerga. */
 function ClickPoint({ onPick }: { onPick: (lat: number, lng: number) => void }) {
@@ -100,7 +103,19 @@ function FitOthers({ others }: { others: MapOther[] }) {
   return null;
 }
 
-export default function MapEditor({ value, onChange, height = 360, error, pointOnly, others, onPickOther, hint }: Props) {
+/** Nuqta yo'q bo'lsa — SmartGPS geozonalari ko'rinadigan qilib (bir marta). */
+function FitZones({ zones }: { zones: MapZone[] }) {
+  const map = useMap();
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current || !zones.length) return;
+    done.current = true;
+    map.fitBounds(L.latLngBounds(zones.map((z) => [z.lat, z.lng] as [number, number])), { padding: [40, 40], maxZoom: 16 });
+  }, [map, zones]);
+  return null;
+}
+
+export default function MapEditor({ value, onChange, height = 360, error, pointOnly, others, onPickOther, hint, zones, onPickZone, pickedZone }: Props) {
   const { t } = useI18n();
   const mapRef = useRef<L.Map | null>(null);
   const editable = !!onChange;
@@ -170,6 +185,14 @@ export default function MapEditor({ value, onChange, height = 360, error, pointO
                 url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" />
             </LayersControl.BaseLayer>
           </LayersControl>
+          {zones?.filter((z) => z.id !== pickedZone).map((z) => {
+            const po = { color: z.taken ? "#d32f2f" : "#555", weight: 1.5, dashArray: z.taken ? "4 4" : undefined, fillOpacity: 0.08 };
+            const ev = onPickZone ? { click: () => onPickZone(z.id) } : undefined;
+            const tip = <Tooltip sticky>{z.name}</Tooltip>;
+            return z.geofence.type === "polygon"
+              ? <Polygon key={`z${z.id}`} positions={z.geofence.points} pathOptions={po} eventHandlers={ev}>{tip}</Polygon>
+              : <Circle key={`z${z.id}`} center={[z.lat, z.lng]} radius={z.geofence.radius} pathOptions={po} eventHandlers={ev}>{tip}</Circle>;
+          })}
           {pos && <Marker position={pos} draggable={editable}
             eventHandlers={editable ? { dragend: (e) => { const p = (e.target as L.Marker).getLatLng(); change({ ...value, lat: p.lat, lng: p.lng }); } } : undefined} />}
           {pos && gf?.type === "circle" && <Circle center={pos} radius={gf.radius} pathOptions={{ color: "#1E6FD9" }} />}
@@ -181,6 +204,7 @@ export default function MapEditor({ value, onChange, height = 360, error, pointO
           {editable && pointOnly && <ClickPoint onPick={(lat, lng) => change({ lat, lng, geofence: null })} />}
           <Fit value={value} />
           {!pos && others && <FitOthers others={others} />}
+          {!pos && zones && <FitZones zones={zones} />}
         </MapContainer>
       </Box>
       {error && <Typography variant="caption" color="error">{error}</Typography>}
