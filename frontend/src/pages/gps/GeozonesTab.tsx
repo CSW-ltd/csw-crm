@@ -9,6 +9,7 @@ import ShapeIcon from "@mui/icons-material/PentagonOutlined";
 import { geozonesApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { GZ_COLOR } from "@/components/GeozoneMap";
+import { Bento } from "@/components/map/MapFrame";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -45,6 +46,8 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
   const [hits, setHits] = useState<GzHit[] | null>(null);
   const [menu, setMenu] = useState<{ el: HTMLElement; node: GzNode } | null>(null);
   const [dlg, setDlg] = useState<Dlg | null>(null);
+  const [full, setFull] = useState(false);
+  const [focusShapes, setFocusShapes] = useState<{ zones: GzShape[]; k: string } | null>(null);
 
   const load = useCallback(() => geozonesApi.tree(districtId).then((tr) => {
     setTree(tr);
@@ -110,9 +113,20 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
     return () => clearTimeout(h);
   }, [q, districtId, fail]);
 
+  /** Papka bosildi: belgilanadi (xaritada ko'rinadi), xarita uning chizmasiga yoki ichidagilariga yaqinlashadi. */
+  const focusFolder = (n: GzNode) => {
+    setSelFolder(n.id); setCard(null);
+    setShown((s) => (s.has(n.id) ? s : new Set([...s, n.id])));
+    geozonesApi.shapes([n.id], n.level === "district" && n.district_id ? [n.district_id] : []).then((r) => {
+      const own = r.zones.filter((z) => z.node === n.id);
+      if (r.zones.length) setFocusShapes({ zones: own.length ? own : r.zones, k: `f${n.id}-${Date.now()}` });
+    }).catch(fail);
+  };
   const openFolder = (id: number) => {
     setOpen((o) => { const x = new Set(o); for (let p = byId.get(id)?.parent_id ?? null; p != null; p = byId.get(p)?.parent_id ?? null) x.add(p); return x; });
-    setSelFolder(id); setCard(null); setHits(null); setQ("");
+    setHits(null); setQ("");
+    const n = byId.get(id);
+    if (n) focusFolder(n); else { setSelFolder(id); setCard(null); }
   };
   const openPlace = () => {
     if (districtId == null) return;
@@ -145,7 +159,7 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
         </IconButton>
         <Checkbox size="small" sx={{ p: 0.25 }} checked={shown.has(n.id)} onChange={() => toggleShown(n.id)} inputProps={{ "aria-label": t("gz_show") }} />
         <FolderIcon fontSize="small" sx={{ color: n.kind === "sgroup" ? "success.main" : n.kind === "mahalla" ? "info.main" : "warning.main" }} />
-        <Box component="button" onClick={() => { setSelFolder(n.id); setCard(null); }} sx={{ flex: 1, minWidth: 0, textAlign: "left", border: 0, bgcolor: "transparent",
+        <Box component="button" onClick={() => focusFolder(n)} data-gz-name={n.name} sx={{ flex: 1, minWidth: 0, textAlign: "left", border: 0, bgcolor: "transparent",
           font: "inherit", fontSize: 13.5, fontWeight: 600, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "text.primary" }}>
           {n.name}</Box>
         {n.geozone_id != null && <Tooltip title={t("gz_has_shape")}><ShapeIcon sx={{ fontSize: 16, color: "primary.main" }} data-gz-shape={n.name} /></Tooltip>}
@@ -178,8 +192,7 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
   const targets = (pred: (n: GzNode) => boolean) => (tree?.nodes ?? []).filter(pred)
     .map((n) => ({ id: n.id, label: pathOf(n.id).slice(2).join(" › ") || n.name })).sort((a, b) => a.label.localeCompare(b.label));
 
-  return (
-    <Stack spacing={1.5} id="geozones">
+  const header = (
       <Stack direction={{ xs: "column", sm: "row" }} alignItems={{ sm: "flex-end" }} spacing={1}>
         <Box sx={{ flex: 1 }}>
           <Typography variant="h6" fontWeight={700}>{t("gz_title")}</Typography>
@@ -189,14 +202,16 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
         {canGroups && districtId != null && <Tooltip title={t("gz_place_hint")}><Button variant="outlined" onClick={openPlace} data-action="gz-place">
           {t("gz_place")}</Button></Tooltip>}
       </Stack>
+  );
+  const layersBar = (
       <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" data-gz-layers>
         {(["all", ...LAYERS] as const).map((l) => <Chip key={l} clickable onClick={() => setLayer(l)} variant={layer === l ? "filled" : "outlined"}
           color={layer === l ? "primary" : "default"} data-layer={l}
           icon={l === "all" ? undefined : <Box component="span" sx={{ width: 10, height: 10, borderRadius: "3px", bgcolor: GZ_COLOR[l], ml: "8px !important" }} />}
           label={`${t(`gz_layer_${l}` as MessageKey)} ${counts[l] ?? 0}`} />)}
       </Stack>
-      <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems="stretch">
-        <Paper variant="outlined" sx={{ width: { md: 400 }, flexShrink: 0, display: "flex", flexDirection: "column", maxHeight: 720 }}>
+  );
+  const treeBody = <>
           <Box sx={{ p: 1.25, borderBottom: 1, borderColor: "divider" }}>
             <TextField size="small" fullWidth label={t("gz_search")} value={q} onChange={(e) => setQ(e.target.value)} id="gz-search" />
           </Box>
@@ -209,16 +224,8 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
               <Typography variant="caption" color="text.secondary">{h.folders.map((f) => f.path.slice(-2).join(" › ")).join(" · ") || t("gz_ungrouped")}</Typography>
             </Box>) : <Typography color="text.secondary" sx={{ p: 2 }}>{t("gz_nothing")}</Typography>) : rows}
           </Box>
-        </Paper>
-        <Box sx={{ flex: 1, minWidth: 0, position: "relative" }}>
-          {truncated && <Alert severity="info" sx={{ mb: 1 }}>{t("gz_truncated")}</Alert>}
-          {loading && <CircularProgress size={22} sx={{ position: "absolute", top: 12, left: 56, zIndex: 1000 }} />}
-          <Suspense fallback={<Box sx={{ height: 640, display: "grid", placeItems: "center" }}><CircularProgress /></Box>}>
-            <GeozoneMap zones={visible} selected={card?.id ?? null} onPick={(id) => pickZone(id, false)} focusKey={focus}
-              fitKey={`${[...shown].sort().join(",")}-${zones.length}`} />
-          </Suspense>
-          {(card || folder) && <Paper elevation={6} sx={{ position: { md: "absolute" }, top: 12, right: 12, width: { md: 340 }, zIndex: 1000, p: 2, mt: { xs: 1.5, md: 0 },
-            maxHeight: 600, overflow: "auto" }} data-gz-card={card ? "zone" : "folder"}>
+  </>;
+  const cardBody = (card || folder) ? <>
             <Stack direction="row" alignItems="flex-start">
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography variant="caption" color="text.secondary">
@@ -282,7 +289,42 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
                   onClick={() => setDlg({ kind: "shape", node: folder, q: "", hits: null })}>{t("gz_shape_set")}</Button>}
               </Stack>
             </Stack>}
-          </Paper>}
+  </> : null;
+  const map = (
+    <Suspense fallback={<Box sx={{ height: 640, display: "grid", placeItems: "center" }}><CircularProgress /></Box>}>
+      <GeozoneMap zones={visible} selected={card?.id ?? null} onPick={(id) => pickZone(id, true)} focusKey={focus} focus={focusShapes}
+        fitKey={`${[...shown].sort().join(",")}-${zones.length}`} full={full} onFull={setFull} padRight={full ? 440 : 400}
+        overlay={<>
+          <Bento id="gz-bento" sx={{ top: 12, left: 56, width: 380, maxHeight: "calc(100% - 24px)", display: "flex", flexDirection: "column" }}>
+            <Box sx={{ p: 1.25, pb: 0.75 }}>
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <Typography fontWeight={700} sx={{ flex: 1 }}>{district?.name ?? t("gz_title")}</Typography>
+                {canGroups && districtId != null && <Button size="small" variant="outlined" onClick={openPlace}>{t("gz_place")}</Button>}
+              </Stack>
+              <Box sx={{ mt: 1, "& .MuiChip-root": { height: 24 } }}>{layersBar}</Box>
+            </Box>
+            {treeBody}
+          </Bento>
+          {cardBody && <Paper elevation={8} sx={{ position: "absolute", top: 12, right: 56, width: 360, zIndex: 1100, p: 2, maxHeight: "calc(100% - 24px)", overflow: "auto" }}
+            data-gz-card={card ? "zone" : "folder"}>{cardBody}</Paper>}
+        </>} />
+    </Suspense>
+  );
+
+  return (
+    <Stack spacing={1.5} id="geozones">
+      {header}
+      {layersBar}
+      <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems="stretch">
+        <Paper variant="outlined" sx={{ width: { md: 400 }, flexShrink: 0, display: "flex", flexDirection: "column", maxHeight: 720 }}>
+          {treeBody}
+        </Paper>
+        <Box sx={{ flex: 1, minWidth: 0, position: "relative" }}>
+          {truncated && <Alert severity="info" sx={{ mb: 1 }}>{t("gz_truncated")}</Alert>}
+          {loading && <CircularProgress size={22} sx={{ position: "absolute", top: 12, left: 56, zIndex: 1000 }} />}
+          {map}
+          {cardBody && !full && <Paper elevation={6} sx={{ position: { md: "absolute" }, top: 12, right: 56, width: { md: 340 }, zIndex: 1000, p: 2, mt: { xs: 1.5, md: 0 },
+            maxHeight: 600, overflow: "auto" }} data-gz-card={card ? "zone" : "folder"}>{cardBody}</Paper>}
         </Box>
       </Stack>
 

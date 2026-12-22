@@ -3831,6 +3831,12 @@ export const MESSAGES = {
   gz_shape_title: ["«{f}» — chizmasi", "«{f}» — геометрия", "«{f}» — shape"],
   gz_shape_hint: ["Mavjud SmartGPS geozonasini tanlang (poligon yoki doira) — u shu papkaning chegarasi bo'ladi", "Выберите существующую геозону SmartGPS (полигон или круг) — она станет границей этой папки", "Pick an existing SmartGPS geofence (polygon or circle) — it becomes this folder's boundary"],
   gz_shape_clear: ["Chizmani olib tashlash", "Убрать геометрию", "Remove shape"],
+  map_full: ["To'liq ekran", "Во весь экран", "Full screen"],
+  map_full_exit: ["To'liq ekrandan chiqish (Esc)", "Выйти из полноэкранного режима (Esc)", "Exit full screen (Esc)"],
+  loc_bento_title: ["Shartnomalar · {n}", "Договоры · {n}", "Contracts · {n}"],
+  loc_full_hint: ["Panelda Nuqta, Radius yoki Poligon tanlab chizing — tugagach «Tasdiqlash» chiqadi", "Нарисуйте точку, радиус или полигон на панели — затем появится «Подтвердить»", "Draw a point, radius or polygon from the panel — then «Confirm» appears"],
+  loc_full_drawn: ["Chizildi — tekshirib tasdiqlang", "Нарисовано — проверьте и подтвердите", "Drawn — check and confirm"],
+  loc_full_confirm: ["Tasdiqlash", "Подтвердить", "Confirm"],
   // backend xato kodlari
   err_folder_shape_taken: ["Bu geozona allaqachon boshqa papkaning chizmasi", "Эта геозона уже геометрия другой папки", "This geofence is already another folder's shape"],
   err_folder_shape_self: ["Bu geozona — shu papkaning o'z chizmasi", "Эта геозона — геометрия этой же папки", "This geofence is this folder's own shape"],

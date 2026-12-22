@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
 
 /** Nuqta: yozuvi faqat ustiga kelganda (hover) chiqadi */
 export type TrackDot = { lat: number; lng: number; color: string; label: string };
@@ -22,7 +23,9 @@ export default function TrackMap({ lines, dots = [], height = 360 }: { lines: Tr
   const pts = [...lines.flatMap((l) => l.points), ...dots.map((d) => [d.lat, d.lng] as [number, number])];
   const k = lines.map((l) => `${l.label}:${l.points.length}:${l.points[0]?.join(",")}`).join("|") + dots.map((d) => `${d.lat},${d.lng}`).join("|");
   return (
-    <MapContainer center={pts[0] ?? [41.3, 64.5]} zoom={13} style={{ height, width: "100%", borderRadius: 8 }} scrollWheelZoom>
+    <MapFrame height={height} bordered={false}>
+    <MapContainer center={pts[0] ?? [41.3, 64.5]} zoom={13} style={{ height: "100%", width: "100%" }} scrollWheelZoom>
+      <MapFrameSync />
       <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" maxZoom={19} />
       <Fit pts={pts} k={k} />
       {lines.map((l, i) => l.points.length > 0 && <Polyline key={i} positions={l.points} pathOptions={{ color: l.color, weight: 4, opacity: 0.9 }} />)}
@@ -33,5 +36,6 @@ export default function TrackMap({ lines, dots = [], height = 360 }: { lines: Tr
       {dots.map((d, i) => <CircleMarker key={`d${i}-${d.lat}-${d.lng}`} center={[d.lat, d.lng]} radius={9}
         pathOptions={{ color: "#fff", weight: 3, fillColor: d.color, fillOpacity: 1 }}><Tooltip direction="top" offset={[0, -8]}>{d.label}</Tooltip></CircleMarker>)}
     </MapContainer>
+    </MapFrame>
   );
 }

@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { LayersControl, MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
 import type { CoverageStick, StickStatus } from "@/types";
 
 const STICK_STATUS_COLOR: Record<StickStatus, string> = { ok: "#2e7d32", prev: "#00897b", tez: "#8e24aa", yoq: "#d32f2f" };
@@ -23,7 +24,9 @@ export default function CoverageMap({ boundary, sticks, labels }: {
 }) {
   const pts = [...(boundary ?? []), ...sticks.flatMap((s) => s.coords)].map(ll);
   return (
-    <MapContainer center={pts[0] ?? [41.3, 64.5]} zoom={14} style={{ height: 320, width: "100%", borderRadius: 8 }} scrollWheelZoom>
+    <MapFrame height={320} bordered={false}>
+    <MapContainer center={pts[0] ?? [41.3, 64.5]} zoom={14} style={{ height: "100%", width: "100%" }} scrollWheelZoom>
+      <MapFrameSync />
       <LayersControl position="topright">
         <LayersControl.BaseLayer checked name="OSM">
           <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" maxZoom={19} />
@@ -41,5 +44,6 @@ export default function CoverageMap({ boundary, sticks, labels }: {
           + (s.speed != null ? ` · ${Math.round(s.speed)} km/soat` : "") + (s.near_m != null ? ` · ${s.near_m} m` : "")}</Tooltip>
       </Polyline>)}
     </MapContainer>
+    </MapFrame>
   );
 }

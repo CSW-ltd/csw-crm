@@ -3,7 +3,7 @@
  * Legal faqat nuqta qo'yadi; chegarani GPS chizadi. Legal nuqtasi ko'chsa yoki kadastri o'zgarsa — izoh majburiy (legal'ga bildirishnoma).
  * «Tasdiqlash va keyingisi» — navbatdagi korxona avtomatik ochiladi.
  * 2026-12-22: tahrirda «Chizish» yoki «SmartGPS geozonasidan» (mavjud geozonaga bog'lash); navbat ustida «Avto-moslash». */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
   Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
@@ -19,6 +19,7 @@ import { AutoMatchView, usePickZones, ZoneList } from "@/components/gps/ZonePick
 import { CustomerPhotos } from "@/components/CustomerPhotos";
 import { useClosed } from "@/hooks/useClosed";
 import { CrmZones } from "@/components/gps/CrmZones";
+import { Bento } from "@/components/map/MapFrame";
 
 const MapEditor = lazy(() => import("@/components/MapEditor"));
 type Filter = "all" | "missing" | "pending";
@@ -53,6 +54,7 @@ function Queue({ onCount, districtId, smartgps }: { onCount?: (n: number) => voi
   const [sel, setSel] = useState<number | null>(null);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [full, setFull] = useState(false);  // to'liq ekran ish joyi (2026-12-22) — shartnoma almashsa ham saqlanadi
   const load = useCallback(async () => {
     const r = await locationsApi.queue(districtId);
     setData(r); onCount?.(r.items.length);
@@ -126,15 +128,41 @@ function Queue({ onCount, districtId, smartgps }: { onCount?: (n: number) => voi
           </Stack>
         </Paper>
         {cur ? <Editor key={cur.customer.id} item={cur} others={items.filter((x) => x.customer.id !== cur.customer.id)}
-          onPick={setSel} onDone={done} smartgps={smartgps} /> : <Alert severity="info">{t("loc_pick")}</Alert>}
+          onPick={setSel} onDone={done} smartgps={smartgps} full={full} onFull={setFull} bento={
+            <Bento id="loc-bento" sx={{ top: 12, left: 56, width: 340, maxHeight: "calc(100% - 120px)", display: "flex", flexDirection: "column" }}>
+              <Box sx={{ p: 1.25, pb: 0.75 }}>
+                <Typography fontWeight={700} sx={{ mb: 1 }}>{t("loc_bento_title", { n: items.length })}</Typography>
+                <TextField size="small" fullWidth label={t("loc_search")} value={q} onChange={(e) => setQ(e.target.value)} />
+                <Stack direction="row" spacing={0.5} sx={{ mt: 0.75 }}>
+                  {(["all", "missing", "pending"] as Filter[]).map((f) => <Chip key={f} size="small" clickable onClick={() => setFilter(f)}
+                    color={filter === f ? "primary" : "default"} variant={filter === f ? "filled" : "outlined"}
+                    label={`${t(`loc_f_${f}`)} · ${f === "all" ? items.length : n[f]}`} />)}
+                </Stack>
+              </Box>
+              <Box sx={{ overflow: "auto", flex: 1, pb: 0.5 }}>
+                {shown.map((x) => { const on = x.customer.id === sel; const d = daysSince(x.since);
+                  return <Box key={x.customer.id} component="button" onClick={() => setSel(x.customer.id)} data-loc-bento={x.customer.id}
+                    sx={{ display: "flex", gap: 1, alignItems: "center", width: "100%", textAlign: "left", border: 0, px: 1.25, py: 0.75, font: "inherit", cursor: "pointer",
+                      bgcolor: on ? "action.selected" : "transparent", borderLeft: 3, borderColor: on ? "primary.main" : "transparent", "&:hover": { bgcolor: "action.hover" } }}>
+                    <Box sx={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, bgcolor: x.state === "missing" ? "error.main" : "warning.main" }} />
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography variant="body2" noWrap><b>{x.contract?.number ?? "—"}</b> · {x.customer.name}</Typography>
+                      <Typography variant="caption" color="text.secondary" noWrap component="div">{x.customer.legal_address ?? "—"}</Typography>
+                    </Box>
+                    <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                      {d == null ? "" : d === 0 ? t("loc_today") : t("loc_days", { n: d })}</Typography>
+                  </Box>; })}
+                {!shown.length && <Typography variant="body2" color="text.secondary" sx={{ p: 1.5 }}>{t("loc_none_found")}</Typography>}
+              </Box>
+            </Bento>} /> : <Alert severity="info">{t("loc_pick")}</Alert>}
       </Box>}
     </Stack>
   );
 }
 
 /** Tanlangan korxona: xarita (tahrir), ma'lumot, rasmlar, kadastr, izoh, «Tasdiqlash va keyingisi». */
-function Editor({ item, others, onPick, onDone, smartgps }: { item: LocationQueueItem; others: LocationQueueItem[]; onPick: (id: number) => void;
-  onDone: () => void; smartgps: boolean }) {
+function Editor({ item, others, onPick, onDone, smartgps, full, onFull, bento }: { item: LocationQueueItem; others: LocationQueueItem[];
+  onPick: (id: number) => void; onDone: () => void; smartgps: boolean; full: boolean; onFull: (v: boolean) => void; bento: ReactNode }) {
   const { t, tErr } = useI18n();
   const c = item.customer;
   const [val, setVal] = useState<MapValue>({ lat: c.lat, lng: c.lng, geofence: c.geofence });
@@ -167,6 +195,34 @@ function Editor({ item, others, onPick, onDone, smartgps }: { item: LocationQueu
       toast(t(zone ? "loc_confirmed_linked" : r.smartgps === "pending" ? "loc_confirmed_gps" : "loc_confirmed_ok"), "success"); onDone();
     } catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); } finally { setBusy(false); }
   };
+  const drawn = mode === "zone" ? !!picked : val.lat != null && val.lng != null && !!val.geofence;
+  // To'liq ekran: yuqori o'rtada rejim, pastki o'rtada shu shartnomaning tasdiq paneli (chizma tugagach «Tasdiqlash»)
+  const overlay = <>
+    {bento}
+    <Paper elevation={10} id="loc-confirm-bar" sx={{ position: "absolute", bottom: 20, left: "50%", transform: "translateX(-50%)", zIndex: 1100, borderRadius: 3,
+      px: 2, py: 1.25, width: "min(760px, calc(100% - 32px))" }}>
+      <Stack direction="row" spacing={1.25} alignItems="center">
+        <Stack spacing={0.5}>
+          {(["draw", "zone"] as const).map((m) => <Chip key={m} size="small" clickable onClick={() => setMode(m)} color={mode === m ? "primary" : "default"}
+            variant={mode === m ? "filled" : "outlined"} label={t(m === "draw" ? "loc_mode_draw" : "loc_mode_zone")} data-loc-mode-full={m} />)}
+        </Stack>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography fontWeight={700} noWrap>{item.contract?.number ?? "—"} · {c.name}</Typography>
+          <Typography variant="caption" color="text.secondary" noWrap component="div">
+            {drawn ? t(mode === "zone" ? "loc_zone_linked_hint" : "loc_full_drawn") : t(mode === "zone" ? "loc_zone_pick" : "loc_full_hint")}</Typography>
+        </Box>
+        {drawn && (shut ? <Alert severity="info" sx={{ py: 0 }}>{t("fn_action_closed", { reason: shut })}</Alert>
+          : <Button variant="contained" disableElevation onClick={save} disabled={busy || !ready} data-action="loc-confirm-full">{t("loc_full_confirm")}</Button>)}
+      </Stack>
+      {drawn && <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mt: 1 }}>
+        <TextField size="small" label={t("loc_kadastr")} value={cad} onChange={(e) => setCad(e.target.value)} inputProps={{ maxLength: 40 }} sx={{ width: 170 }} />
+        {needComment && <TextField size="small" required error={comment.trim().length < 3} label={t("loc_comment_req")} value={comment}
+          onChange={(e) => setComment(e.target.value)} inputProps={{ maxLength: 500 }} sx={{ flex: 1 }} />}
+        {smartgps && mode === "draw" && <FormControlLabel sx={{ mr: 0, ml: "auto !important" }} control={<Checkbox size="small" checked={toGps} onChange={(e) => setToGps(e.target.checked)} />}
+          label={<Typography variant="body2" noWrap>{t("loc_to_smartgps")}</Typography>} />}
+      </Stack>}
+    </Paper>
+  </>;
   return (
     <Stack spacing={1.5} id="loc-editor" data-loc-editor={c.id} sx={{ minWidth: 0 }}>
       <Paper variant="outlined" sx={{ p: 1.5 }}>
@@ -176,11 +232,11 @@ function Editor({ item, others, onPick, onDone, smartgps }: { item: LocationQueu
             color={mode === m ? "primary" : "default"} variant={mode === m ? "filled" : "outlined"} label={t(m === "draw" ? "loc_mode_draw" : "loc_mode_zone")} />)}
         </Stack>
         {mode === "draw" ? <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
-          <MapEditor key="draw" value={val} onChange={setVal} height={460} others={pins} onPickOther={onPick} />
+          <MapEditor key="draw" value={val} onChange={setVal} height={460} others={pins} onPickOther={onPick} full={full} onFull={onFull} overlay={overlay} />
         </Suspense> : <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", xl: "minmax(0, 1fr) 320px" }, alignItems: "start" }}>
           <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
             <MapEditor key="zone" value={eff} height={460} zones={mapZones} onPickZone={pickById} pickedZone={picked?.id ?? null}
-              hint={t("loc_zone_pick")} />
+              hint={t("loc_zone_pick")} full={full} onFull={onFull} overlay={overlay} />
           </Suspense>
           <ZoneList data={zones} q={zq} onQ={setZq} picked={picked?.id ?? null} onPick={(z) => !z.taken && setPicked(z)} />
         </Box>}

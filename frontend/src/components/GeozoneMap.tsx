@@ -1,10 +1,11 @@
 /** Dispatch «Geozonalar» xaritasi (G1a): tanlangan guruhlardagi geozonalar qatlam rangida, tasdiq kutayotgan / SmartGPS'da yo'q
  * (gone) — shtrix, tanlangani — qalin ko'k. Ko'p shakl uchun canvas rejimi (preferCanvas). Lazy yuklanadi. */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Circle, LayersControl, MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
 import type { GzLayer, GzShape } from "@/types";
+import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
 
 export const GZ_COLOR: Record<GzLayer, string> = { boundary: "#2f6fd6", stick: "#2e9e5b", msp: "#d97706", kon: "#0e7490", contract: "#7c3aed",
   poligon: "#6b7280", other: "#db2777" };
@@ -25,15 +26,37 @@ function Fit({ zones, k }: { zones: GzShape[]; k: string }) {
   return null;
 }
 
-export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, height = 640 }: {
+/** Berilgan shakllarga yaqinlashish (papka bosilganda — uning chizmasi yoki ichidagilari); k o'zgarganda. */
+function FitShapes({ zones, k, padRight = 0 }: { zones: GzShape[]; k: string; padRight?: number }) {
+  const map = useMap();
+  useEffect(() => {
+    const pts = zones.flatMap(pointsOf);
+    if (!pts.length) return;
+    const b = L.latLngBounds(pts);
+    // o'ngdagi karta xaritaning katta qismini yopmasa — shakl kartaning chap tomonida ko'rinsin
+    const right = padRight && map.getSize().x > padRight * 2 ? padRight : 48;
+    map.flyToBounds(b, { paddingTopLeft: [48, 48], paddingBottomRight: [right, 48], maxZoom: 18, duration: 0.6 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, k]);
+  return null;
+}
+
+export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight }: {
   zones: GzShape[]; selected: number | null; onPick: (id: number) => void; fitKey: string;
-  /** o'zgarganda xarita tanlangan geozonaga yaqinlashadi (ro'yxat / qidiruvdan tanlanganda; xaritada bosilganda — yo'q) */
-  focusKey?: string; height?: number | string;
+  /** o'zgarganda xarita tanlangan geozonaga yaqinlashadi */
+  focusKey?: string;
+  /** papka / geozona bosilganda yaqinlashadigan shakllar (k — har bosishda yangi) */
+  focus?: { zones: GzShape[]; k: string } | null;
+  height?: number | string; full?: boolean; onFull?: (v: boolean) => void; overlay?: ReactNode;
+  /** o'ng tomonda karta ochiq bo'lsa — uning kengligi (px) */
+  padRight?: number;
 }) {
   const sel = useMemo(() => zones.find((z) => z.id === selected) ?? null, [zones, selected]);
   const center = zones.length ? pointsOf(zones[0])[0] : ([41.3, 64.5] as [number, number]);
   return (
-    <MapContainer center={center} zoom={zones.length ? 13 : 6} preferCanvas style={{ height, width: "100%", borderRadius: 12 }} scrollWheelZoom>
+    <MapFrame height={height} full={full} onFull={onFull} overlay={overlay} id="gz-map">
+    <MapContainer center={center} zoom={zones.length ? 13 : 6} preferCanvas style={{ height: "100%", width: "100%" }} scrollWheelZoom>
+      <MapFrameSync />
       <LayersControl position="topright">
         <LayersControl.BaseLayer checked name="OSM">
           <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" maxZoom={19} />
@@ -55,7 +78,9 @@ export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, 
         if (z.kind === "line") return <Polyline key={z.id} positions={pointsOf(z)} pathOptions={opt} eventHandlers={ev}>{tip}</Polyline>;
         return <Polygon key={z.id} positions={pointsOf(z)} pathOptions={opt} eventHandlers={ev}>{tip}</Polygon>;
       })}
-      {sel && focusKey && <Fit zones={[sel]} k={focusKey} />}
+      {sel && focusKey && <FitShapes zones={[sel]} k={focusKey} padRight={padRight} />}
+      {focus && <FitShapes zones={focus.zones} k={focus.k} padRight={padRight} />}
     </MapContainer>
+    </MapFrame>
   );
 }

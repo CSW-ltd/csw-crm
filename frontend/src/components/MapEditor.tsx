@@ -2,8 +2,8 @@
  * onChange bo'lmasa — faqat ko'rish. `pointOnly` (L, legal) — faqat nuqta: xaritani bosish yoki sudrash, chegara yo'q.
  * `others` (L, GPS navbati) — boshqa kutilayotgan nuqtalar (sariq), bosilsa `onPickOther`.
  * `zones` (2026-12-22) — SmartGPS'dagi mavjud geozonalar (kulrang, band — qizil uzuq chiziq), bosilsa `onPickZone`; tanlangani — `pickedZone`. Chizish Geoman orqali (pm:create → qiymat → qatlam olib tashlanadi, xarita props'dan chiziladi). */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Stack, TextField, Typography } from "@mui/material";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, Stack, TextField, Typography } from "@mui/material";
 import UndoIcon from "@mui/icons-material/Undo";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -15,7 +15,10 @@ import shadowUrl from "leaflet/dist/images/marker-shadow.png";
 import { Circle, CircleMarker, LayersControl, MapContainer, Marker, Polygon, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import { useI18n } from "@/i18n/I18nContext";
 import type { Geofence } from "@/types";
+import { FloatPanel, MapFrame, MapFrameSync } from "@/components/map/MapFrame";
 
+// Vite import qilgan URL'lar to'liq — Leaflet o'z yo'lini (CSS'dan aniqlangan) oldiga qo'shmasin (aks holda «…/images//…» buzuq rasm)
+L.Icon.Default.imagePath = "";
 L.Icon.Default.mergeOptions({ iconUrl, iconRetinaUrl, shadowUrl });
 
 export interface MapValue { lat: number | null; lng: number | null; geofence: Geofence | null }
@@ -23,7 +26,9 @@ export interface MapOther { id: number; lat: number; lng: number; label: string 
 export interface MapZone { id: number; name: string; lat: number; lng: number; geofence: Geofence; taken?: boolean }
 interface Props { value: MapValue; onChange?: (v: MapValue) => void; height?: number; error?: string; pointOnly?: boolean;
   others?: MapOther[]; onPickOther?: (id: number) => void; hint?: string;
-  zones?: MapZone[]; onPickZone?: (id: number) => void; pickedZone?: number | null }
+  zones?: MapZone[]; onPickZone?: (id: number) => void; pickedZone?: number | null;
+  /** to'liq ekran (2026-12-22): boshqariladigan holat (berilmasa — ichki) va to'liq ekrandagi qo'shimcha panellar */
+  full?: boolean; onFull?: (v: boolean) => void; overlay?: ReactNode }
 
 /** pointOnly: xaritani bosish — nuqta shu yerga. */
 function ClickPoint({ onPick }: { onPick: (lat: number, lng: number) => void }) {
@@ -115,7 +120,11 @@ function FitZones({ zones }: { zones: MapZone[] }) {
   return null;
 }
 
-export default function MapEditor({ value, onChange, height = 360, error, pointOnly, others, onPickOther, hint, zones, onPickZone, pickedZone }: Props) {
+export default function MapEditor({ value, onChange, height = 360, error, pointOnly, others, onPickOther, hint, zones, onPickZone, pickedZone, full: fullProp,
+  onFull, overlay }: Props) {
+  const [ownFull, setOwnFull] = useState(false);
+  const full = fullProp ?? ownFull;
+  const setFull = onFull ?? setOwnFull;
   const { t } = useI18n();
   const mapRef = useRef<L.Map | null>(null);
   const editable = !!onChange;
@@ -159,9 +168,7 @@ export default function MapEditor({ value, onChange, height = 360, error, pointO
   const draw = (shape: "Marker" | "Circle" | "Polygon") => mapRef.current?.pm.enableDraw(shape, { finishOn: shape === "Polygon" ? "dblclick" : undefined });
   const gf = value.geofence;
   const pos = value.lat != null && value.lng != null ? [value.lat, value.lng] as [number, number] : null;
-  return (
-    <Stack spacing={1} sx={{ gridColumn: "1 / -1" }} id="map-editor">
-      {editable && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
+  const tools = editable && <>
         <Button size="small" variant="outlined" startIcon={<UndoIcon />} onClick={undo} disabled={!canUndo && !drawing} id="map-undo"
           title="Ctrl/Cmd+Z">{t("map_undo")}</Button>
         {!pointOnly && <>
@@ -172,9 +179,15 @@ export default function MapEditor({ value, onChange, height = 360, error, pointO
         {gf?.type === "circle" && <TextField size="small" type="number" label={t("map_radius_m")} value={gf.radius} sx={{ width: 140 }}
           inputProps={{ min: 10, max: 3000 }} onChange={(e) => change({ ...value, geofence: { type: "circle", radius: Math.max(0, Number(e.target.value) || 0) } })} />}
         {(pos || gf) && <Button size="small" color="error" onClick={() => change({ lat: null, lng: null, geofence: null })} id="map-clear">{t("map_clear")}</Button>}
+  </>;
+  return (
+    <Stack spacing={1} sx={{ gridColumn: "1 / -1" }} id="map-editor">
+      {editable && !full && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
+        {tools}
         <Typography variant="caption" color="text.secondary">{hint ?? t(pointOnly ? "map_hint_point" : "map_hint")}</Typography>
       </Stack>}
-      <Box sx={{ height, borderRadius: 1, overflow: "hidden", border: 1, borderColor: error ? "error.main" : "divider" }}>
+      <MapFrame height={height} full={full} onFull={setFull} sx={error ? { borderColor: "error.main" } : undefined}
+        overlay={<>{editable && <FloatPanel storageKey="map-tools" initial={{ x: 420, y: 12 }} id="map-tools">{tools}</FloatPanel>}{overlay}</>}>
         <MapContainer center={center} zoom={pos ? 16 : 6} style={{ height: "100%", width: "100%" }} ref={mapRef} scrollWheelZoom>
           <LayersControl position="topright">
             <LayersControl.BaseLayer checked name={t("map_layer_map")}>
@@ -205,8 +218,9 @@ export default function MapEditor({ value, onChange, height = 360, error, pointO
           <Fit value={value} />
           {!pos && others && <FitOthers others={others} />}
           {!pos && zones && <FitZones zones={zones} />}
+          <MapFrameSync />
         </MapContainer>
-      </Box>
+      </MapFrame>
       {error && <Typography variant="caption" color="error">{error}</Typography>}
     </Stack>
   );

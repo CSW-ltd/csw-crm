@@ -1,10 +1,10 @@
 /** Jonli xarita (GPS PR-C, Leaflet + OSM / sun'iy yo'ldosh): mahalla chegaralari, tayoqchalar, mashinalar (holat rangida,
  * yo'nalish strelkasi bilan) va tanlangan mashinaning kunlik izi. Faqat ko'rish. Lazy yuklanadi (alohida bo'lak). */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box } from "@mui/material";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Circle, LayersControl, MapContainer, Marker, Polygon, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
+import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
 import { useI18n } from "@/i18n/I18nContext";
 import type { LiveVehicle, MapLayers, VehicleTrackDay } from "@/types";
 import { BOUNDARY_COLOR, STATE_COLOR, STICK_COLOR, type VehicleState, vehicleState } from "./liveMapShared";
@@ -81,7 +81,7 @@ export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selec
   const mahallaName = useMemo(() => new Map(layers?.mahallas.map((m) => [m.id, m.name]) ?? []), [layers]);
   const sel = vehicles.find((v) => v.id === selected) ?? null;
   return (
-    <Box sx={{ height, borderRadius: 1, overflow: "hidden", border: 1, borderColor: "divider" }} id="live-map">
+    <MapFrame height={height} id="live-map">
       <MapContainer center={UZ} zoom={6} style={{ height: "100%", width: "100%" }} scrollWheelZoom preferCanvas>
         <LayersControl position="topright">
           <LayersControl.BaseLayer checked name={t("map_layer_map")}>
@@ -124,7 +124,8 @@ export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selec
         <Fit layers={layers} vehicles={vehicles} viewKey={viewKey} />
         <FitTrack track={track} />
         {!track && <FlyTo v={sel} />}
+        <MapFrameSync />
       </MapContainer>
-    </Box>
+    </MapFrame>
   );
 }
