@@ -30,5 +30,5 @@ def allowed() -> bool:
 
 
 def registry() -> dict:
-    from app.scenarios import zone_pick, zones_gone
-    return {"zone_pick": zone_pick, "zones_gone": zones_gone}  # tartib muhim: zones_gone zone_pick olib kelgan geozonalardan
+    from app.scenarios import geozones, zone_pick, zones_gone
+    return {"zone_pick": zone_pick, "zones_gone": zones_gone, "geozones": geozones}  # tartib muhim: zones_gone zone_pick olib kelgan geozonalardan

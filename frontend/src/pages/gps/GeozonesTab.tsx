@@ -1,0 +1,302 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Alert, Box, Button, Chip, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem,
+  Paper, Stack, TextField, Tooltip, Typography } from "@mui/material";
+import ChevronIcon from "@mui/icons-material/ChevronRight";
+import FolderIcon from "@mui/icons-material/FolderOutlined";
+import MoreIcon from "@mui/icons-material/MoreVert";
+import CloseIcon from "@mui/icons-material/Close";
+import { geozonesApi } from "@/api/endpoints";
+import { errorCode, errorMessage } from "@/api/client";
+import { GZ_COLOR } from "@/components/GeozoneMap";
+import { useI18n } from "@/i18n/I18nContext";
+import type { MessageKey } from "@/i18n/messages";
+import { toast } from "@/lib/alerts";
+import type { GzHit, GzLayer, GzNode, GzShape, GzTree, GzZoneCard } from "@/types";
+
+const GeozoneMap = lazy(() => import("@/components/GeozoneMap"));
+const LAYERS: GzLayer[] = ["boundary", "stick", "msp", "kon", "contract", "poligon", "other"];
+const fmt = (n: number) => n.toLocaleString("ru-RU");
+const U = (did: number) => -did;  // «Guruhsiz» virtual tugun id'si (manfiy — tuman id)
+type Dlg = { kind: "create" | "rename"; node: GzNode; name: string } | { kind: "move"; node: GzNode; to: number | "" }
+  | { kind: "delete"; node: GzNode; note: string } | { kind: "add"; zone: GzZoneCard; to: number | "" };
+
+/**
+ * Dispatch «Geozonalar» (G1a, 2026-12-22): chapda cheksiz guruh daraxti (Respublika › Viloyat › Tuman › …; SmartGPS guruhlari —
+ * avto papka), belgilanganlari xaritada; geozona / guruh kartasi. Guruh amallari — «⋮» menyusida (huquq bo'yicha).
+ * SmartGPS'ga hech narsa yozilmaydi — geozona tahriri G1b'da.
+ */
+export function GeozonesTab({ districtId, canGroups }: { districtId?: number; canGroups: boolean }) {
+  const { t, tErr } = useI18n();
+  const fail = useCallback((e: unknown) => toast(tErr(errorCode(e), errorMessage(e)), "error"), [tErr]);
+  const [tree, setTree] = useState<GzTree | null>(null);
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [shown, setShown] = useState<Set<number>>(new Set());
+  const [zones, setZones] = useState<GzShape[]>([]);
+  const [truncated, setTruncated] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [layer, setLayer] = useState<GzLayer | "all">("all");
+  const [selFolder, setSelFolder] = useState<number | null>(null);
+  const [card, setCard] = useState<GzZoneCard | null>(null);
+  const [focus, setFocus] = useState<string | undefined>();
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<GzHit[] | null>(null);
+  const [menu, setMenu] = useState<{ el: HTMLElement; node: GzNode } | null>(null);
+  const [dlg, setDlg] = useState<Dlg | null>(null);
+
+  const load = useCallback(() => geozonesApi.tree(districtId).then((tr) => {
+    setTree(tr);
+    setOpen((o) => {
+      if (o.size) return o;  // birinchi yuklash: tumangacha yoyiladi
+      return new Set(tr.nodes.filter((n) => n.level !== "district" && n.level !== "group").map((n) => n.id));
+    });
+    setShown((s) => {
+      if (s.size || districtId == null) return s;
+      const d = tr.nodes.find((n) => n.level === "district" && n.district_id === districtId);
+      return d ? new Set([d.id, U(districtId)]) : s;
+    });
+  }).catch(fail), [districtId, fail]);
+  useEffect(() => { load(); }, [load]);
+
+  const byId = useMemo(() => new Map((tree?.nodes ?? []).map((n) => [n.id, n])), [tree]);
+  const kids = useMemo(() => {
+    const m = new Map<number | null, GzNode[]>();
+    for (const n of tree?.nodes ?? []) m.set(n.parent_id, [...(m.get(n.parent_id) ?? []), n]);
+    return m;
+  }, [tree]);
+  const pathOf = useCallback((id: number) => {
+    const out: string[] = [];
+    for (let p: number | null = id; p != null; p = byId.get(p)?.parent_id ?? null) out.unshift(byId.get(p)?.name ?? "");
+    return out;
+  }, [byId]);
+  const subtree = useCallback((id: number) => {
+    const out = new Set<number>([id]);
+    const st = [id];
+    while (st.length) for (const c of kids.get(st.pop()!) ?? []) if (!out.has(c.id)) { out.add(c.id); st.push(c.id); }
+    return out;
+  }, [kids]);
+
+  // Belgilangan guruhlar → xarita shakllari
+  useEffect(() => {
+    const folders = [...shown].filter((i) => i > 0), ung = [...shown].filter((i) => i < 0).map((i) => -i);
+    if (!folders.length && !ung.length) { setZones([]); return; }
+    setLoading(true);
+    geozonesApi.shapes(folders, ung).then((r) => { setZones(r.zones); setTruncated(r.truncated); }).catch(fail).finally(() => setLoading(false));
+  }, [shown, tree, fail]);
+
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: zones.length };
+    for (const z of zones) c[z.layer] = (c[z.layer] ?? 0) + 1;
+    return c;
+  }, [zones]);
+  const visible = useMemo(() => {
+    const base = layer === "all" ? zones : zones.filter((z) => z.layer === layer);
+    if (card && !base.some((z) => z.id === card.id))  // qidiruvdan tanlangani — belgilanmagan guruhda bo'lsa ham ko'rinadi
+      return [...base, { id: card.id, name: card.name, kind: card.kind, coords: card.coords, radius: card.radius_m, width: card.width_m,
+        color: card.color, layer: card.layer, gone: !!card.gone_at, district_id: card.district_id }];
+    return base;
+  }, [zones, layer, card]);
+
+  const pickZone = useCallback((id: number, fly: boolean) => {
+    setSelFolder(null);
+    geozonesApi.zone(id).then((c) => { setCard(c); if (fly) setFocus(`${id}-${Date.now()}`); }).catch(fail);
+  }, [fail]);
+
+  useEffect(() => {
+    if (q.trim().length < 2) { setHits(null); return; }
+    const h = setTimeout(() => geozonesApi.search(q.trim(), districtId).then(setHits).catch(fail), 250);
+    return () => clearTimeout(h);
+  }, [q, districtId, fail]);
+
+  const toggleShown = (id: number) => setShown((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const run = async (fn: () => Promise<unknown>, ok: MessageKey) => {
+    try { await fn(); toast(t(ok), "success"); setDlg(null); await load(); if (card) pickZone(card.id, false); } catch (e) { fail(e); }
+  };
+
+  const rows: JSX.Element[] = [];
+  const walk = (parent: number | null, depth: number) => {
+    for (const n of kids.get(parent) ?? []) {
+      const ch = kids.get(n.id) ?? [];
+      const has = ch.length > 0 || (n.ungrouped ?? 0) > 0;
+      const isOpen = open.has(n.id);
+      rows.push(<Stack key={n.id} direction="row" alignItems="center" spacing={0.5} data-gz-node={n.name}
+        sx={{ pl: `${4 + depth * 16}px`, pr: 0.5, minHeight: 32, bgcolor: selFolder === n.id ? "action.selected" : undefined }}>
+        <IconButton size="small" sx={{ visibility: has ? "visible" : "hidden", p: 0.25 }} aria-label={isOpen ? t("gz_collapse") : t("gz_expand")}
+          onClick={() => setOpen((o) => { const x = new Set(o); if (x.has(n.id)) x.delete(n.id); else x.add(n.id); return x; })}>
+          <ChevronIcon fontSize="small" sx={{ transform: isOpen ? "rotate(90deg)" : "none", transition: "transform .15s" }} />
+        </IconButton>
+        <Checkbox size="small" sx={{ p: 0.25 }} checked={shown.has(n.id)} onChange={() => toggleShown(n.id)} inputProps={{ "aria-label": t("gz_show") }} />
+        <FolderIcon fontSize="small" sx={{ color: n.auto ? "success.main" : "warning.main" }} />
+        <Box component="button" onClick={() => { setSelFolder(n.id); setCard(null); }} sx={{ flex: 1, minWidth: 0, textAlign: "left", border: 0, bgcolor: "transparent",
+          font: "inherit", fontSize: 13.5, fontWeight: 600, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "text.primary" }}>
+          {n.name}</Box>
+        {n.auto && <Tooltip title={t("gz_auto_hint")}><Chip size="small" label="SmartGPS" color="success" variant="outlined" sx={{ height: 20 }} /></Tooltip>}
+        {n.gone > 0 && <Tooltip title={t("gz_gone_hint")}><Chip size="small" label={t("gz_gone_n", { n: n.gone })} color="warning" sx={{ height: 20 }} /></Tooltip>}
+        <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+          {n.level === "group" ? `${fmt(n.own)} / ${fmt(n.total)}` : fmt(n.total)}</Typography>
+        {canGroups && (n.can_add || n.can_move) && <IconButton size="small" sx={{ p: 0.25 }} aria-label={t("more")} data-gz-menu={n.name}
+          onClick={(e) => setMenu({ el: e.currentTarget, node: n })}><MoreIcon fontSize="small" /></IconButton>}
+      </Stack>);
+      if (isOpen) {
+        walk(n.id, depth + 1);
+        if (n.level === "district" && n.district_id && (n.ungrouped ?? 0) > 0) {
+          const u = U(n.district_id);
+          rows.push(<Stack key={u} direction="row" alignItems="center" spacing={0.5} sx={{ pl: `${4 + (depth + 1) * 16 + 26}px`, minHeight: 32 }}>
+            <Checkbox size="small" sx={{ p: 0.25 }} checked={shown.has(u)} onChange={() => toggleShown(u)} inputProps={{ "aria-label": t("gz_show") }} />
+            <Typography variant="body2" sx={{ flex: 1, fontStyle: "italic" }} color="text.secondary">{t("gz_ungrouped")}</Typography>
+            <Typography variant="caption" color="text.secondary">{fmt(n.ungrouped ?? 0)}</Typography>
+          </Stack>);
+        }
+      }
+    }
+  };
+  walk(null, 0);
+
+  const folder = selFolder != null ? byId.get(selFolder) ?? null : null;
+  const district = tree?.nodes.find((n) => n.level === "district" && n.district_id === districtId);
+  // Ko'chirish / qo'shish uchun guruhlar ro'yxati (yo'li bilan)
+  const targets = (pred: (n: GzNode) => boolean) => (tree?.nodes ?? []).filter(pred)
+    .map((n) => ({ id: n.id, label: pathOf(n.id).slice(2).join(" › ") || n.name })).sort((a, b) => a.label.localeCompare(b.label));
+
+  return (
+    <Stack spacing={1.5} id="geozones">
+      <Stack direction={{ xs: "column", sm: "row" }} alignItems={{ sm: "flex-end" }} spacing={1}>
+        <Box sx={{ flex: 1 }}>
+          <Typography variant="h6" fontWeight={700}>{t("gz_title")}</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {district ? t("gz_sub", { d: district.name, n: fmt(district.total) }) : t("gz_sub_all", { n: fmt(tree?.zones ?? 0) })}</Typography>
+        </Box>
+      </Stack>
+      <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" data-gz-layers>
+        {(["all", ...LAYERS] as const).map((l) => <Chip key={l} clickable onClick={() => setLayer(l)} variant={layer === l ? "filled" : "outlined"}
+          color={layer === l ? "primary" : "default"} data-layer={l}
+          icon={l === "all" ? undefined : <Box component="span" sx={{ width: 10, height: 10, borderRadius: "3px", bgcolor: GZ_COLOR[l], ml: "8px !important" }} />}
+          label={`${t(`gz_layer_${l}` as MessageKey)} ${counts[l] ?? 0}`} />)}
+      </Stack>
+      <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems="stretch">
+        <Paper variant="outlined" sx={{ width: { md: 400 }, flexShrink: 0, display: "flex", flexDirection: "column", maxHeight: 720 }}>
+          <Box sx={{ p: 1.25, borderBottom: 1, borderColor: "divider" }}>
+            <TextField size="small" fullWidth label={t("gz_search")} value={q} onChange={(e) => setQ(e.target.value)} id="gz-search" />
+          </Box>
+          <Box sx={{ overflow: "auto", py: 0.5, flex: 1 }}>
+            {!tree && <Box sx={{ p: 2, textAlign: "center" }}><CircularProgress size={24} /></Box>}
+            {hits ? (hits.length ? hits.map((h) => <Box key={h.id} component="button" data-gz-hit={h.name} onClick={() => pickZone(h.id, true)}
+              sx={{ display: "block", width: "100%", textAlign: "left", border: 0, bgcolor: card?.id === h.id ? "action.selected" : "transparent", px: 1.5, py: 0.75,
+                font: "inherit", cursor: "pointer", "&:hover": { bgcolor: "action.hover" } }}>
+              <Typography variant="body2" fontWeight={600}>{h.name ?? `#${h.id}`}</Typography>
+              <Typography variant="caption" color="text.secondary">{h.folders.map((f) => f.path.slice(-2).join(" › ")).join(" · ") || t("gz_ungrouped")}</Typography>
+            </Box>) : <Typography color="text.secondary" sx={{ p: 2 }}>{t("gz_nothing")}</Typography>) : rows}
+          </Box>
+        </Paper>
+        <Box sx={{ flex: 1, minWidth: 0, position: "relative" }}>
+          {truncated && <Alert severity="info" sx={{ mb: 1 }}>{t("gz_truncated")}</Alert>}
+          {loading && <CircularProgress size={22} sx={{ position: "absolute", top: 12, left: 56, zIndex: 1000 }} />}
+          <Suspense fallback={<Box sx={{ height: 640, display: "grid", placeItems: "center" }}><CircularProgress /></Box>}>
+            <GeozoneMap zones={visible} selected={card?.id ?? null} onPick={(id) => pickZone(id, false)} focusKey={focus}
+              fitKey={`${[...shown].sort().join(",")}-${zones.length}`} />
+          </Suspense>
+          {(card || folder) && <Paper elevation={6} sx={{ position: { md: "absolute" }, top: 12, right: 12, width: { md: 340 }, zIndex: 1000, p: 2, mt: { xs: 1.5, md: 0 },
+            maxHeight: 600, overflow: "auto" }} data-gz-card={card ? "zone" : "folder"}>
+            <Stack direction="row" alignItems="flex-start">
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography variant="caption" color="text.secondary">
+                  {card ? card.district : folder ? pathOf(folder.id).slice(0, -1).slice(-3).join(" › ") || t("gz_root") : ""}</Typography>
+                <Typography variant="subtitle1" fontWeight={700} sx={{ wordBreak: "break-word" }}>{card ? card.name ?? `#${card.id}` : folder?.name}</Typography>
+              </Box>
+              <IconButton size="small" aria-label={t("close")} onClick={() => { setCard(null); setSelFolder(null); }}><CloseIcon fontSize="small" /></IconButton>
+            </Stack>
+            {card && <Stack spacing={1} sx={{ mt: 1 }}>
+              {card.gone_at && <Alert severity="warning" sx={{ py: 0 }}>{t("gz_card_gone")}</Alert>}
+              <Box sx={{ display: "grid", gridTemplateColumns: "120px 1fr", gap: "4px 10px", fontSize: 13 }}>
+                <Typography variant="body2" color="text.secondary">{t("gz_kind")}</Typography><Typography variant="body2">{card.kind_uz} · {t(`gz_layer_${card.layer}` as MessageKey)}</Typography>
+                {card.area_m2 != null && <><Typography variant="body2" color="text.secondary">{t("gz_area")}</Typography>
+                  <Typography variant="body2">{card.area_m2 >= 10000 ? `${(card.area_m2 / 10000).toFixed(2)} ga` : `${fmt(card.area_m2)} m²`}</Typography></>}
+                {card.perimeter_m != null && <><Typography variant="body2" color="text.secondary">{card.kind === "line" ? t("gz_length") : t("gz_perimeter")}</Typography>
+                  <Typography variant="body2">{card.perimeter_m >= 1000 ? `${(card.perimeter_m / 1000).toFixed(2)} km` : `${fmt(card.perimeter_m)} m`}</Typography></>}
+                {card.radius_m != null && card.kind === "circle" && <><Typography variant="body2" color="text.secondary">{t("gz_radius")}</Typography>
+                  <Typography variant="body2">{Math.round(card.radius_m)} m</Typography></>}
+                {card.mahallas.length > 0 && <><Typography variant="body2" color="text.secondary">{t("gz_mahalla")}</Typography>
+                  <Typography variant="body2">{card.mahallas.map((m) => m.name).join(", ")}</Typography></>}
+                {card.customer && <><Typography variant="body2" color="text.secondary">{t("gz_customer")}</Typography>
+                  <Typography variant="body2">{card.customer.name}{card.customer.linked ? ` · ${t("cz_linked")}` : ""}</Typography></>}
+                <Typography variant="body2" color="text.secondary">{t("gz_versions")}</Typography><Typography variant="body2">{card.versions.length}</Typography>
+              </Box>
+              <Typography variant="body2" fontWeight={600}>{t("gz_groups_of", { n: card.folders.length })}</Typography>
+              {card.folders.map((f) => { const node = byId.get(f.id); return <Stack key={f.id} direction="row" alignItems="center" spacing={0.5}>
+                <Typography variant="body2" sx={{ flex: 1 }}>{f.path.slice(2).join(" › ")}</Typography>
+                {canGroups && node && !node.auto && node.can_add && <Tooltip title={t("gz_remove_from")}><IconButton size="small" data-gz-unfile={f.id}
+                  onClick={() => run(() => geozonesApi.setItems(f.id, [], [card.id]), "gz_removed")}><CloseIcon fontSize="small" /></IconButton></Tooltip>}
+              </Stack>; })}
+              {!card.folders.length && <Typography variant="body2" color="text.secondary">{t("gz_ungrouped")}</Typography>}
+              {canGroups && <Button size="small" variant="outlined" sx={{ alignSelf: "flex-start" }} data-action="gz-add"
+                onClick={() => setDlg({ kind: "add", zone: card, to: "" })}>{t("gz_add_to")}</Button>}
+              <Typography variant="caption" color="text.secondary">{t("gz_edit_later")}</Typography>
+            </Stack>}
+            {folder && <Stack spacing={1} sx={{ mt: 1 }}>
+              <Box sx={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: "4px 10px" }}>
+                <Typography variant="body2" color="text.secondary">{t("gz_sub_groups")}</Typography><Typography variant="body2">{(kids.get(folder.id) ?? []).length}</Typography>
+                <Typography variant="body2" color="text.secondary">{t("gz_own")}</Typography><Typography variant="body2">{fmt(folder.own)}</Typography>
+                <Typography variant="body2" color="text.secondary">{t("gz_total")}</Typography><Typography variant="body2">{fmt(folder.total)}</Typography>
+              </Box>
+              {folder.auto && <Alert severity="info" sx={{ py: 0 }}>{t("gz_auto_hint")}</Alert>}
+              <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                <Button size="small" variant="contained" disableElevation onClick={() => setShown(new Set([folder.id]))}>{t("gz_only_this")}</Button>
+                {canGroups && folder.can_add && <Button size="small" variant="outlined" onClick={() => setDlg({ kind: "create", node: folder, name: "" })}>{t("gz_new_sub")}</Button>}
+              </Stack>
+            </Stack>}
+          </Paper>}
+        </Box>
+      </Stack>
+
+      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
+        {menu && [
+          menu.node.can_add && <MenuItem key="c" data-gz-act="create" onClick={() => { setDlg({ kind: "create", node: menu.node, name: "" }); setMenu(null); }}>{t("gz_new_sub")}</MenuItem>,
+          menu.node.can_edit && <MenuItem key="r" data-gz-act="rename" onClick={() => { setDlg({ kind: "rename", node: menu.node, name: menu.node.name }); setMenu(null); }}>{t("gz_rename")}</MenuItem>,
+          menu.node.can_move && <MenuItem key="m" data-gz-act="move" onClick={() => { setDlg({ kind: "move", node: menu.node, to: "" }); setMenu(null); }}>{t("gz_move")}</MenuItem>,
+          menu.node.can_edit && <MenuItem key="d" data-gz-act="delete" sx={{ color: "error.main" }} onClick={() => { setDlg({ kind: "delete", node: menu.node, note: "" }); setMenu(null); }}>{t("gz_delete")}</MenuItem>,
+        ].filter(Boolean)}
+      </Menu>
+
+      <Dialog open={!!dlg} onClose={() => setDlg(null)} fullWidth maxWidth="sm">
+        {dlg && (dlg.kind === "create" || dlg.kind === "rename") && <>
+          <DialogTitle>{dlg.kind === "create" ? t("gz_new_sub_in", { f: dlg.node.name }) : t("gz_rename")}</DialogTitle>
+          <DialogContent><TextField autoFocus fullWidth label={t("gz_name")} sx={{ mt: 1 }} value={dlg.name} inputProps={{ maxLength: 200 }}
+            onChange={(e) => setDlg({ ...dlg, name: e.target.value })} id="gz-name" /></DialogContent>
+          <DialogActions><Button onClick={() => setDlg(null)}>{t("cancel")}</Button>
+            <Button variant="contained" disabled={!dlg.name.trim()} data-action="gz-save" onClick={() => run(() => dlg.kind === "create"
+              ? geozonesApi.createFolder(dlg.node.id, dlg.name) : geozonesApi.updateFolder(dlg.node.id, { name: dlg.name }), "gz_saved")}>{t("save")}</Button></DialogActions>
+        </>}
+        {dlg?.kind === "move" && (() => { const sub = subtree(dlg.node.id); const opts = targets((n) => n.district_id === dlg.node.district_id && !sub.has(n.id)
+          && n.id !== dlg.node.parent_id && n.can_add && (n.level === "group" || n.level === "district")); return <>
+          <DialogTitle>{t("gz_move_title", { f: dlg.node.name })}</DialogTitle>
+          <DialogContent><TextField select fullWidth sx={{ mt: 1 }} label={t("gz_move_to")} value={dlg.to} id="gz-move-to"
+            onChange={(e) => setDlg({ ...dlg, to: Number(e.target.value) })}>
+            {opts.map((o) => <MenuItem key={o.id} value={o.id}>{o.label}</MenuItem>)}</TextField></DialogContent>
+          <DialogActions><Button onClick={() => setDlg(null)}>{t("cancel")}</Button>
+            <Button variant="contained" disabled={dlg.to === ""} data-action="gz-save" onClick={() => run(() => geozonesApi.updateFolder(dlg.node.id,
+              { parent_id: Number(dlg.to) }), "gz_saved")}>{t("gz_move")}</Button></DialogActions></>; })()}
+        {dlg?.kind === "delete" && <>
+          <DialogTitle>{t("gz_delete_title", { f: dlg.node.name })}</DialogTitle>
+          <DialogContent>
+            <Alert severity="warning" sx={{ mb: 1.5 }}>{t("gz_delete_hint", { g: (kids.get(dlg.node.id) ?? []).length, z: dlg.node.own,
+              p: byId.get(dlg.node.parent_id ?? -1)?.name ?? "" })}</Alert>
+            <TextField fullWidth multiline minRows={2} label={t("gz_note", { n: tree?.note_min ?? 15 })} value={dlg.note} id="gz-note"
+              onChange={(e) => setDlg({ ...dlg, note: e.target.value })} />
+          </DialogContent>
+          <DialogActions><Button onClick={() => setDlg(null)}>{t("cancel")}</Button>
+            <Button color="error" variant="contained" disabled={dlg.note.trim().length < (tree?.note_min ?? 15)} data-action="gz-delete"
+              onClick={() => run(() => geozonesApi.deleteFolder(dlg.node.id, dlg.note), "gz_deleted")}>{t("gz_delete")}</Button></DialogActions>
+        </>}
+        {dlg?.kind === "add" && (() => { const have = new Set(dlg.zone.folders.map((f) => f.id)); const opts = targets((n) => !n.auto && n.can_add
+          && (n.level === "group" || n.level === "district") && n.district_id === dlg.zone.district_id && !have.has(n.id)); return <>
+          <DialogTitle>{t("gz_add_title", { z: dlg.zone.name ?? "" })}</DialogTitle>
+          <DialogContent><TextField select fullWidth sx={{ mt: 1 }} label={t("gz_add_to")} value={dlg.to} id="gz-add-to"
+            onChange={(e) => setDlg({ ...dlg, to: Number(e.target.value) })}>
+            {opts.map((o) => <MenuItem key={o.id} value={o.id}>{o.label}</MenuItem>)}</TextField>
+            {!opts.length && <Typography color="text.secondary" sx={{ mt: 1 }}>{t("gz_add_none")}</Typography>}</DialogContent>
+          <DialogActions><Button onClick={() => setDlg(null)}>{t("cancel")}</Button>
+            <Button variant="contained" disabled={dlg.to === ""} data-action="gz-save" onClick={() => run(() => geozonesApi.setItems(Number(dlg.to), [dlg.zone.id], []),
+              "gz_added")}>{t("gz_add")}</Button></DialogActions></>; })()}
+      </Dialog>
+    </Stack>
+  );
+}

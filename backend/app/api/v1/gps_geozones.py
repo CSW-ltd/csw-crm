@@ -1,0 +1,83 @@
+"""Dispatch «Geozonalar» (G1a, 2026-12-22): geozonalar guruh daraxti (cheksiz ichma-ich, faqat CRM'da), xarita shakllari,
+geozona kartasi, qidiruv; guruhlarni yaratish / ko'chirish / o'chirish va tarkibi. SmartGPS'ga hech narsa yozilmaydi."""
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import DB, require_roles
+from app.models import User
+from app.models.enums import Role
+from app.services.gps import zone_tree
+
+router = APIRouter(prefix="/gps/geozones", tags=["gps"])
+Gps = Depends(require_roles(Role.gps, Role.admin))
+
+
+def _ids(raw: str | None) -> list[int]:
+    out = []
+    for x in (raw or "").split(","):
+        x = x.strip()
+        if x.isdigit():
+            out.append(int(x))
+    return out[:500]
+
+
+@router.get("/tree")
+async def tree(district_id: int | None = None, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_tree.tree(db, user, district_id)
+
+
+@router.get("/shapes")
+async def shapes(folders: str | None = None, ungrouped: str | None = None, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Xarita: tanlangan guruhlar (ichidagilar bilan, vergul bilan id'lar) va tumanlarning «Guruhsiz» geozonalari."""
+    return await zone_tree.shapes(db, user, _ids(folders), _ids(ungrouped))
+
+
+@router.get("/search")
+async def search(q: str = Query("", max_length=100), district_id: int | None = None, user: User = Gps, db: AsyncSession = DB) -> list[dict]:
+    return await zone_tree.search(db, user, q, district_id)
+
+
+class FolderIn(BaseModel):
+    parent_id: int
+    name: str = Field(max_length=200)
+
+
+class FolderPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    parent_id: int | None = None
+
+
+class FolderDelete(BaseModel):
+    note: str = Field(max_length=500)
+
+
+class ItemsIn(BaseModel):
+    add: list[int] = Field(default_factory=list, max_length=2000)
+    remove: list[int] = Field(default_factory=list, max_length=2000)
+
+
+@router.post("/folders")
+async def create_folder(body: FolderIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_tree.create(db, user, body.parent_id, body.name)
+
+
+@router.patch("/folders/{folder_id}")
+async def update_folder(folder_id: int, body: FolderPatch, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_tree.update(db, user, folder_id, body.name, body.parent_id)
+
+
+@router.post("/folders/{folder_id}/delete")
+async def delete_folder(folder_id: int, body: FolderDelete, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Guruhni o'chirish (izoh ≥15): ichidagi guruh va geozonalar ota guruhga o'tadi."""
+    return await zone_tree.remove(db, user, folder_id, body.note)
+
+
+@router.put("/folders/{folder_id}/items")
+async def folder_items(folder_id: int, body: ItemsIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_tree.set_items(db, user, folder_id, body.add, body.remove)
+
+
+@router.get("/{geozone_id}")
+async def zone(geozone_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_tree.zone(db, user, geozone_id)

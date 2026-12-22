@@ -1,0 +1,61 @@
+/** Dispatch «Geozonalar» xaritasi (G1a): tanlangan guruhlardagi geozonalar qatlam rangida, tasdiq kutayotgan / SmartGPS'da yo'q
+ * (gone) — shtrix, tanlangani — qalin ko'k. Ko'p shakl uchun canvas rejimi (preferCanvas). Lazy yuklanadi. */
+import { useEffect, useMemo } from "react";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import { Circle, LayersControl, MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
+import type { GzLayer, GzShape } from "@/types";
+
+export const GZ_COLOR: Record<GzLayer, string> = { boundary: "#2f6fd6", stick: "#2e9e5b", msp: "#d97706", kon: "#0e7490", contract: "#7c3aed",
+  poligon: "#6b7280", other: "#db2777" };
+const ll = (p: number[]): [number, number] => [p[1], p[0]];
+
+function pointsOf(z: GzShape): [number, number][] {
+  if (z.kind === "circle") return [ll(z.coords as number[])];
+  return (z.coords as number[][]).map(ll);
+}
+
+function Fit({ zones, k }: { zones: GzShape[]; k: string }) {
+  const map = useMap();
+  useEffect(() => {
+    const pts = zones.flatMap(pointsOf);
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [24, 24], maxZoom: 17 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, k]);
+  return null;
+}
+
+export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, height = 640 }: {
+  zones: GzShape[]; selected: number | null; onPick: (id: number) => void; fitKey: string;
+  /** o'zgarganda xarita tanlangan geozonaga yaqinlashadi (ro'yxat / qidiruvdan tanlanganda; xaritada bosilganda — yo'q) */
+  focusKey?: string; height?: number | string;
+}) {
+  const sel = useMemo(() => zones.find((z) => z.id === selected) ?? null, [zones, selected]);
+  const center = zones.length ? pointsOf(zones[0])[0] : ([41.3, 64.5] as [number, number]);
+  return (
+    <MapContainer center={center} zoom={zones.length ? 13 : 6} preferCanvas style={{ height, width: "100%", borderRadius: 12 }} scrollWheelZoom>
+      <LayersControl position="topright">
+        <LayersControl.BaseLayer checked name="OSM">
+          <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" maxZoom={19} />
+        </LayersControl.BaseLayer>
+        <LayersControl.BaseLayer name="Esri">
+          <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" maxZoom={19}
+            attribution="&copy; Esri" />
+        </LayersControl.BaseLayer>
+      </LayersControl>
+      <Fit zones={zones} k={fitKey} />
+      {zones.map((z) => {
+        const on = z.id === selected;
+        const color = on ? "#1f5fbf" : z.gone ? "#c2410c" : GZ_COLOR[z.layer];
+        const opt = { color, weight: on ? 4 : z.layer === "stick" ? 5 : 2, opacity: 0.9, dashArray: z.gone ? "6 5" : undefined,
+          fillOpacity: on ? 0.3 : 0.12 };
+        const tip = <Tooltip sticky>{z.name ?? `#${z.id}`}</Tooltip>;
+        const ev = { click: () => onPick(z.id) };
+        if (z.kind === "circle") return <Circle key={z.id} center={ll(z.coords as number[])} radius={z.radius ?? z.width ?? 10} pathOptions={opt} eventHandlers={ev}>{tip}</Circle>;
+        if (z.kind === "line") return <Polyline key={z.id} positions={pointsOf(z)} pathOptions={opt} eventHandlers={ev}>{tip}</Polyline>;
+        return <Polygon key={z.id} positions={pointsOf(z)} pathOptions={opt} eventHandlers={ev}>{tip}</Polygon>;
+      })}
+      {sel && focusKey && <Fit zones={[sel]} k={focusKey} />}
+    </MapContainer>
+  );
+}

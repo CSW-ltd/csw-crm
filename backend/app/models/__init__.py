@@ -915,6 +915,35 @@ class MahallaGeozone(Base):
     role: Mapped[str] = mapped_column(String(10), primary_key=True)
 
 
+class GeozoneFolder(Base):
+    """Geozonalar guruh daraxti (G1a, 2026-12-22) — faqat CRM'da, chuqurlik cheklanmagan: Respublika › Viloyat › Tuman › … .
+    level: republic | region | district — avtomatik (services/gps/zone_tree.ensure), boshqaruvi faqat GPS rol rahbari / admin;
+    group — oddiy guruh. auto=True — SmartGPS geozona guruhi (geozone_group_id) papkasi: nomi va tarkibi har sinxronda SmartGPS'dan.
+    district_id — tuman papkasi va uning ichidagi hamma guruhlarda (doira tekshiruvi); region_id — viloyat papkasida."""
+    __tablename__ = "geozone_folders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("geozone_folders.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    level: Mapped[str] = mapped_column(String(10), default="group", server_default="group")
+    region_id: Mapped[int | None] = mapped_column(ForeignKey("regions.id"))
+    district_id: Mapped[int | None] = mapped_column(ForeignKey("districts.id"), index=True)
+    geozone_group_id: Mapped[int | None] = mapped_column(ForeignKey("geozone_groups.id"), unique=True)
+    auto: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    sort: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class GeozoneFolderItem(Base):
+    """Guruh ↔ geozona: bitta geozona bir nechta guruhda bo'lishi mumkin (SmartGPS'dagi kabi)."""
+    __tablename__ = "geozone_folder_items"
+    folder_id: Mapped[int] = mapped_column(ForeignKey("geozone_folders.id", ondelete="CASCADE"), primary_key=True)
+    geozone_id: Mapped[int] = mapped_column(ForeignKey("geozones.id", ondelete="CASCADE"), primary_key=True, index=True)
+    added_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class GpsObject(Base):
     """МСП yoki konteyner (PR-E1): tumanning SmartGPS'dagi МСП / konteyner hisobot shablonidagi geozona. Worker kunlik
     sinxronda yozadi; group_name — SmartGPS geozona guruhi (yoki shablon jadvali nomi); mahalla_id — markazi qaysi mahalla

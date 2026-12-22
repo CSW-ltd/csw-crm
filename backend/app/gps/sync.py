@@ -23,7 +23,7 @@ from app.models import Geozone, GeozoneGroup, GpsSource, GpsSyncLog
 from app.services import situation
 from app.services.gps import fleet
 from app.services.gps.importer import Zone, apply_mahallas, upsert_zones, zone_from_wialon
-from app.services.gps import zones_gone
+from app.services.gps import zone_tree, zones_gone
 from app.services.gps.names import mfy_key
 
 F_BASE, F_ZONES, F_ZGROUPS = 0x1, 0x1000, 0x100000
@@ -165,6 +165,8 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
         fl = (await fleet.sync_vehicles(db, src.id, src.district_id, units, limited=limited) if src.district_id
               else await fleet.sync_global(db, src.id, units))
         await db.flush()  # yangi geozonalar id oladi — obyektlar ularga bog'lanadi
+        if src.district_id:  # G1a: SmartGPS guruhlari → tuman ostidagi avto papkalar (nomi va tarkibi)
+            await zone_tree.sync_groups(db, src)
         mst: dict = {}
         if mtpl is False:
             missing.append(objects.templates_of(src)["mahalla"])

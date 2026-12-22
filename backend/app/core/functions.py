@@ -51,6 +51,9 @@ FUNCTIONS: dict[Role, list[Fn]] = {
         Fn("gps_loc_confirm", "action", "nav_g_map", _r("POST /gps/locations/{customer_id}/confirm", "POST /gps/locations/auto-match"),
            "gps_locations"),
         Fn("gps_loc_smartgps", "action", "nav_g_map", _r("POST /gps/zones*"), "gps_locations"),
+        Fn("gps_geozones", "section", "nav_g_map", _r("GET /gps/geozones*")),
+        Fn("gps_geozones_groups", "action", "nav_g_map", _r("POST /gps/geozones/folders*", "PATCH /gps/geozones/folders/{folder_id}",
+                                                             "PUT /gps/geozones/folders/{folder_id}/items"), "gps_geozones"),
         Fn("gps_sites", "section", "nav_g_map", _r("GET /sites*", "POST /sites*", "PUT /sites*")),
     ],
     Role.legal: [
@@ -98,6 +101,8 @@ NAME_UZ: dict[str, str] = {
     "gps_locations": "Joylashuvni tasdiqlash",
     "gps_loc_confirm": "Joylashuvni tasdiqlash tugmasi",
     "gps_loc_smartgps": "Geozonani SmartGPS'ga yuborish / o'chirish",
+    "gps_geozones": "Geozonalar (guruh daraxti, xarita)",
+    "gps_geozones_groups": "Geozona guruhlarini yaratish / ko'chirish / o'chirish",
     "gps_sites": "Obyektlar (bozor, umumiy nuqta)",
     "legal_new_contract": "Yangi shartnoma",
     "legal_sign": "Imzoga yuborish / imzolandi",

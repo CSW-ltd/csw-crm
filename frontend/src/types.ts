@@ -878,3 +878,20 @@ export interface CtrSum { mode: "signed" | "process"; from: string; to: string; 
 export interface CtrStage { key: string; avg: number | null; max: number | null; waiting: number; late: number | null; limit: number | null }
 export interface CtrFunnel { from: string; to: string; funnel: { key: string; value: number }[]; returned: number; stages: CtrStage[];
   total: { avg: number | null; max: number | null; waiting: number; late: number } }
+
+/** G1a (2026-12-22): dispatch «Geozonalar» — guruh daraxti (cheksiz, faqat CRM'da), xarita va karta */
+export type GzLevel = "republic" | "region" | "district" | "group";
+export type GzLayer = "boundary" | "stick" | "msp" | "kon" | "contract" | "poligon" | "other";
+export interface GzNode { id: number; parent_id: number | null; name: string; level: GzLevel; auto: boolean; district_id: number | null;
+  own: number; total: number; gone: number; can_add: boolean; can_edit: boolean; can_move: boolean; ungrouped?: number }
+export interface GzTree { nodes: GzNode[]; note_min: number; zones: number }
+/** coords — [lng, lat]: poligon / chiziq — nuqtalar ro'yxati, doira — markaz */
+export interface GzShape { id: number; name: string | null; kind: "polygon" | "line" | "circle"; coords: number[][] | number[];
+  radius: number | null; width: number | null; color: string | null; layer: GzLayer; gone: boolean; district_id: number | null }
+export interface GzFolderPath { id: number; path: string[]; auto: boolean }
+export interface GzZoneCard { id: number; name: string | null; kind: GzShape["kind"]; kind_uz: string; color: string | null; is_active: boolean;
+  gone_at: string | null; ext_id: number; district_id: number; district: string | null; layer: GzLayer; area_m2: number | null;
+  perimeter_m: number | null; radius_m: number | null; width_m: number | null; folders: GzFolderPath[]; mahallas: { name: string; role: string }[];
+  customer: { id: number; name: string; linked: boolean } | null; versions: { from: string; to: string | null; reason: string; name: string | null }[];
+  updated_at: string | null; coords: number[][] | number[] }
+export interface GzHit { id: number; name: string | null; kind: GzShape["kind"]; district_id: number; folders: GzFolderPath[] }
