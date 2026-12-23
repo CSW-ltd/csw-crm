@@ -917,7 +917,7 @@ export interface GzZoneCard { id: number; name: string | null; kind: GzShape["ki
   gone_at: string | null; ext_id: number; district_id: number; district: string | null; layer: GzLayer; area_m2: number | null;
   perimeter_m: number | null; radius_m: number | null; width_m: number | null; folders: GzFolderPath[]; mahallas: { name: string; role: string }[];
   customer: { id: number; name: string; linked: boolean; zone_id: number; lat: number | null; lng: number | null } | null; versions: { from: string; to: string | null; reason: string; name: string | null }[];
-  rules: number; rights: Record<GzAction, boolean>; once: boolean; crm_state: "new" | "edited" | "deleted" | "synced" | null; write: GzWrite | null;
+  rules: number; rights: Record<GzAction, boolean>; once: boolean; crm_state: "new" | "edited" | "deleted" | "synced" | null; crm_only: boolean; write: GzWrite | null;
   pending: { id: number; kind: GzChange["kind"]; mine: boolean } | null;
   updated_at: string | null; coords: number[][] | number[]; node: { id: number; name: string; path: string[] } | null }
 export interface GzHit { id: number; name: string | null; kind: GzShape["kind"]; district_id: number; folders: GzFolderPath[] }

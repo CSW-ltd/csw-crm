@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict, forbidden, not_found
 from app.db.base import utcnow
-from app.models import District, Geozone, GeozoneWrite, GpsSource, User
+from app.models import District, Geozone, GeozoneFolder, GeozoneWrite, GpsSource, User
 from app.models.enums import Role, SituationLevel
 from app.services import access, notifications, situation
 
@@ -53,9 +53,34 @@ async def make_new(db: AsyncSession, g: Geozone) -> None:
     g.crm_state, g.ext_hash = "new", None
 
 
-async def enqueue(db: AsyncSession, g: Geozone, user_id: int | None) -> GeozoneWrite:
-    """CRM'dagi o'zgarish kuchga kirdi (commit — chaqiruvchida)."""
+async def is_area(db: AsyncSession, g: Geozone) -> bool:
+    """Respublika / viloyat / tuman chegarasi (qaror 2026-12-22) — o'zgarishi faqat CRM'da, SmartGPS'ga yozilmaydi. Belgi (`crm_type=area`)
+    geozonada saqlanadi: chegara o'chirilib, tiklanganda ham bilinadi."""
+    if g.crm_type != "area" and (await db.execute(select(GeozoneFolder.id).where(
+            GeozoneFolder.geozone_id == g.id, GeozoneFolder.level != "group").limit(1))).first() is not None:
+        g.crm_type = "area"
+    return g.crm_type == "area"
+
+
+async def area_changed(db: AsyncSession, new_id: int | None, old_id: int | None, user_id: int | None) -> None:
+    """Hudud chizmasi almashdi: yangisi navbatdan olinadi, avvalgisi yana oddiy geozona (commit — chaqiruvchida)."""
+    await db.flush()
+    if new_id is not None and (g := await db.get(Geozone, new_id)) is not None and await is_area(db, g):
+        await enqueue(db, g, user_id)
+    if old_id is not None and old_id != new_id and (g := await db.get(Geozone, old_id)) is not None and g.crm_type == "area":
+        g.crm_type = None
+        if g.crm_state in ("new", "edited"):
+            await enqueue(db, g, user_id)
+
+
+async def enqueue(db: AsyncSession, g: Geozone, user_id: int | None) -> GeozoneWrite | None:
+    """CRM'dagi o'zgarish kuchga kirdi (commit — chaqiruvchida). Hudud chegarasi — navbatga tushmaydi."""
     w = await row_of(db, g.id, lock=True)
+    if await is_area(db, g):
+        if w is not None:
+            await db.delete(w)
+            await db.flush()
+        return None
     if w is None:
         w = GeozoneWrite(geozone_id=g.id, op="update", state="ok")
         db.add(w)
@@ -94,6 +119,7 @@ async def alert(db: AsyncSession, district_id: int | None, what: str, name: str,
 
 async def mark_drift(db: AsyncSession, items: list[tuple[Geozone, object | None]]) -> int:
     """[(geozona, SmartGPS'dagi Zone yoki None — o'chirilgan)]. Yangi farqlarga bitta umumiy ogohlantirish. Qaytaradi: yangi farqlar."""
+    items = [(g, z) for g, z in items if not await is_area(db, g)]  # hudud chegarasi — CRM'dagisi, farq so'ralmaydi
     if not items:
         return 0
     rows = {w.geozone_id: w for w in (await db.execute(select(GeozoneWrite).where(GeozoneWrite.geozone_id.in_([g.id for g, _ in items])))).scalars()}

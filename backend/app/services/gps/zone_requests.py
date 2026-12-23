@@ -216,7 +216,7 @@ async def extras(db: AsyncSession, user: User, g: Geozone, layer: str, rights: d
     """Geozona kartasi uchun: kutilayotgan so'rov va «Bir marta»."""
     r = (await db.execute(select(GeozoneRequest).where(GeozoneRequest.open_key == f"g{g.id}"))).scalar_one_or_none()
     once = not rights["edit"] and layer in ("boundary", "stick") and await grant_for(db, user, g.id) is not None
-    return {"crm_state": g.crm_state, "once": once, "write": (await zone_writes.briefs(db, {g.id})).get(g.id),
+    return {"crm_state": g.crm_state, "crm_only": await zone_writes.is_area(db, g), "once": once, "write": (await zone_writes.briefs(db, {g.id})).get(g.id),
             "pending": {"id": r.id, "kind": r.kind, "mine": r.created_by_id == user.id} if r else None}
 
 
@@ -355,6 +355,7 @@ async def _apply(db: AsyncSession, r: GeozoneRequest, sh: dict | None) -> None:
     g = await db.get(Geozone, r.geozone_id, with_for_update=True) if r.geozone_id else None
     if g is None or (not g.is_active and r.kind != "restore"):
         raise conflict("zone_inactive", "Geozona endi faol emas — so'rovni rad eting")
+    await zone_writes.is_area(db, g)  # chizmasi olinishidan oldin belgilanadi
     if g.crm_state in (None, "synced"):
         g.ext_hash = g.hash
     if r.kind in ("update", "restore"):

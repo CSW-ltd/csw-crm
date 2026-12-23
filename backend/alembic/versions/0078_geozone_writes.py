@@ -41,10 +41,12 @@ def upgrade() -> None:
     )
     op.create_index("ix_geozone_writes_state", "geozone_writes", ["state"])
     op.execute("UPDATE geozones SET crm_type = 'stick' WHERE crm_state = 'new' AND id IN (SELECT geozone_id FROM mahalla_geozones WHERE role = 'stick')")
+    # respublika / viloyat / tuman chegaralari — faqat CRM'da, navbatga qo'yilmaydi
+    op.execute("UPDATE geozones SET crm_type = 'area' WHERE id IN (SELECT geozone_id FROM geozone_folders WHERE level <> 'group' AND geozone_id IS NOT NULL)")
     op.execute(sa.text(
         "INSERT INTO geozone_writes (geozone_id, op, state, attempts, group_pending, requested_at) "
         "SELECT id, CASE crm_state WHEN 'new' THEN 'create' WHEN 'deleted' THEN 'delete' ELSE 'update' END, 'pending', 0, 0, :now FROM geozones "
-        "WHERE crm_state IN ('new', 'edited') OR (crm_state = 'deleted' AND ext_resource_id <> 0)"
+        "WHERE (crm_state IN ('new', 'edited') OR (crm_state = 'deleted' AND ext_resource_id <> 0)) AND (crm_type IS NULL OR crm_type <> 'area')"
     ).bindparams(sa.bindparam("now", datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0), sa.DateTime)))
 
 

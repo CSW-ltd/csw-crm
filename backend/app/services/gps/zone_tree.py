@@ -656,6 +656,9 @@ async def set_shape(db: AsyncSession, actor: User, folder_id: int, geozone_id: i
                                                                 GeozoneFolderItem.geozone_id == old))).scalar_one_or_none()
         if has is None:
             db.add(GeozoneFolderItem(folder_id=f.parent_id, geozone_id=old, added_by_id=actor.id))
+    if f.level != "group":
+        from app.services.gps import zone_writes
+        await zone_writes.area_changed(db, geozone_id, old, actor.id)
     await zone_rules.guard(db, actor, R)
     g = await db.get(Geozone, geozone_id) if geozone_id else None
     _log(db, actor, f, f"Guruh chizmasi: «{f.name}» — {('«' + (g.name or '#') + '»') if g else 'olib tashlandi'} — {actor.full_name}",

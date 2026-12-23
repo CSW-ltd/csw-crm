@@ -3961,6 +3961,7 @@ export const MESSAGES = {
   n_geozone_adjusted: ["Geozona so'rovingiz tuzatib tasdiqlandi ({what}): «{zone}» — {by}", "Ваш запрос утверждён с исправлением ({what}): «{zone}» — {by}", "Your geofence request was approved with corrections ({what}): «{zone}» — {by}"],
   n_geozone_rejected: ["Geozona so'rovingiz rad etildi ({what}): «{zone}» — {by}. {note}", "Ваш запрос отклонён ({what}): «{zone}» — {by}. {note}", "Your geofence request was rejected ({what}): «{zone}» — {by}. {note}"],
   n_geozone_once: ["«{zone}» chegarasi yoki bitta tayoqchasini bir marta o'zgartirishga ruxsat berildi — {by}", "Разрешено один раз изменить границу или один отрезок «{zone}» — {by}", "You may edit the boundary or one segment of «{zone}» once — {by}"],
+  gze_crm_only: ["Hudud chegarasi: o'zgarishi faqat CRM'da, SmartGPS'ga yozilmaydi", "Граница территории: изменения только в CRM, в SmartGPS не записываются", "Area boundary: changes stay in CRM and are not written to SmartGPS"],
   gze_type: ["Turi", "Тип", "Type"],
   gze_type_hint: ["SmartGPS'da shu turning guruhiga tushadi", "В SmartGPS попадёт в группу этого типа", "Goes into this type's group in SmartGPS"],
   gze_t_msp: ["МСП", "МСП", "Waste site"],

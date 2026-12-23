@@ -382,6 +382,7 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
                 {card.rights.delete && <Button size="small" variant="outlined" color="error" data-action="gze-delete" onClick={() => setDlg({ kind: "zdel", zone: card, note: "" })}>
                   {t(isContract && card.customer!.linked ? "gze_unlink" : "gz_delete")}</Button>}
               </Stack>}
+              {card.crm_only && <Typography variant="caption" color="text.secondary">{t("gze_crm_only")}</Typography>}
               {card.write && <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" data-gz-write={card.write.state}>
                 <Typography variant="body2" color="text.secondary">SmartGPS</Typography>
                 <Chip size="small" color={WRITE_COLOR[card.write.state]} label={t(`gzw_s_${card.write.state}` as MessageKey)} />

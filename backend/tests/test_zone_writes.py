@@ -248,3 +248,30 @@ async def test_scenario(env, client_factory):
     assert (await head.post(f"{API}/writes/{it['id']}/take")).json()["state"] == "ok"
     await _sync(env)
     assert (await head.get(f"{API}/writes")).json()["counts"]["drift"] == 0
+
+
+async def test_area_boundary_stays_in_crm(env, client_factory):
+    """Respublika / viloyat / tuman chegarasi SmartGPS'ga hech qachon yozilmaydi (qaror 2026-12-22)."""
+    head, sm = await client_factory("gps_head"), env["sm"]
+    await _connect(env)
+    gid = await _gid(sm, env["sid"], 208)
+    before = copy.deepcopy(_zones()[208])
+    await _save(head, kind="update", geozone_id=gid, shape=poly())
+    assert (await _w(env, gid)).state == "pending"
+    r = await head.put(f"{API}/folders/{env['dist']}/shape", json={"geozone_id": gid})  # navbatdagisi tuman chegarasi qilindi
+    assert r.status_code == 200, r.text
+    assert await _w(env, gid) is None and await _go(env) == 0
+    r = await _save(head, kind="update", geozone_id=gid, shape=poly(), name="[TEST] Chegara")
+    assert r.json()["state"] == "applied" and (await head.get(f"{API}/{gid}")).json()["crm_only"]
+    assert await _go(env) == 0 and _zones()[208] == before
+    _zones()[208]["n"] = "[TEST] boshqa"
+    await _sync(env)
+    assert await _w(env, gid) is None and (await _z(env, gid)).name == "[TEST] Chegara"  # farq ham so'ralmaydi
+    rid = (await _save(head, kind="delete", geozone_id=gid)).json()["id"]
+    assert await _go(env) == 0 and 208 in _zones()
+    assert (await head.post(f"{API}/changes/{rid}/restore", json={"note": NOTE})).status_code == 200
+    assert await _go(env) == 0 and _zones()[208]["n"] == "[TEST] boshqa" and await _w(env, gid) is None
+    # chegaralikdan chiqdi — yana oddiy geozona, CRM'dagi shakli navbatga (SmartGPS'da farq bo'lsa — rahbar tanlaydi)
+    await head.put(f"{API}/folders/{env['dist']}/shape", json={"geozone_id": gid})
+    await head.put(f"{API}/folders/{env['dist']}/shape", json={"geozone_id": None})
+    assert (await _w(env, gid)).state == "pending"

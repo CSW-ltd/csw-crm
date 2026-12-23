@@ -905,7 +905,8 @@ class Geozone(Base):
     gone_at: Mapped[datetime | None] = mapped_column(DateTime)
     # G1b-3: CRM'da yaratilgan (new, ext_resource_id=0, manfiy ext_id) | o'zgartirilgan (edited) | o'chirilgan (deleted) — SmartGPS sinxroni
     # shaklini / holatini qaytarmaydi; synced — SmartGPS'ga yozilgan (G1b-4), qo'lda o'zgarsa — farq (drift). ext_hash — CRM o'zgartirgan
-    # paytdagi SmartGPS holati. crm_type — CRM'da yaratilganda tanlangan tur (msp | kon | poligon | other; stick — mahalla tayoqchasi): SmartGPS guruhi.
+    # paytdagi SmartGPS holati. crm_type — CRM'da yaratilganda tanlangan tur (msp | kon | poligon | other; stick — mahalla tayoqchasi;
+    # area — respublika / viloyat / tuman chegarasi, SmartGPS'ga yozilmaydi): SmartGPS guruhi.
     crm_state: Mapped[str | None] = mapped_column(String(10))
     ext_hash: Mapped[str | None] = mapped_column(String(64))
     crm_type: Mapped[str | None] = mapped_column(String(10))
