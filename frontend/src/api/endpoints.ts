@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { GzAction, GzRules, GzRuleScope, GzChange, GzChanges, GzDraft, TrailData, TrailStatus, TrailVehicle, GzType, GzWrites, GzHit, GzPlacement, GzShape, GzTree, GzZoneCard, AutoMatch, PickZones, CrmZones, HasharItem, HasharList, HasharOptions, ArchiveStatus, ZoneChange, FleetYearData, FirmList, PassportBody, VehicleFileKind, VehiclePassport, TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteCandidate, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { GzAction, GzRules, GzRuleScope, GzChange, GzChanges, GzDraft, OwnKind, OwnReportData, ReportOptions, SmartReport, SmartReportFull, TrailData, TrailStatus, TrailVehicle, GzType, GzWrites, GzHit, GzPlacement, GzShape, GzTree, GzZoneCard, AutoMatch, PickZones, CrmZones, HasharItem, HasharList, HasharOptions, ArchiveStatus, ZoneChange, FleetYearData, FirmList, PassportBody, VehicleFileKind, VehiclePassport, TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteCandidate, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus , RecalcState, Waybill, WaybillCheck} from "@/types";
 
 /** Server sahifalaydigan ro'yxat: ustun bo'yicha tartib */
@@ -124,6 +124,26 @@ export const trailsApi = {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   },
+};
+
+async function saveXlsx(url: string, params: object | undefined, fallback: string) {
+  const r = await api.get<Blob>(url, { params, responseType: "blob", timeout: 180_000 });
+  const u = URL.createObjectURL(r.data), a = document.createElement("a");
+  a.href = u; a.download = /filename="([^"]+)"/.exec(r.headers["content-disposition"] ?? "")?.[1] ?? fallback;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 10_000);
+}
+export interface OwnQuery { district_id: number; vehicles: string; t_from: string; t_to: string; folder?: number; min_s: number }
+/** «Hisobotlar» (G3) */
+export const reportsApi = {
+  options: (district_id: number) => api.get<ReportOptions>("/gps/reports/options", { params: { district_id } }).then((r) => r.data),
+  own: (kind: OwnKind, params: OwnQuery) => api.get<OwnReportData>(`/gps/reports/own/${kind}`, { params, timeout: 180_000 }).then((r) => r.data),
+  ownExport: (kind: OwnKind, params: OwnQuery) => saveXlsx(`/gps/reports/own/${kind}/export`, params, "hisobot.xlsx"),
+  recent: (district_id: number) => api.get<{ items: SmartReport[] }>("/gps/reports", { params: { district_id } }).then((r) => r.data),
+  create: (body: { district_id: number; template: string; vehicle_ids: number[]; group_id: number | null; t_from: number; t_to: number }) => api.post<SmartReport>("/gps/reports", body).then((r) => r.data),
+  get: (id: number) => api.get<SmartReportFull>(`/gps/reports/${id}`, { timeout: 60_000 }).then((r) => r.data),
+  export: (id: number) => saveXlsx(`/gps/reports/${id}/export`, undefined, "hisobot.xlsx"),
+  remove: (id: number) => api.delete(`/gps/reports/${id}`).then(() => undefined),
 };
 
 export const gpsApi = {
@@ -727,7 +747,7 @@ export const dispatchApi = {
   createSource: (body: { system: string; server: string; account: string; district_id: number | null; unit_group: string | null }) =>
     api.post<{ id: number }>("/dispatch/sources", body).then((r) => r.data),
   updateSource: (id: number, body: { district_id?: number | null; unit_group?: string | null; account?: string; backup_account?: string | null;
-    is_active?: boolean; templates?: Record<string, string | null>; poligon?: number[]; write_resource_id?: number;
+    is_active?: boolean; templates?: Record<string, string | null>; poligon?: number[]; report_templates?: string[]; write_resource_id?: number;
     default_group_id?: number | null; type_groups?: Record<string, number>; zone_groups?: Partial<Record<GzType, number>>; write_groups_refresh?: boolean }) =>
     api.patch(`/dispatch/sources/${id}`, body).then((r) => r.data),
   sourceZones: (id: number) => api.get<{ id: number; name: string | null; kind: string }[]>(`/dispatch/sources/${id}/zones`).then((r) => r.data),

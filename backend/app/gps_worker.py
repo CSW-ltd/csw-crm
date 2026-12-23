@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core import secretbox
 from app.core.config import get_settings
 from app.db.base import utcnow
-from app.gps import alerts, archive, coverage, live, texnika, tokens, trails, visits, zone_writer
+from app.gps import alerts, archive, coverage, live, reports, texnika, tokens, trails, visits, zone_writer
 from app.gps.sync import due, sync_source
 from app.models import AppSetting, GpsSource
 
@@ -249,6 +249,25 @@ async def trails_tick(sessionmaker: async_sessionmaker, runner: trails.Runner, s
     return n
 
 
+async def reports_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
+    """Hisobotlar (G3): xodimlar navbatga qo'ygan SmartGPS shablonlari — bittadan, alohida sessiyada."""
+    runner = reports.Runner(live.LivePoller())
+    try:
+        await reports.reset_running(sessionmaker)
+        while not stop.is_set():
+            n = 0
+            try:
+                n = await runner.tick(sessionmaker)
+            except Exception:
+                log.exception("hisobot aylanishi xatosi")
+            try:
+                await asyncio.wait_for(stop.wait(), 0.5 if n else 3)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await runner.poller.close()
+
+
 async def visits_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event) -> None:
     """МСП/konteyner tashriflari (H3): har 5 daqiqada tekshiradi, SmartGPS'dan esa har 30 daqiqada (agent msp_qamrov.py)."""
     runner = visits.Runner(live.LivePoller())
@@ -321,6 +340,7 @@ async def main() -> None:
     rec_task = asyncio.create_task(recalc_loop(SessionLocal, stop))
     arc_task = asyncio.create_task(archive_loop(SessionLocal, stop))
     zw_task = asyncio.create_task(zone_write_loop(SessionLocal, stop))
+    rep_task = asyncio.create_task(reports_loop(SessionLocal, stop))
     trl_task = asyncio.create_task(trails_loop(SessionLocal, stop))
     while not stop.is_set():
         try:
@@ -331,7 +351,7 @@ async def main() -> None:
             await asyncio.wait_for(stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
-    await asyncio.gather(live_task, cov_task, tex_task, vis_task, rec_task, arc_task, zw_task, trl_task, return_exceptions=True)
+    await asyncio.gather(live_task, cov_task, tex_task, vis_task, rec_task, arc_task, zw_task, trl_task, rep_task, return_exceptions=True)
     # Baza ulanishlari sikl yopilishidan OLDIN yopiladi — aks holda to'xtashda «Event loop is closed» traceback chiqadi
     from app.db.session import engine
     await engine.dispose()

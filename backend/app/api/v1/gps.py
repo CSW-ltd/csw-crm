@@ -18,7 +18,7 @@ from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
 from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, crm_zones, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, trails, transfers, zone_pick,
-                              recalc, repairs, vehicles_view, visits_view, waybills, yearly)
+                              recalc, repairs, reports, reports_own, vehicles_view, visits_view, waybills, yearly)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -854,3 +854,64 @@ async def trail_export(vehicles: str = Query(..., pattern=r"^\d{1,9}(,\d{1,9}){0
     data = await trails.export(db, user, [int(x) for x in vehicles.split(",")], t_from, t_to)
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="treklar-{t_from[:10]}.xlsx"'})
+
+
+# --- Hisobotlar (G3, 2026-12-23): o'z hisobimiz (bazadan) va SmartGPS shablonlari (navbat — gps-worker) ---
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+OWN_KIND = Path(..., pattern="^(geo|trips|stops|speed)$")
+
+
+class ReportIn(BaseModel):
+    district_id: int
+    template: str = Field(max_length=200)
+    vehicle_ids: list[int] = Field(default_factory=list, max_length=500)
+    group_id: int | None = None
+    t_from: int = Field(ge=0, lt=2**31)
+    t_to: int = Field(ge=0, lt=2**31)
+
+
+def _own_q(district_id: int, t_from: str = Query(..., **TRAIL_T), t_to: str = Query(..., **TRAIL_T), vehicles: str = Query("", max_length=5000, pattern=r"^(\d+(,\d+)*)?$"),
+           folder: int | None = None, min_s: int = Query(0, ge=0, le=86400)) -> dict:
+    return {"district_id": district_id, "vehicle_ids": [int(x) for x in vehicles.split(",") if 0 < len(x) < 10][:500], "t_from": t_from, "t_to": t_to, "folder_id": folder, "min_s": min_s}
+
+
+@router.get("/reports/options")
+async def report_options(district_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await reports.options(db, user, district_id)
+
+
+@router.get("/reports/own/{kind}")
+async def report_own(kind: str = OWN_KIND, q: dict = Depends(_own_q), user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await reports_own.view(db, user, kind, **q)
+
+
+@router.get("/reports/own/{kind}/export")
+async def report_own_export(kind: str = OWN_KIND, q: dict = Depends(_own_q), user: User = Gps, db: AsyncSession = DB) -> Response:
+    return Response(await reports_own.export(db, user, kind, **q), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="hisobot-{kind}-{q["t_from"][:10]}.xlsx"'})
+
+
+@router.get("/reports")
+async def report_recent(district_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await reports.recent(db, user, district_id)
+
+
+@router.post("/reports", status_code=201)
+async def report_create(body: ReportIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await reports.create(db, user, **body.model_dump())
+
+
+@router.get("/reports/{report_id}")
+async def report_result(report_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await reports.result(db, user, report_id)
+
+
+@router.get("/reports/{report_id}/export")
+async def report_export(report_id: int, user: User = Gps, db: AsyncSession = DB) -> Response:
+    data, name = await reports.export(db, user, report_id)
+    return Response(data, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.delete("/reports/{report_id}", status_code=204)
+async def report_delete(report_id: int, user: User = Gps, db: AsyncSession = DB) -> None:
+    await reports.remove(db, user, report_id)

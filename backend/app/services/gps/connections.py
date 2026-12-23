@@ -85,6 +85,7 @@ async def overview(db: AsyncSession) -> dict:
                     "last_sync_at": _iso(s.last_sync_at), "last_error": s.last_error, "zones": zones.get(s.id, 0),
                     "groups": groups.get(s.id, 0), "vehicles_linked": links.get(s.id, 0),
                     "templates": objects.templates_of(s), "poligon": poligon_of(s), "seen_templates": objects.settings_of(s).get("seen_templates") or [],
+                    "report_templates": objects.settings_of(s).get("report_templates") or [],
                     "objects": {"msp": objs.get(s.id, {}).get("msp", 0), "kon": objs.get(s.id, {}).get("kon", 0)},
                     "write": _write_info(s), "zones_gone": zones_gone.status(s, held.get(s.id, 0)),
                     "last_stats": json.loads(last.stats) if last and last.stats else None})
@@ -206,6 +207,14 @@ async def update(db: AsyncSession, source_id: int, data: dict) -> GpsSource:
             raise invalid("gps_bad_poligon", "Poligon — shu ulanishning poligon yoki doira geozonasi bo'lishi kerak")
         sett = objects.settings_of(src)
         sett["poligon"] = ids
+        src.settings = json.dumps(sett, ensure_ascii=False)
+    if data.get("report_templates") is not None:  # G3: xodimlar «Hisobotlar»da bajara oladigan shablonlar
+        sett = objects.settings_of(src)
+        names = list(dict.fromkeys(n.strip() for n in data["report_templates"] if n.strip()))
+        known = set(sett.get("seen_templates") or []) | set(sett.get("report_templates") or [])
+        if set(names) - known:
+            raise invalid("gps_bad_template", "Shablon SmartGPS'dagi ro'yxatda yo'q")
+        sett["report_templates"] = names
         src.settings = json.dumps(sett, ensure_ascii=False)
     if data.get("templates") is not None:  # shablon o'zgarsa — worker darhol qayta o'qiydi
         sett = objects.settings_of(src)

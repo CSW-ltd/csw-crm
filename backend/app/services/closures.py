@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.functions import BY_KEY, match, role_functions
 from app.core.permissions import HEAD_ROLES
-from app.models import (Appeal, Contract, Customer, Geozone, GeozoneFolder, GeozoneRequest, GeozoneWrite, GpsAlert, GpsSource, Invoice, OrderForm, Payment, Request as ServiceRequest, RoleClosure, User,
+from app.models import (Appeal, Contract, Customer, Geozone, GeozoneFolder, GeozoneRequest, GeozoneWrite, GpsAlert, GpsReport, GpsSource, Invoice, OrderForm, Payment, Request as ServiceRequest, RoleClosure, User,
                         Vehicle)
 
 
@@ -102,6 +102,8 @@ async def request_district(db: AsyncSession, request: Request) -> int | None:
             return await _scalar(db, select(User.district_id).where(User.id == int(params["driver_id"])))
         if "alert_id" in params:
             return await _scalar(db, select(GpsAlert.district_id).where(GpsAlert.id == int(params["alert_id"])))
+        if "report_id" in params:
+            return await _scalar(db, select(GpsReport.district_id).where(GpsReport.id == int(params["report_id"])))
         if "customer_id" in params:
             return await _cust_district(db, params["customer_id"])
         if "change_id" in params:

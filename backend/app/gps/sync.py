@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import secretbox
 from app.db.base import utcnow
-from app.gps import mahallas, objects, tokens
+from app.gps import mahallas, objects, reports, tokens
 from app.gps.client import GpsError, WialonClient
 from app.models import Geozone, GeozoneGroup, GpsSource, GpsSyncLog
 from app.services import situation
@@ -66,6 +66,16 @@ async def _units(c: WialonClient, unit_group: str | None) -> tuple[dict[int, str
         return units, False
     members = {int(x) for x in grp.get("u") or []}
     return {i: n for i, n in units.items() if i in members}, True
+
+
+async def _unit_groups(c: WialonClient) -> list[dict] | None:
+    """G3: mashinalar guruhlari (guruh shabloni uchun tanlash). O'qib bo'lmasa — avvalgi ro'yxat qoladi."""
+    try:
+        gs = await c.search("avl_unit_group", F_BASE)
+    except GpsError:
+        return None
+    return sorted(({"id": int(g["id"]), "name": str(g.get("nm") or f"#{g['id']}")[:150], "count": len(g.get("u") or [])} for g in gs if g.get("id") is not None),
+                  key=lambda x: x["name"].casefold())[:300]
 
 
 async def _templates(c: WialonClient, resources: list[dict], want: dict[str, str]) -> dict[str, list | None]:
@@ -121,6 +131,7 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
     log = GpsSyncLog(source_id=src.id, started_at=utcnow())
     db.add(log)
     stats: dict = {}
+    unit_groups: list[dict] | None = None
     try:
         slots = tokens.candidates(src)
         if not slots:
@@ -139,6 +150,7 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                     # boshqa akkaunt tokeni (zaxira) — u boshqa tumanlarning obyektlarini ham ko'rishi mumkin: mashinalar faqat yangilanadi
                     limited = bool(user) and user.strip().lower() != (src.account or "").strip().lower()
                     fetched = await _fetch(c, src.unit_group, objects.templates_of(src))
+                    unit_groups = [] if limited else await _unit_groups(c)  # zaxira token boshqa tuman guruhlarini ham ko'rishi mumkin
                 break
             except GpsError as e:  # tarmoq xatosida token o'zgarmaydi — keyingi safar qayta uriniladi
                 if authed or not e.auth:
@@ -187,6 +199,9 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
         await db.refresh(src, attribute_names=["settings"], with_for_update=True)  # shu orada admin / API o'zgartirgan bo'lishi mumkin
         sett = objects.settings_of(src)
         sett["seen_templates"] = objects.seen_templates(resources)
+        sett["report_types"] = reports.template_types(resources)  # G3: shablon turi (obyekt / obyektlar guruhi)
+        if unit_groups is not None:
+            sett["unit_groups"] = unit_groups
         src.settings = json.dumps(sett, ensure_ascii=False)
         obj_stats = {}
         for kind, tables in tpls.items():

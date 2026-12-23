@@ -67,6 +67,7 @@ class SourcePatch(BaseModel):
     is_active: bool | None = None
     # PR-E1: tuman hisobot shablonlari nomi — {mahalla, msp, kon, texnika}; bo'sh qiymat — o'chiriladi
     templates: dict[str, str | None] | None = None
+    report_templates: list[str] | None = Field(default=None, max_length=100)  # G3: «Hisobotlar»da ochiq shablonlar
     poligon: list[int] | None = Field(default=None, max_length=50)  # PR-G2: tuman poligon geozonalari
     # 2026-12-21: yozish tokeni — resurs (token ko'radiganlardan); korxona turi → mavjud SmartGPS guruhi, umumiy guruh;
     # write_groups_refresh — guruhlar ro'yxatini worker qayta o'qisin

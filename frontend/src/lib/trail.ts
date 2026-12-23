@@ -13,6 +13,8 @@ export const hms = (s: number) => `${two(Math.floor(s / 3600))}:${two(Math.floor
 export const clock = (ts: number) => hms(secOfDay(ts)).slice(0, 5);
 /** 1:05:30 yoki 12:30 (daqiqa:soniya) o'rniga — «1 soat 5 daq» i18n'siz qisqa: 1:05 */
 export const dur = (s: number) => `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}`;
+/** epoch → Toshkent vaqti «2026-12-23T08:00» */
+export const localIso = (ts: number) => new Date((ts + TZ) * 1000).toISOString().slice(0, 16);
 /** Toshkent vaqti bo'yicha kun (YYYY-MM-DD), ±n kun */
 export const dayAt = (n = 0) => new Date(Date.now() + TZ * 1000 + n * 86400_000).toISOString().slice(0, 10);
 

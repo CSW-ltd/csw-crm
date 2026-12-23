@@ -143,6 +143,7 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
         # tashrif shablonlari (H3): mashinalar guruhi uchun «Геозоны» jadvali — МСП guruhi va konteyner guruhlari
         6: {"id": 6, "n": "Test МСП tashrif", "tbl": [], "_groups": [1]},
         7: {"id": 7, "n": "Test konteyner tashrif", "tbl": [], "_groups": [2, 3]},
+        8: {"id": 8, "n": "[TEST] Reyslar hisoboti", "tbl": []},  # G3: ichma-ich qatorlar (kun → reyslar)
     },
     "report_result": None,  # oxirgi exec_report natijasi (select_result_rows uchun)
     "units": {9001: "01 001 AAA (test)", 9002: "60 101 AB", 9003: "99 999 ZZZ"},
@@ -235,7 +236,7 @@ def _resource() -> dict:
     return {"id": RID, "nm": "Test resurs",
             "zl": {str(i): {"id": i, "n": z["n"], "t": z["t"]} for i, z in STATE["zones"].items()},
             "zg": {str(i): g for i, g in STATE["zgroups"].items()},
-            "rep": {str(i): {"id": i, "n": r["n"], "ct": "avl_unit"} for i, r in STATE["reports"].items()}}
+            "rep": {str(i): {"id": i, "n": r["n"], "ct": "avl_unit_group" if r.get("_groups") or r.get("_grp") else "avl_unit"} for i, r in STATE["reports"].items()}}
 
 
 async def ajax(request: Request):
@@ -279,7 +280,7 @@ async def ajax(request: Request):
     if svc == "report/exec_report":
         STATE["report_result"] = _exec_report(int(params.get("reportTemplateId") or 0), params.get("interval") or {})
         return JSONResponse({"reportResult": {"tables": [{k: t[k] for k in ("label", "header", "total", "rows", "level") if k in t}
-                                                         for t in STATE["report_result"]]}})
+                                                         for t in STATE["report_result"]], "stats": STATE.get("report_stats") or []}})
     if svc == "report/select_result_rows":
         t = (STATE["report_result"] or [])[int(params.get("tableIndex") or 0)]
         if "_rows" not in t:
@@ -287,7 +288,8 @@ async def ajax(request: Request):
         lvl = int(((params.get("config") or {}).get("data") or {}).get("level") or 1)
         cut = lambda rows, d: [{"c": r["c"], **({"r": cut(r.get("r") or [], d + 1)} if d < lvl and r.get("r") else {})}  # noqa: E731
                                for r in rows]
-        return JSONResponse(cut(t["_rows"], 1))
+        d = (params.get("config") or {}).get("data") or {}
+        return JSONResponse(cut(t["_rows"][int(d.get("from") or 0):int(d.get("to", len(t["_rows"]))) + 1], 1))
     if svc in ("report/cleanup_result", "render/set_locale"):
         STATE["report_result"] = None if svc == "report/cleanup_result" else STATE["report_result"]
         return JSONResponse({})
@@ -372,6 +374,8 @@ def _exec_report(tpl: int, interval: dict) -> list[dict]:
             {"label": "Стоянка более 10 минут", "rows": 1, "header": ["№", "Кол-во", "Длительность"],
              "total": ["", v.get("toxtash_soni", "2"), v.get("toxtash_vaqt", "0:35:00")]},
         ]
+    if tpl == 8:
+        return _trip_table(int(interval.get("from", 0)), int(interval.get("to", 0)))
     if tpl in (6, 7):
         return _visit_table(tpl, int(interval.get("from", 0)), int(interval.get("to", 0)))
     if tpl == 5:
@@ -382,6 +386,22 @@ def _exec_report(tpl: int, interval: dict) -> list[dict]:
                  "total": ["", v.get("tezlik_soni", str(len(sp))), v.get("maxv", f"{max(sp, default=0)} км/ч")],
                  "_rows": [{"c": ["1", str(len(sp)), f"{max(sp, default=0)} км/ч"], "r": leaves}]}]
     return []
+
+
+def _trip_table(t0: int, t1: int) -> list[dict]:
+    """G3 uchun: 1-daraja — kun, 2-daraja — reyslar (sun'iy: har kuni 07:00–12:00 va 12:30–15:00)."""
+    from datetime import datetime, timedelta, timezone
+    f = lambda t: datetime.fromtimestamp(t, timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M:%S")  # noqa: E731
+    rows, total = [], 0.0
+    for dn in range((t0 + 5 * 3600) // 86400, (t1 + 5 * 3600 - 1) // 86400 + 1):
+        b = dn * 86400 - 5 * 3600
+        legs = [(a, z, k) for a, z, k in ((b + 25200, b + 43200, 40 + dn % 7), (b + 45000, b + 54000, 21.5)) if a >= t0 and z <= t1]
+        if legs:
+            km = sum(k for *_, k in legs)
+            total += km
+            rows.append({"c": [str(len(rows) + 1), f(legs[0][0]), f(legs[-1][1]), f"{km:.2f} км"],
+                         "r": [{"c": [f"{len(rows) + 1}.{j}", f(a), f(z), f"{k:.2f} км"]} for j, (a, z, k) in enumerate(legs, 1)]})
+    return [{"label": "Поездки", "rows": len(rows), "level": 2, "header": ["№", "Начало", "Конец", "Пробег"], "total": ["", "", "", f"{total:.2f} км"], "_rows": rows}]
 
 
 def _synthetic_visits(zones: list[int], t0: int, t1: int) -> list[dict]:

@@ -22,10 +22,10 @@ const TPL_KEYS = ["mahalla", "msp", "msp_tashrif", "kon", "kon_tashrif", "texnik
 type Tpl = Record<(typeof TPL_KEYS)[number], string>;
 const NO_TPL: Tpl = { mahalla: "", msp: "", msp_tashrif: "", kon: "", kon_tashrif: "", texnika: "", tezlik: "" };
 type Form = { id?: number; system: string; server: string; account: string; backup_account: string; district_id: number | ""; unit_group: string;
-  templates: Tpl; seen: string[]; poligon: number[]; write_resource_id: number | ""; resources: { id: number; name: string }[];
+  templates: Tpl; seen: string[]; reports: string[]; poligon: number[]; write_resource_id: number | ""; resources: { id: number; name: string }[];
   /** 2026-12-21: korxona turi → mavjud SmartGPS guruhi; mos kelmasa — umumiy guruh (majburiy) */
   res0: number | ""; groups: { id: number; name: string; count: number }[]; default_group: number | ""; type_groups: Record<string, number | "">; zone_groups: Partial<Record<GzType, number | "">> };
-const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "", templates: NO_TPL, seen: [],
+const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "", templates: NO_TPL, seen: [], reports: [],
   poligon: [], write_resource_id: "", resources: [], res0: "", groups: [], default_group: "", type_groups: {}, zone_groups: {} };
 type Zone = { id: number; name: string | null; kind: string };
 
@@ -67,7 +67,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
       const body = { district_id: form.district_id === "" ? null : form.district_id, unit_group: form.unit_group.trim() || null,
         templates: Object.fromEntries(TPL_KEYS.map((k) => [k, form.templates[k].trim() || null])) };
       const backup_account = form.backup_account.trim() || null;
-      if (form.id) await dispatchApi.updateSource(form.id, { ...body, account: form.account.trim(), backup_account, poligon: form.poligon,
+      if (form.id) await dispatchApi.updateSource(form.id, { ...body, account: form.account.trim(), backup_account, poligon: form.poligon, report_templates: form.reports,
         ...(form.write_resource_id !== "" ? { write_resource_id: form.write_resource_id } : {}),
         // guruhlar — faqat resurs o'zgarmagan bo'lsa (yangi resurs guruhlarini worker o'qiydi)
         ...(form.groups.length && form.write_resource_id === form.res0 ? { default_group_id: form.default_group === "" ? null : form.default_group,
@@ -186,7 +186,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                   <HistoryIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("edit")}><IconButton size="small" data-action="edit" onClick={() => setForm({ id: s.id, system: s.system, server: s.server, account: s.account,
                   backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "",
-                  templates: { ...NO_TPL, ...s.templates }, seen: s.seen_templates, poligon: s.poligon ?? [],
+                  templates: { ...NO_TPL, ...s.templates }, seen: s.seen_templates, reports: s.report_templates ?? [], poligon: s.poligon ?? [],
                   write_resource_id: s.write.resource_id ?? "", resources: s.write.resources, res0: s.write.resource_id ?? "", groups: s.write.groups,
                   default_group: s.write.default_group_id ?? "", type_groups: s.write.type_groups, zone_groups: s.write.zone_groups })}><EditIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("more")}><IconButton size="small" data-action="more" onClick={(e) => setMenu({ el: e.currentTarget, src: s })}>
@@ -255,6 +255,10 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
             onInputChange={(_, v) => setForm((f) => f && { ...f, templates: { ...f.templates, [k]: v } })}
             renderInput={(p) => <TextField {...p} label={t(`gpsc_tpl_${k}`)} id={`gpsc-tpl-${k}`} />} />)}
           {form.id && <>
+            <Typography variant="subtitle2" sx={{ pt: 1 }}>{t("gpsc_reports")}</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ mt: "4px !important" }}>{t("gpsc_reports_hint")}</Typography>
+            <Autocomplete multiple size="small" disableCloseOnSelect options={[...new Set([...form.seen, ...form.reports])]} value={form.reports} id="gpsc-reports"
+              onChange={(_, v) => setForm((f) => f && { ...f, reports: v })} renderInput={(p) => <TextField {...p} label={t("gpsc_reports")} />} />
             <Typography variant="subtitle2" sx={{ pt: 1 }}>{t("gpsc_poligon")}</Typography>
             <Typography variant="caption" color="text.secondary" sx={{ mt: "4px !important" }}>{t("gpsc_poligon_hint")}</Typography>
             <Autocomplete multiple size="small" options={zones ?? []} loading={zones == null} id="gpsc-poligon"

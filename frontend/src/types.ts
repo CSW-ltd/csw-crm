@@ -487,7 +487,7 @@ export interface GpsSourceRow { id: number; system: "smartgps" | "wialon"; serve
   token_set_at: string | null; sync_requested: boolean; last_sync_at: string | null; last_error: string | null; zones: number; groups: number;
   vehicles_linked: number; last_stats: GpsSyncStats | null;
   /** PR-E1: tuman hisobot shablonlari va SmartGPS'dagi shablonlar ro'yxati; faol МСП / konteynerlar soni */
-  templates: Partial<Record<"mahalla" | "msp" | "msp_tashrif" | "kon" | "kon_tashrif" | "texnika" | "tezlik", string>>; seen_templates: string[]; poligon?: number[]; objects: { msp: number; kon: number };
+  templates: Partial<Record<"mahalla" | "msp" | "msp_tashrif" | "kon" | "kon_tashrif" | "texnika" | "tezlik", string>>; seen_templates: string[]; report_templates?: string[]; poligon?: number[]; objects: { msp: number; kon: number };
   backup_account: string | null; backup_token_status: GpsTokenStatus; backup_token_user: string | null; backup_token_set_at: string | null;
   active_slot: GpsSlot; token_checked_at: string | null; alert_state: string;
   /** 2026-12-21: yozish tokeni (faqat shartnoma geozonalari korxona turi bo'yicha mavjud guruhga) */
@@ -626,6 +626,19 @@ export interface TrailData { traces: Trail[]; limit: number; max: number }
 export interface TrailStatus { days_back: number; halted_until: string | null; halt_error: string | null; rows: { district_id: number; district: string; on: boolean;
   from: string | null; to: string | null; ok: number; empty: number; error: number; bytes: number;
   load: { at: string; units: number; asked: number; errors: number; seconds: number; requests: number; messages: number; error: string | null } | null }[] }
+// --- Hisobotlar (G3) ---
+export type OwnKind = "geo" | "trips" | "stops" | "speed";
+export interface OwnRow { vid: number; day: string; t0: number; t1?: number; km?: number; z?: number | null; vmax?: number; idle?: number; v?: number; band?: number; a?: [number, number]; b?: [number, number] }
+export interface OwnReportData { kind: OwnKind; rows: OwnRow[]; truncated: boolean; total: { n: number; s: number; km: number }; limit: number; vehicles: Record<number, string>;
+  zones: Record<number, { name: string; path: string }>; days: { all: number; full: number; shift: number }; zones_total?: number; missed?: { id: number; name: string; path: string }[];
+  diff?: { own: number; smart: number; days: number; pct: number | null; rows: { plate: string; own: number; smart: number; days: number }[] } }
+export interface ReportOptions { connected: boolean; templates: { name: string; group: boolean }[]; groups: { id: number; name: string; count: number }[];
+  vehicles: { id: number; plate: string; model: string | null; gps: boolean }[]; max_days: number; max_open: number; trails: boolean }
+export interface SmartReport { id: number; district_id: number; template: string; title: string; t_from: number; t_to: number; status: "queued" | "running" | "done" | "error"; done: number; total: number;
+  rows: number; error: string | null; by: string | null; mine: boolean; can_delete: boolean; created_at: string; finished_at: string | null }
+export interface SmartRow { v?: string | null; c: string[]; r?: SmartRow[] }
+export interface SmartTable { label: string; header: string[]; rows: SmartRow[]; totals: { v: string | null; c: string[] }[] }
+export interface SmartReportFull extends SmartReport { result: { tables: SmartTable[]; stats: { v: string | null; k: string; x: string }[]; errors: { v: string; e: string }[]; truncated: boolean } | null }
 export interface PositionsEvent { district_id: number; items: (LivePosition & { vehicle_id: number })[] }
 
 // --- ТЕХ СВОДКА importi (GPS PR-D) ---
