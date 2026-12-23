@@ -413,7 +413,7 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
             <Suspense fallback={<Typography variant="caption" color="text.secondary" sx={{ gridColumn: "1 / -1" }}>…</Typography>}>
               {/* L: legal faqat nuqta qo'yadi (bosish / sudrash); chegarani GPS chizadi — tasdiqlangan chegara faqat ko'rinadi */}
               <MapEditor value={{ lat: form.requisites.lat ?? null, lng: form.requisites.lng ?? null, geofence: form.requisites.geofence ?? null }}
-                pointOnly
+                pointOnly districts={siteDistrict != null ? [siteDistrict] : null}
                 onChange={onSite ? undefined : (v) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat: v.lat, lng: v.lng, geofence: null } })); setChecked(null); }} />
             </Suspense>
             <Box sx={{ gridColumn: "1 / -1" }}>

@@ -3864,6 +3864,8 @@ export const MESSAGES = {
   gzr_has: ["Huquq qoidalari: {n}", "Правил доступа: {n}", "Permission rules: {n}"],
   gzr_mine: ["Sizning huquqlaringiz", "Ваши права", "Your permissions"],
   k_act_geozone_rule: ["Geozona huquqi", "Права на геозону", "Geofence permission"],
+  map_outside: ["Nuqta tuman chegarasidan tashqarida, u yerda xarita ko'rsatilmaydi. Koordinatani yoki korxona tumanini tekshiring", "Точка за пределами района, карта там не показывается. Проверьте координаты или район предприятия", "The point is outside the district, where the map is not shown. Check the coordinates or the company's district"],
+  map_no_border: ["Chegarasi belgilanmagan tumanlar: {list}. Tuman papkasida «Chizmani belgilash» orqali chegarani tanlang, shunda xarita faqat hudud ichida yuklanadi", "Районы без заданной границы: {list}. Выберите границу в папке района через «Задать геометрию», тогда карта будет загружаться только внутри района", "Districts without a boundary: {list}. Pick it in the district folder via «Set shape» so the map loads only inside the district"],
   // backend xato kodlari
   err_rule_escape: ["Bu amal rahbar qo'ygan cheklovni chetlab o'tadi. GPS rahbariga murojaat qiling", "Действие обходит ограничение, заданное руководителем. Обратитесь к руководителю GPS", "This would bypass a restriction set by the head. Contact the GPS head"],
   err_rule_target: ["Bitta papka yoki bitta geozona tanlanadi", "Выберите одну папку или одну геозону", "Pick one folder or one geofence"],

@@ -58,11 +58,11 @@ function Big({ children, color }: { children: React.ReactNode; color?: string })
 }
 
 /** Jadval + o'ngda xarita: qator ustiga kelinganda (hover) — o'sha mashinaning izi. */
-function MapSide({ lines, loading, empty, note }: { lines: TrackLine[] | null; loading: boolean; empty: string; note?: string }) {
+function MapSide({ lines, loading, empty, note, district }: { district: number; lines: TrackLine[] | null; loading: boolean; empty: string; note?: string }) {
   return <Box sx={{ position: { md: "sticky" }, top: 0 }}>
     {loading ? <CircularProgress size={22} /> : lines == null ? <Typography variant="body2" color="text.secondary">{empty}</Typography>
       : !lines.some((l) => l.points.length) ? <Typography variant="body2" color="text.secondary">{note}</Typography>
-        : <Suspense fallback={<CircularProgress size={22} />}><TrackMap lines={lines} /></Suspense>}
+        : <Suspense fallback={<CircularProgress size={22} />}><TrackMap districts={[district]} lines={lines} /></Suspense>}
   </Box>;
 }
 
@@ -208,7 +208,7 @@ function TableMapDialog({ k, kind, district, onClose }: { k: TexKpi; kind: "km" 
         </XTable>
       </Box>
       {day && <Box>
-        <MapSide lines={hov == null ? null : lines} loading={loading} empty={t("tk_hover_hint")} note={t("tk_no_track")} />
+        <MapSide district={district} lines={hov == null ? null : lines} loading={loading} empty={t("tk_hover_hint")} note={t("tk_no_track")} />
         {note && !loading && <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{note}</Typography>}
       </Box>}
     </Box>

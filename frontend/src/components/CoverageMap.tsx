@@ -3,8 +3,9 @@
 import { useEffect } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { LayersControl, MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { MapContainer, Polygon, Polyline, Tooltip, useMap } from "react-leaflet";
 import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
+import { BaseMap } from "@/components/map/BaseMap";
 import type { CoverageStick, StickStatus } from "@/types";
 
 const STICK_STATUS_COLOR: Record<StickStatus, string> = { ok: "#2e7d32", prev: "#00897b", tez: "#8e24aa", yoq: "#d32f2f" };
@@ -19,23 +20,17 @@ function Fit({ pts, k }: { pts: [number, number][]; k: string }) {
   return null;
 }
 
-export default function CoverageMap({ boundary, sticks, labels }: {
+export default function CoverageMap({ boundary, sticks, labels, districts }: {
   boundary: [number, number][] | null; sticks: CoverageStick[]; labels: Record<StickStatus, string>;
+  /** hudud (M): shu tumanlar chegarasidan tashqarida xarita yuklanmaydi; undefined — xodimning barcha tumanlari, null — cheklovsiz */
+  districts?: number[] | null;
 }) {
   const pts = [...(boundary ?? []), ...sticks.flatMap((s) => s.coords)].map(ll);
   return (
     <MapFrame height={320} bordered={false}>
     <MapContainer center={pts[0] ?? [41.3, 64.5]} zoom={14} style={{ height: "100%", width: "100%" }} scrollWheelZoom>
       <MapFrameSync />
-      <LayersControl position="topright">
-        <LayersControl.BaseLayer checked name="OSM">
-          <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" maxZoom={19} />
-        </LayersControl.BaseLayer>
-        <LayersControl.BaseLayer name="Esri">
-          <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" maxZoom={19}
-            attribution="&copy; Esri" />
-        </LayersControl.BaseLayer>
-      </LayersControl>
+      <BaseMap districts={districts} content={pts} />
       <Fit pts={pts} k={`${sticks.length}-${pts[0]?.join(",")}`} />
       {boundary && <Polygon positions={boundary.map(ll)} pathOptions={{ color: "#1565c0", weight: 2, fillOpacity: 0.05 }} />}
       {sticks.map((s) => <Polyline key={s.id} positions={s.coords.map(ll)}

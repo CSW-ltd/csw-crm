@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, invalid, not_found
 from app.db.base import utcnow
-from app.models import Customer, CustomerZone, GeozoneGroup, Geozone, GpsObject, GpsSource, MahallaGeozone, User
+from app.models import Customer, CustomerZone, GeozoneFolder, GeozoneGroup, Geozone, GpsObject, GpsSource, MahallaGeozone, User
 from app.models.enums import LocationStatus
 from app.services import access
 from app.services.geo import distance_m, in_polygon
@@ -126,8 +126,10 @@ async def pool(db: AsyncSession, district_id: int) -> list[Geozone]:
         return []
     skip = select(MahallaGeozone.geozone_id)
     objs = select(GpsObject.geozone_id)
+    # respublika / viloyat / tuman chegarasi korxona joyi bo'la olmaydi (har qanday nuqta uning ichida)
+    area = select(GeozoneFolder.geozone_id).where(GeozoneFolder.level != "group", GeozoneFolder.geozone_id.is_not(None))
     q = (select(Geozone).where(Geozone.source_id.in_(sids), Geozone.is_active.is_(True), Geozone.kind.in_(["polygon", "circle"]),
-                               Geozone.id.not_in(skip), Geozone.id.not_in(objs)).order_by(Geozone.id))
+                               Geozone.id.not_in(skip), Geozone.id.not_in(objs), Geozone.id.not_in(area)).order_by(Geozone.id))
     return list((await db.execute(q)).scalars())
 
 

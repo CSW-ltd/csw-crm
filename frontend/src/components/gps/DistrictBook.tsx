@@ -110,7 +110,7 @@ export function DistrictBook({ district, name, crumbs, onOpenVehicle, grafik }: 
           : <ObjGrid d={objs} sel={sel?.t === "obj" ? sel : null} onSel={(row, day) => setSel({ t: "obj", kind: tab, row, day })} />}
       </Paper>
       {sel && <SidePanel onClose={() => setSel(null)} title={sel.t === "mah" ? sel.name : objs?.rows[sel.row]?.name ?? ""}>
-        {sel.t === "mah" ? <MahPanel m={mah} onOpenVehicle={onOpenVehicle}
+        {sel.t === "mah" ? <MahPanel district={district} m={mah} onOpenVehicle={onOpenVehicle}
           onHourly={mfyView === "hourly" ? undefined : () => setMfyView("hourly")} />
           : objs && <ObjPanel d={objs} row={sel.row} day={sel.day} />}
       </SidePanel>}
@@ -129,7 +129,7 @@ function SidePanel({ title, onClose, children }: { title: string; onClose: () =>
 }
 
 /** Mahalla: biriktirilgan mashinalar, tayoqchalar holati, qamrab olinmaganlar, 14 kunlik kunlik qamrov %. */
-function MahPanel({ m, onOpenVehicle, onHourly }: { m: CoverageMahalla | null; onOpenVehicle?: (id: number) => void; onHourly?: () => void }) {
+function MahPanel({ district, m, onOpenVehicle, onHourly }: { district: number; m: CoverageMahalla | null; onOpenVehicle?: (id: number) => void; onHourly?: () => void }) {
   const { t } = useI18n();
   const [map, setMap] = useState(false);
   if (!m) return <CircularProgress size={22} />;
@@ -147,7 +147,7 @@ function MahPanel({ m, onOpenVehicle, onHourly }: { m: CoverageMahalla | null; o
     {map && <Dialog open onClose={() => setMap(false)} fullWidth maxWidth="md">
       <DialogTitle sx={{ display: "flex", alignItems: "center" }}><Box sx={{ flex: 1 }}>{m.name} · {dmy(m.day)}</Box>
         <IconButton onClick={() => setMap(false)} aria-label="close"><CloseIcon /></IconButton></DialogTitle>
-      <DialogContent><Suspense fallback={<CircularProgress size={24} />}><CoverageMap boundary={m.boundary} sticks={m.sticks} labels={labels} /></Suspense></DialogContent>
+      <DialogContent><Suspense fallback={<CircularProgress size={24} />}><CoverageMap districts={[district]} boundary={m.boundary} sticks={m.sticks} labels={labels} /></Suspense></DialogContent>
     </Dialog>}
     <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
       <Chip size="small" color="success" variant="outlined" label={`${t("bk_p_ok")} ${m.counts.ok + m.counts.prev}`} />

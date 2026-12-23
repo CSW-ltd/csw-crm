@@ -128,7 +128,7 @@ export function AutoMatchView({ districtId, shut }: { districtId?: number; shut:
           {!cur ? <Typography variant="body2" color="text.secondary">{t("am_preview_pick")}</Typography> : <>
             <Typography fontWeight={700} sx={{ mb: 1 }}>{cur.contract?.number ?? "—"} · {cur.customer.name} → {cur.zone.name}</Typography>
             <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
-              <MapEditor key={cur.customer.id + (shape ? "s" : "")} value={val} height={420} others={pin} />
+              <MapEditor key={cur.customer.id + (shape ? "s" : "")} value={val} height={420} others={pin} districts={[cur.customer.district_id]} />
             </Suspense>
           </>}
         </Paper>

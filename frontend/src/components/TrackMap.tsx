@@ -3,8 +3,9 @@
 import { useEffect } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { CircleMarker, MapContainer, Polyline, Tooltip, useMap } from "react-leaflet";
 import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
+import { BaseMap } from "@/components/map/BaseMap";
 
 /** Nuqta: yozuvi faqat ustiga kelganda (hover) chiqadi */
 export type TrackDot = { lat: number; lng: number; color: string; label: string };
@@ -19,14 +20,16 @@ function Fit({ pts, k }: { pts: [number, number][]; k: string }) {
   return null;
 }
 
-export default function TrackMap({ lines, dots = [], height = 360 }: { lines: TrackLine[]; dots?: TrackDot[]; height?: number }) {
+export default function TrackMap({ lines, dots = [], height = 360, districts }: { lines: TrackLine[]; dots?: TrackDot[]; height?: number;
+  /** hudud (M): shu tumanlar chegarasidan tashqarida xarita yuklanmaydi; undefined — xodimning barcha tumanlari, null — cheklovsiz */
+  districts?: number[] | null; }) {
   const pts = [...lines.flatMap((l) => l.points), ...dots.map((d) => [d.lat, d.lng] as [number, number])];
   const k = lines.map((l) => `${l.label}:${l.points.length}:${l.points[0]?.join(",")}`).join("|") + dots.map((d) => `${d.lat},${d.lng}`).join("|");
   return (
     <MapFrame height={height} bordered={false}>
     <MapContainer center={pts[0] ?? [41.3, 64.5]} zoom={13} style={{ height: "100%", width: "100%" }} scrollWheelZoom>
       <MapFrameSync />
-      <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" maxZoom={19} />
+      <BaseMap districts={districts} content={pts} />
       <Fit pts={pts} k={k} />
       {lines.map((l, i) => l.points.length > 0 && <Polyline key={i} positions={l.points} pathOptions={{ color: l.color, weight: 4, opacity: 0.9 }} />)}
       {lines.map((l, i) => l.points.length > 0 && l.label && <CircleMarker key={`s${i}`} center={l.points[0]} radius={7}

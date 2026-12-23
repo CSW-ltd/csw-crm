@@ -11,6 +11,7 @@ import { geozonesApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { GZ_COLOR } from "@/components/GeozoneMap";
 import { ZoneRules } from "@/components/gps/ZoneRules";
+import { resetBoundaries } from "@/components/map/clip";
 import { Bento } from "@/components/map/MapFrame";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
@@ -49,6 +50,7 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
   const [menu, setMenu] = useState<{ el: HTMLElement; node: GzNode } | null>(null);
   const [dlg, setDlg] = useState<Dlg | null>(null);
   const [rules, setRules] = useState<{ folder_id?: number; geozone_id?: number } | null>(null);
+  const [mapV, setMapV] = useState(0);  // tuman chizmasi o'zgardi — xarita yangi chegara bilan
   const [full, setFull] = useState(false);
   const [focusShapes, setFocusShapes] = useState<{ zones: GzShape[]; k: string } | null>(null);
 
@@ -145,7 +147,8 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
   }, [dlg, fail]);
   const toggleShown = (id: number) => setShown((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const run = async (fn: () => Promise<unknown>, ok: MessageKey) => {
-    try { await fn(); toast(t(ok), "success"); setDlg(null); await load(); if (card) pickZone(card.id, false); } catch (e) { fail(e); }
+    const area = dlg?.kind === "shape" && dlg.node.level === "district";
+    try { await fn(); if (area) { resetBoundaries(); setMapV((v) => v + 1); } toast(t(ok), "success"); setDlg(null); await load(); if (card) pickZone(card.id, false); } catch (e) { fail(e); }
   };
 
   const rows: JSX.Element[] = [];
@@ -191,6 +194,7 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
   walk(null, 0);
 
   const folder = selFolder != null ? byId.get(selFolder) ?? null : null;
+  const noBorder = (tree?.nodes ?? []).filter((n) => n.level === "district" && (n.geozone_id == null || n.shape_kind === "line"));
   const district = tree?.nodes.find((n) => n.level === "district" && n.district_id === districtId);
   // Ko'chirish / qo'shish uchun guruhlar ro'yxati (yo'li bilan)
   const targets = (pred: (n: GzNode) => boolean) => (tree?.nodes ?? []).filter(pred)
@@ -304,7 +308,7 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
   </> : null;
   const map = (
     <Suspense fallback={<Box sx={{ height: 640, display: "grid", placeItems: "center" }}><CircularProgress /></Box>}>
-      <GeozoneMap zones={visible} selected={card?.id ?? null} onPick={(id) => pickZone(id, true)} focusKey={focus} focus={focusShapes}
+      <GeozoneMap key={mapV} districts={districtId != null ? [districtId] : undefined} zones={visible} selected={card?.id ?? null} onPick={(id) => pickZone(id, true)} focusKey={focus} focus={focusShapes}
         fitKey={`${[...shown].sort().join(",")}-${zones.length}`} full={full} onFull={setFull} padRight={full ? 440 : 400}
         overlay={<>
           <Bento id="gz-bento" sx={{ top: 12, left: 56, width: 380, maxHeight: "calc(100% - 24px)", display: "flex", flexDirection: "column" }}>
@@ -326,6 +330,9 @@ export function GeozonesTab({ districtId, canGroups }: { districtId?: number; ca
   return (
     <Stack spacing={1.5} id="geozones">
       {header}
+      {tree?.can_rules && noBorder.length > 0 && <Alert severity="warning" data-gz-noborder action={noBorder.length === 1 && canGroups && noBorder[0].can_shape
+        ? <Button size="small" onClick={() => setDlg({ kind: "shape", node: noBorder[0], q: "", hits: null })}>{t("gz_shape_set")}</Button> : undefined}>
+        {t("map_no_border", { list: noBorder.map((n) => n.name).join(", ") })}</Alert>}
       {layersBar}
       <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems="stretch">
         <Paper variant="outlined" sx={{ width: { md: 400 }, flexShrink: 0, display: "flex", flexDirection: "column", maxHeight: 720 }}>

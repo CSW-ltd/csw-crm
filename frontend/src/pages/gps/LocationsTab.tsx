@@ -232,10 +232,10 @@ function Editor({ item, others, onPick, onDone, smartgps, full, onFull, bento }:
             color={mode === m ? "primary" : "default"} variant={mode === m ? "filled" : "outlined"} label={t(m === "draw" ? "loc_mode_draw" : "loc_mode_zone")} />)}
         </Stack>
         {mode === "draw" ? <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
-          <MapEditor key="draw" value={val} onChange={setVal} height={460} others={pins} onPickOther={onPick} full={full} onFull={onFull} overlay={overlay} />
+          <MapEditor key="draw" districts={[c.district_id]} value={val} onChange={setVal} height={460} others={pins} onPickOther={onPick} full={full} onFull={onFull} overlay={overlay} />
         </Suspense> : <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", xl: "minmax(0, 1fr) 320px" }, alignItems: "start" }}>
           <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
-            <MapEditor key="zone" value={eff} height={460} zones={mapZones} onPickZone={pickById} pickedZone={picked?.id ?? null}
+            <MapEditor key="zone" districts={[c.district_id]} value={eff} height={460} zones={mapZones} onPickZone={pickById} pickedZone={picked?.id ?? null}
               hint={t("loc_zone_pick")} full={full} onFull={onFull} overlay={overlay} />
           </Suspense>
           <ZoneList data={zones} q={zq} onQ={setZq} picked={picked?.id ?? null} onPick={(z) => !z.taken && setPicked(z)} />

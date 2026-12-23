@@ -3,7 +3,7 @@
  * `others` (L, GPS navbati) — boshqa kutilayotgan nuqtalar (sariq), bosilsa `onPickOther`.
  * `zones` (2026-12-22) — SmartGPS'dagi mavjud geozonalar (kulrang, band — qizil uzuq chiziq), bosilsa `onPickZone`; tanlangani — `pickedZone`. Chizish Geoman orqali (pm:create → qiymat → qatlam olib tashlanadi, xarita props'dan chiziladi). */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Button, Stack, TextField, Typography } from "@mui/material";
 import UndoIcon from "@mui/icons-material/Undo";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -12,10 +12,12 @@ import "@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css";
 import iconUrl from "leaflet/dist/images/marker-icon.png";
 import iconRetinaUrl from "leaflet/dist/images/marker-icon-2x.png";
 import shadowUrl from "leaflet/dist/images/marker-shadow.png";
-import { Circle, CircleMarker, LayersControl, MapContainer, Marker, Polygon, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
+import { Circle, CircleMarker, MapContainer, Marker, Polygon, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import { useI18n } from "@/i18n/I18nContext";
 import type { Geofence } from "@/types";
 import { FloatPanel, MapFrame, MapFrameSync } from "@/components/map/MapFrame";
+import { BaseMap } from "@/components/map/BaseMap";
+import { insideClip, useClip } from "@/components/map/clip";
 
 // Vite import qilgan URL'lar to'liq — Leaflet o'z yo'lini (CSS'dan aniqlangan) oldiga qo'shmasin (aks holda «…/images//…» buzuq rasm)
 L.Icon.Default.imagePath = "";
@@ -27,6 +29,8 @@ export interface MapZone { id: number; name: string; lat: number; lng: number; g
 interface Props { value: MapValue; onChange?: (v: MapValue) => void; height?: number; error?: string; pointOnly?: boolean;
   others?: MapOther[]; onPickOther?: (id: number) => void; hint?: string;
   zones?: MapZone[]; onPickZone?: (id: number) => void; pickedZone?: number | null;
+  /** hudud (M): shu tumanlar chegarasidan tashqarida xarita yuklanmaydi; undefined — xodimning barcha tumanlari, null — cheklovsiz */
+  districts?: number[] | null;
   /** to'liq ekran (2026-12-22): boshqariladigan holat (berilmasa — ichki) va to'liq ekrandagi qo'shimcha panellar */
   full?: boolean; onFull?: (v: boolean) => void; overlay?: ReactNode }
 
@@ -121,7 +125,7 @@ function FitZones({ zones }: { zones: MapZone[] }) {
 }
 
 export default function MapEditor({ value, onChange, height = 360, error, pointOnly, others, onPickOther, hint, zones, onPickZone, pickedZone, full: fullProp,
-  onFull, overlay }: Props) {
+  onFull, overlay, districts }: Props) {
   const [ownFull, setOwnFull] = useState(false);
   const full = fullProp ?? ownFull;
   const setFull = onFull ?? setOwnFull;
@@ -168,6 +172,14 @@ export default function MapEditor({ value, onChange, height = 360, error, pointO
   const draw = (shape: "Marker" | "Circle" | "Polygon") => mapRef.current?.pm.enableDraw(shape, { finishOn: shape === "Polygon" ? "dblclick" : undefined });
   const gf = value.geofence;
   const pos = value.lat != null && value.lng != null ? [value.lat, value.lng] as [number, number] : null;
+  const clip = useClip(districts);
+  const outside = !!clip && value.lat != null && value.lng != null && !insideClip(clip, value.lat, value.lng);
+  const content = useMemo(() => {
+    const out: [number, number][] = [...(others ?? []), ...(zones ?? [])].map((o) => [o.lat, o.lng]);
+    if (value.lat != null && value.lng != null) out.push([value.lat, value.lng]);
+    if (value.geofence?.type === "polygon") out.push(...value.geofence.points);
+    return out;
+  }, [others, zones, value]);
   const tools = editable && <>
         <Button size="small" variant="outlined" startIcon={<UndoIcon />} onClick={undo} disabled={!canUndo && !drawing} id="map-undo"
           title="Ctrl/Cmd+Z">{t("map_undo")}</Button>
@@ -187,17 +199,10 @@ export default function MapEditor({ value, onChange, height = 360, error, pointO
         <Typography variant="caption" color="text.secondary">{hint ?? t(pointOnly ? "map_hint_point" : "map_hint")}</Typography>
       </Stack>}
       <MapFrame height={height} full={full} onFull={setFull} sx={error ? { borderColor: "error.main" } : undefined}
-        overlay={<>{editable && <FloatPanel storageKey="map-tools" initial={{ x: 420, y: 12 }} id="map-tools">{tools}</FloatPanel>}{overlay}</>}>
+        overlay={<>{editable && <FloatPanel storageKey="map-tools" initial={{ x: 420, y: 12 }} id="map-tools">{tools}</FloatPanel>}
+          {outside && <Alert severity="warning" data-map-outside sx={{ position: "absolute", top: 72, left: 420, zIndex: 1000, maxWidth: 460 }}>{t("map_outside")}</Alert>}{overlay}</>}>
         <MapContainer center={center} zoom={pos ? 16 : 6} style={{ height: "100%", width: "100%" }} ref={mapRef} scrollWheelZoom>
-          <LayersControl position="topright">
-            <LayersControl.BaseLayer checked name={t("map_layer_map")}>
-              <TileLayer attribution="&copy; OpenStreetMap" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
-            </LayersControl.BaseLayer>
-            <LayersControl.BaseLayer name={t("map_layer_sat")}>
-              <TileLayer attribution="&copy; Esri" maxZoom={19}
-                url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" />
-            </LayersControl.BaseLayer>
-          </LayersControl>
+          <BaseMap districts={districts} content={content} />
           {zones?.filter((z) => z.id !== pickedZone).map((z) => {
             const po = { color: z.taken ? "#d32f2f" : "#555", weight: 1.5, dashArray: z.taken ? "4 4" : undefined, fillOpacity: 0.08 };
             const ev = onPickZone ? { click: () => onPickZone(z.id) } : undefined;
@@ -221,6 +226,7 @@ export default function MapEditor({ value, onChange, height = 360, error, pointO
           <MapFrameSync />
         </MapContainer>
       </MapFrame>
+      {outside && !full && <Alert severity="warning" data-map-outside>{t("map_outside")}</Alert>}
       {error && <Typography variant="caption" color="error">{error}</Typography>}
     </Stack>
   );

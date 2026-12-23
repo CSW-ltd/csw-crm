@@ -99,7 +99,7 @@ function SiteDialog({ site, districtId, districts, canEdit, legal, onClose, onSa
               placeholder={t("site_name_ph")} sx={{ flex: 1 }} inputProps={{ maxLength: 200 }} />
           </Stack>
           <Suspense fallback={<Typography color="text.secondary">…</Typography>}>
-            <MapEditor value={val} onChange={canEdit ? setVal : undefined} height={400} />
+            <MapEditor value={val} onChange={canEdit ? setVal : undefined} height={400} districts={district === "" ? undefined : [district]} />
           </Suspense>
           {canEdit && !val.geofence && <Alert severity="info">{t("loc_need_geofence")}</Alert>}
           {moved && !!detail?.customers_list.length && <Alert severity="warning" id="site-moved-warn">{t("site_moved_warn", { n: detail.customers_list.length })}</Alert>}

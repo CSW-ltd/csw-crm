@@ -4,12 +4,13 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import DB, require_roles
+from app.api.deps import DB, current_user, require_roles
 from app.models import User
 from app.models.enums import Role
-from app.services.gps import zone_rules, zone_tree
+from app.services.gps import boundaries as district_boundaries, zone_rules, zone_tree
 
 router = APIRouter(prefix="/gps/geozones", tags=["gps"])
+maps = APIRouter(prefix="/maps", tags=["gps"])  # barcha rollar xaritalari uchun
 Gps = Depends(require_roles(Role.gps, Role.admin))
 
 
@@ -20,6 +21,12 @@ def _ids(raw: str | None) -> list[int]:
         if x.isdigit():
             out.append(int(x))
     return out[:500]
+
+
+@maps.get("/boundaries")
+async def map_boundaries(districts: str | None = None, user: User = Depends(current_user), db: AsyncSession = DB) -> dict:
+    """M: tuman chegaralari ([[lat, lng], …]) — xarita bo'laklari faqat shu ichida yuklanadi; `districts` bo'sh — o'z tumanlari."""
+    return await district_boundaries.boundaries(db, user, _ids(districts))
 
 
 @router.get("/tree")

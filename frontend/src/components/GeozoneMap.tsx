@@ -3,9 +3,10 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Circle, LayersControl, MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { Circle, MapContainer, Polygon, Polyline, Tooltip, useMap } from "react-leaflet";
 import type { GzLayer, GzShape } from "@/types";
 import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
+import { BaseMap } from "@/components/map/BaseMap";
 
 export const GZ_COLOR: Record<GzLayer, string> = { boundary: "#2f6fd6", stick: "#2e9e5b", msp: "#d97706", kon: "#0e7490", contract: "#7c3aed",
   poligon: "#6b7280", other: "#db2777" };
@@ -41,31 +42,26 @@ function FitShapes({ zones, k, padRight = 0 }: { zones: GzShape[]; k: string; pa
   return null;
 }
 
-export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight }: {
+export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight, districts }: {
   zones: GzShape[]; selected: number | null; onPick: (id: number) => void; fitKey: string;
   /** o'zgarganda xarita tanlangan geozonaga yaqinlashadi */
   focusKey?: string;
   /** papka / geozona bosilganda yaqinlashadigan shakllar (k — har bosishda yangi) */
   focus?: { zones: GzShape[]; k: string } | null;
   height?: number | string; full?: boolean; onFull?: (v: boolean) => void; overlay?: ReactNode;
+  /** hudud (M): shu tumanlar chegarasidan tashqarida xarita yuklanmaydi; undefined — xodimning barcha tumanlari, null — cheklovsiz */
+  districts?: number[] | null;
   /** o'ng tomonda karta ochiq bo'lsa — uning kengligi (px) */
   padRight?: number;
 }) {
   const sel = useMemo(() => zones.find((z) => z.id === selected) ?? null, [zones, selected]);
+  const content = useMemo(() => [...zones, ...(focus?.zones ?? [])].flatMap(pointsOf), [zones, focus]);
   const center = zones.length ? pointsOf(zones[0])[0] : ([41.3, 64.5] as [number, number]);
   return (
     <MapFrame height={height} full={full} onFull={onFull} overlay={overlay} id="gz-map">
     <MapContainer center={center} zoom={zones.length ? 13 : 6} preferCanvas style={{ height: "100%", width: "100%" }} scrollWheelZoom>
       <MapFrameSync />
-      <LayersControl position="topright">
-        <LayersControl.BaseLayer checked name="OSM">
-          <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" maxZoom={19} />
-        </LayersControl.BaseLayer>
-        <LayersControl.BaseLayer name="Esri">
-          <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" maxZoom={19}
-            attribution="&copy; Esri" />
-        </LayersControl.BaseLayer>
-      </LayersControl>
+      <BaseMap districts={districts} content={content} />
       <Fit zones={zones} k={fitKey} />
       {zones.map((z) => {
         const on = z.id === selected;

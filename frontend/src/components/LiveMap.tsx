@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Circle, LayersControl, MapContainer, Marker, Polygon, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
+import { Circle, MapContainer, Marker, Polygon, Polyline, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
+import { BaseMap } from "@/components/map/BaseMap";
 import { useI18n } from "@/i18n/I18nContext";
 import type { LiveVehicle, MapLayers, VehicleTrackDay } from "@/types";
 import { BOUNDARY_COLOR, STATE_COLOR, STICK_COLOR, type VehicleState, vehicleState } from "./liveMapShared";
@@ -70,28 +71,26 @@ function FlyTo({ v }: { v: LiveVehicle | null }) {
 interface Props {
   viewKey: string; layers: MapLayers | null; vehicles: LiveVehicle[]; now: number; staleMs: number;
   selected: number | null; onSelect: (id: number | null) => void; track: VehicleTrackDay | null; height?: number | string;
+  /** hudud (M): shu tumanlar chegarasidan tashqarida xarita yuklanmaydi; undefined — xodimning barcha tumanlari, null — cheklovsiz */
+  districts?: number[] | null;
   /** PR-G2: mahalla chegarasi rangi va izohi (qamrov foizi bo'yicha); berilmasa — oddiy chegara */
   mahallaColor?: (id: number) => string | undefined; mahallaTip?: (id: number) => string;
 }
 
 export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selected, onSelect, track, height = 560, mahallaColor,
-  mahallaTip }: Props) {
+  mahallaTip, districts }: Props) {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(12);
   const mahallaName = useMemo(() => new Map(layers?.mahallas.map((m) => [m.id, m.name]) ?? []), [layers]);
+  const content = useMemo(() => [
+    ...(layers?.mahallas.flatMap((m) => m.boundary.flatMap((r) => r.map(ll))) ?? []), ...(layers?.sticks.flatMap((s) => s.coords.map(ll)) ?? []),
+    ...vehicles.flatMap((v) => (v.position ? [[v.position.lat, v.position.lng] as [number, number]] : [])),
+    ...(track?.points.map((p) => [p[0], p[1]] as [number, number]) ?? [])], [layers, vehicles, track]);
   const sel = vehicles.find((v) => v.id === selected) ?? null;
   return (
     <MapFrame height={height} id="live-map">
       <MapContainer center={UZ} zoom={6} style={{ height: "100%", width: "100%" }} scrollWheelZoom preferCanvas>
-        <LayersControl position="topright">
-          <LayersControl.BaseLayer checked name={t("map_layer_map")}>
-            <TileLayer attribution="&copy; OpenStreetMap" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
-          </LayersControl.BaseLayer>
-          <LayersControl.BaseLayer name={t("map_layer_sat")}>
-            <TileLayer attribution="&copy; Esri" maxZoom={19}
-              url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" />
-          </LayersControl.BaseLayer>
-        </LayersControl>
+        <BaseMap districts={districts} content={content} />
         {layers?.mahallas.map((m) => m.boundary.map((ring, i) => {
           const c = mahallaColor?.(m.id);
           return <Polygon key={`${m.id}-${i}-${c ?? ""}`} positions={ring.map(ll)} pathOptions={c

@@ -148,7 +148,7 @@ function TodayMap({ district, data, onFullMap }: { district: number; data: GpsTo
   const color = (id: number) => pctColor(data.mahallas[String(id)]);
   const tip = (id: number) => { const v = data.mahallas[String(id)]; return v != null ? `${v}%` : t("tw_not_scheduled"); };
   const map = (height: number | string) => <Suspense fallback={<Box sx={{ height, display: "grid", placeItems: "center" }}><CircularProgress size={28} /></Box>}>
-    <LiveMap viewKey={`today-${district}`} layers={layers} vehicles={live?.vehicles ?? []} now={now} staleMs={(live?.stale_after_s ?? 300) * 1000}
+    <LiveMap districts={[district]} viewKey={`today-${district}`} layers={layers} vehicles={live?.vehicles ?? []} now={now} staleMs={(live?.stale_after_s ?? 300) * 1000}
       selected={selected} onSelect={setSelected} track={null} height={height} mahallaColor={color} mahallaTip={tip} /></Suspense>;
   const btn = { position: "absolute", top: 10, left: 54, zIndex: 500, bgcolor: "background.paper", boxShadow: 1, "&:hover": { bgcolor: "background.paper" } } as const;
   return (

@@ -112,7 +112,7 @@ export function TexDetailDialog({ district, q, drill, onClose }: { district: num
         <Box sx={{ position: { md: "sticky" }, top: 0 }} id="td-map">
           {!sel ? found > 0 && <Typography color="text.secondary">{t("td_pick")}</Typography> : loading || !map ? <CircularProgress size={22} />
             : !map.dots.length ? <Typography color="text.secondary">{t("td_no_point")}</Typography>
-            : <Suspense fallback={<CircularProgress size={22} />}><TrackMap lines={map.lines} dots={map.dots} height={440} /></Suspense>}
+            : <Suspense fallback={<CircularProgress size={22} />}><TrackMap districts={[district]} lines={map.lines} dots={map.dots} height={440} /></Suspense>}
           {sel && map && !map.exact && !!map.dots.length && <Typography variant="caption" color="warning.main" sx={{ display: "block", mt: 0.5 }}>{t("td_rough")}</Typography>}
           {sel && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}><Typography variant="body2" sx={mono}>{sel.plate}</Typography>
             <Typography variant="body2">{sel.driver?.name ?? t("tk_no_driver")}</Typography>

@@ -85,6 +85,20 @@ def scenario_zones(center: tuple[float, float] | None = None) -> dict[int, dict]
     return {i: {"id": i, **z} for i, z in zs.items()}
 
 
+BOUNDARY_ZONE = 300
+
+
+def boundary_zone(center: tuple[float, float] | None = None) -> dict[int, dict]:
+    """`district_boundary` ssenariysi: sun'iy tuman chegarasi — markaz atrofida ~6 km notekis ko'pburchak (guruhsiz)."""
+    lat, lng = center or _center()
+    pts = []
+    for k in range(48):
+        a = 2 * math.pi * k / 48
+        r = 0.06 + 0.012 * math.sin(3 * a) + 0.006 * math.cos(7 * a)
+        pts.append({"x": round(lng + 1.25 * r * math.cos(a), 6), "y": round(lat + r * math.sin(a), 6), "r": 0})
+    return {BOUNDARY_ZONE: {"id": BOUNDARY_ZONE, "n": "[TEST] Tuman chegarasi", "d": "", "t": 2, "w": 2, "c": 0x1565C0, "p": pts}}
+
+
 STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     "tokens": {MOCK_TOKEN: {"user": MOCK_USER, "at": 0x300}, MOCK_WRITE_TOKEN: {"user": MOCK_USER, "at": 0x700}},
     "zones": {
@@ -133,6 +147,7 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
 
 if os.environ.get("GPS_MOCK_SCENARIOS") == "1":  # test server (deploy/test/compose.yml): ssenariy geozonalari; pytest'da yo'q
     STATE["zones"].update(scenario_zones())
+    STATE["zones"].update(boundary_zone())
     STATE["zgroups"][SCENARIO_GROUP] = {"id": SCENARIO_GROUP, "n": "[TEST] YURIDIKLAR", "zns": sorted(scenario_zones())}
 
 

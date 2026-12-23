@@ -134,7 +134,7 @@ export function LiveTab({ scope, districtName, initialSelected }: { scope: GpsSc
             <Button size="small" onClick={() => setSelected(null)}>{t("live_hide_track")}</Button>
           </Stack>}
           <Suspense fallback={<Box sx={{ height: 560, display: "grid", placeItems: "center" }}><CircularProgress size={28} /></Box>}>
-            <LiveMap viewKey={key} layers={layers} vehicles={vehicles} now={now} staleMs={staleMs} selected={selected}
+            <LiveMap districts={scope.district_id != null ? [scope.district_id] : undefined} viewKey={key} layers={layers} vehicles={vehicles} now={now} staleMs={staleMs} selected={selected}
               onSelect={setSelected} track={track} />
           </Suspense>
         </Stack>

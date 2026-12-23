@@ -119,7 +119,7 @@ def create_app(storage=None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(CORSMiddleware, allow_origins=s.cors_list, allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Request-ID"])
-    for r in (auth.router, driver.router, gps.router, gps_geozones.router, admin.router, customers.router, situation.router, callcenter.router, stats_topics.router,
+    for r in (auth.router, driver.router, gps.router, gps_geozones.router, gps_geozones.maps, admin.router, customers.router, situation.router, callcenter.router, stats_topics.router,
               orders.router, integrations.router, accounting.router, accounting.public_router, contracts.router, contract_templates.router, contract_templates.didox_router, tariffs.router, notifications.router, dispatch.router, registry.router, sites.router, head.router, business_types.router):
         app.include_router(r, prefix="/api/v1")
 
