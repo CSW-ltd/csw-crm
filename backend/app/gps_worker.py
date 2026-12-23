@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core import secretbox
 from app.core.config import get_settings
 from app.db.base import utcnow
-from app.gps import alerts, archive, coverage, live, texnika, tokens, visits
+from app.gps import alerts, archive, coverage, live, texnika, tokens, visits, zone_writer
 from app.gps.sync import due, sync_source
 from app.models import AppSetting, GpsSource
 
@@ -63,7 +63,7 @@ async def tick(sessionmaker: async_sessionmaker, *, transport=None) -> int:
                 await db.rollback()
     n = 0
     for sid in ids:
-        async with sessionmaker() as db:
+        async with zone_writer.source_lock(sid), sessionmaker() as db:  # geozona yozilayotganda sinxron eski holatni o'qimasin
             src = await db.get(GpsSource, sid)
             try:
                 lg = await sync_source(db, src, transport=transport)
@@ -254,7 +254,8 @@ async def zone_write_loop(sessionmaker: async_sessionmaker, stop: asyncio.Event)
             if check:
                 last_drift = now
             r = await writer.tick(sessionmaker, check_drift=check)
-            if r.get("written") or r.get("drift"):
+            r["zones"] = await zone_writer.process(sessionmaker)  # G1b-4: «Geozonalar» o'zgarishlari
+            if r.get("written") or r.get("drift") or r["zones"]:
                 log.info("SmartGPS geozonalari: %s", r)
         except Exception:
             log.exception("geozona yozish aylanishi xatosi")

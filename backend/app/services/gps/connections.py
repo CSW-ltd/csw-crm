@@ -105,7 +105,9 @@ def _write_info(s: GpsSource) -> dict:
             "groups": st.get("write_groups") if st.get("write_groups_rid") == s.write_resource_id else [],
             "groups_at": st.get("write_groups_at"), "groups_requested": bool(st.get("write_groups_requested")),
             "type_groups": {str(k): int(v) for k, v in (st.get("type_groups") or {}).items() if v},
-            "default_group_id": st.get("default_group_id")}
+            "default_group_id": st.get("default_group_id"),
+            # G1b-4: «Geozonalar»da yaratilgan geozona turi → SmartGPS guruhi
+            "zone_groups": {str(k): int(v) for k, v in (st.get("zone_groups") or {}).items() if v}}
 
 
 async def _requeue_zones(db: AsyncSession, src: GpsSource) -> None:
@@ -183,6 +185,19 @@ async def update(db: AsyncSession, source_id: int, data: dict) -> GpsSource:
         src.settings = json.dumps(sett, ensure_ascii=False)
         if (sett.get("default_group_id"), sett.get("type_groups") or {}) != before:
             await _requeue_zones(db, src)
+    if "zone_groups" in data and data["zone_groups"] is not None:
+        from app.models import GeozoneWrite
+        from app.services.gps.zone_writes import ZONE_TYPES
+        sett = objects.settings_of(src)
+        known = {int(g["id"]) for g in sett.get("write_groups") or []} if sett.get("write_groups_rid") == src.write_resource_id else set()
+        zg = {k: int(v) for k, v in data["zone_groups"].items() if v}
+        if set(zg) - set(ZONE_TYPES) or set(zg.values()) - known:
+            raise invalid("gps_bad_group", "Guruh resursdagi guruhlar ro'yxatida yo'q")
+        sett["zone_groups"] = zg
+        src.settings = json.dumps(sett, ensure_ascii=False)
+        for w in (await db.execute(select(GeozoneWrite).join(Geozone, Geozone.id == GeozoneWrite.geozone_id).where(
+                Geozone.source_id == src.id, GeozoneWrite.state == "pending"))).scalars():
+            w.next_try_at = None  # guruh kutayotganlar darhol yozilsin
     if data.get("poligon") is not None:  # PR-G2: tuman poligon(lar)i — shu ulanishning poligon/doira geozonalari
         ids = sorted(set(data["poligon"]))
         ok = set((await db.execute(select(Geozone.id).where(Geozone.id.in_(ids or [-1]), Geozone.source_id == src.id,

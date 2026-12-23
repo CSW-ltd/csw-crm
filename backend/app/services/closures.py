@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.functions import BY_KEY, match, role_functions
 from app.core.permissions import HEAD_ROLES
-from app.models import (Appeal, Contract, Customer, Geozone, GeozoneFolder, GeozoneRequest, GpsAlert, GpsSource, Invoice, OrderForm, Payment, Request as ServiceRequest, RoleClosure, User,
+from app.models import (Appeal, Contract, Customer, Geozone, GeozoneFolder, GeozoneRequest, GeozoneWrite, GpsAlert, GpsSource, Invoice, OrderForm, Payment, Request as ServiceRequest, RoleClosure, User,
                         Vehicle)
 
 
@@ -106,6 +106,9 @@ async def request_district(db: AsyncSession, request: Request) -> int | None:
             return await _cust_district(db, params["customer_id"])
         if "change_id" in params:
             return await _scalar(db, select(GeozoneRequest.district_id).where(GeozoneRequest.id == int(params["change_id"])))
+        if "write_id" in params:
+            return await _scalar(db, select(GpsSource.district_id).join(Geozone, Geozone.source_id == GpsSource.id)
+                                 .join(GeozoneWrite, GeozoneWrite.geozone_id == Geozone.id).where(GeozoneWrite.id == int(params["write_id"])))
         if params.get("geozone_id") not in (None, ""):
             return await _scalar(db, select(GpsSource.district_id).join(Geozone, Geozone.source_id == GpsSource.id)
                                  .where(Geozone.id == int(params["geozone_id"])))

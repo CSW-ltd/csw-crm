@@ -140,7 +140,7 @@ async def upsert(db: AsyncSession, src: GpsSource, kind: str, found: dict[tuple[
         elif (o.name, o.group_name, o.mahalla_id, o.is_active) != (name, group, mid, True):
             o.name, o.group_name, o.mahalla_id, o.is_active = name, group, mid, True
             n["changed"] += 1
-    held = {z.id for z in zones.values() if z.gone_at is not None or z.crm_state == "new"}  # ommaviy o'chirish himoyasi — admin tasdig'igacha faol
+    held = {z.id for z in zones.values() if z.gone_at is not None or z.crm_state in ("new", "edited")}  # ommaviy o'chirish himoyasi — admin tasdig'igacha faol
     for zid, o in existing.items():
         if zid not in seen and o.is_active and zid not in held:
             o.is_active = False

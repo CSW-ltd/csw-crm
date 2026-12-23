@@ -904,9 +904,11 @@ class Geozone(Base):
     # SmartGPS'da yo'qolgan, lekin ommaviy o'chirish himoyasi bilan admin tasdig'igacha faol qoldirilgan (services/gps/zones_gone.py)
     gone_at: Mapped[datetime | None] = mapped_column(DateTime)
     # G1b-3: CRM'da yaratilgan (new, ext_resource_id=0, manfiy ext_id) | o'zgartirilgan (edited) | o'chirilgan (deleted) — SmartGPS sinxroni
-    # shaklini / holatini qaytarmaydi; ext_hash — SmartGPS'dagi oxirgi ko'rilgan holat. SmartGPS'ga yozish — G1b-4.
+    # shaklini / holatini qaytarmaydi; synced — SmartGPS'ga yozilgan (G1b-4), qo'lda o'zgarsa — farq (drift). ext_hash — CRM o'zgartirgan
+    # paytdagi SmartGPS holati. crm_type — CRM'da yaratilganda tanlangan tur (msp | kon | poligon | other; stick — mahalla tayoqchasi): SmartGPS guruhi.
     crm_state: Mapped[str | None] = mapped_column(String(10))
     ext_hash: Mapped[str | None] = mapped_column(String(64))
+    crm_type: Mapped[str | None] = mapped_column(String(10))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
@@ -972,7 +974,7 @@ class GeozoneRule(Base):
 
 
 class GeozoneRequest(Base):
-    """Geozona o'zgarishi (G1b-3, services/gps/zone_requests.py): create | update | delete. state: pending | applied | rejected |
+    """Geozona o'zgarishi (G1b-3, services/gps/zone_requests.py): create | update | delete | restore («Tiklash», G1b-4). state: pending | applied | rejected |
     cancelled; via: approval (rahbar tasdig'i) | once («Bir marta») | auto («Tasdiqsiz») | head (rahbar / admin o'zi).
     *_shape — JSON {name, kind, coords, radius, width}; final_shape — faqat rahbar tuzatib tasdiqlagan bo'lsa.
     open_key — «g{id}» ochiq so'rovda, yopilganda NULL: bitta geozonaga bitta ochiq so'rov."""
@@ -996,6 +998,27 @@ class GeozoneRequest(Base):
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     decision_note: Mapped[str | None] = mapped_column(String(500))
+
+
+class GeozoneWrite(Base):
+    """SmartGPS'ga yozish navbati (G1b-4, services/gps/zone_writes.py; yozadi app/gps/zone_writer.py): geozonaga bitta qator.
+    state: pending | ok | error (5 urinishdan keyin) | drift (SmartGPS'da qo'lda o'zgargan / o'chirilgan — rahbar tanlaydi).
+    remote_shape — farqda SmartGPS'dagi shakl (NULL — o'chirilgan); target_* — yozilgan / o'chirilgan paytdagi resurs va guruhlar."""
+    __tablename__ = "geozone_writes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    geozone_id: Mapped[int] = mapped_column(ForeignKey("geozones.id", ondelete="CASCADE"), unique=True)
+    op: Mapped[str] = mapped_column(String(10))
+    state: Mapped[str] = mapped_column(String(10), index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    target_res: Mapped[int | None] = mapped_column(Integer)
+    target_groups: Mapped[str | None] = mapped_column(String(500))
+    group_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    remote_shape: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    written_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class GeozoneGrant(Base):

@@ -11,6 +11,7 @@ Har qanday boshqa svc — xato 5. Pozitsiya: STATE["pos"]da berilgan bo'lsa — 
 bo'ylab aylanib yuradi (test server xaritasi jonli ko'rinishi uchun) — faqat sun'iy ish kunida (07:00–15:00, tushlik 12:00–12:30),
 qolgan vaqtda garajda turadi (texnika smenasi va turib qolish hisoblari haqiqatga yaqin bo'lishi uchun).
 Production'da ishga tushmaydi."""
+import copy
 import json
 import math
 import os
@@ -99,6 +100,15 @@ def boundary_zone(center: tuple[float, float] | None = None) -> dict[int, dict]:
     return {BOUNDARY_ZONE: {"id": BOUNDARY_ZONE, "n": "[TEST] Tuman chegarasi", "d": "", "t": 2, "w": 2, "c": 0x1565C0, "p": pts}}
 
 
+DRIFT_ZONE = 209
+
+
+def drift_zone(center: tuple[float, float] | None = None) -> dict[int, dict]:
+    """`geozone_writes` ssenariysi: «SmartGPS'da qo'lda o'zgargan» geozona (guruhsiz)."""
+    lat, lng = center or _center()
+    return {DRIFT_ZONE: {"id": DRIFT_ZONE, **_sq("[TEST] Farqli", lat - 0.024, lng, 0.001)}}
+
+
 STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
     "tokens": {MOCK_TOKEN: {"user": MOCK_USER, "at": 0x300}, MOCK_WRITE_TOKEN: {"user": MOCK_USER, "at": 0x700}},
     "zones": {
@@ -148,7 +158,38 @@ STATE = {  # testlar o'zgartirishi mumkin (masalan geozonani o'chirish)
 if os.environ.get("GPS_MOCK_SCENARIOS") == "1":  # test server (deploy/test/compose.yml): ssenariy geozonalari; pytest'da yo'q
     STATE["zones"].update(scenario_zones())
     STATE["zones"].update(boundary_zone())
+    STATE["zones"].update(drift_zone())
     STATE["zgroups"][SCENARIO_GROUP] = {"id": SCENARIO_GROUP, "n": "[TEST] YURIDIKLAR", "zns": sorted(scenario_zones())}
+
+STATE_FILE = os.environ.get("GPS_MOCK_STATE")  # test server: CRM yozgan geozonalar konteyner yangilanganda (deploy) yo'qolmasin
+_BASE = {k: copy.deepcopy(STATE[k]) for k in ("zones", "zgroups")} if STATE_FILE else {}
+
+
+def _load_state() -> None:
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return
+    for k in _BASE:
+        for i, v in (saved.get(k) or {}).items():
+            if v is None:
+                STATE[k].pop(int(i), None)
+            else:
+                STATE[k][int(i)] = v
+
+
+def _save_state() -> None:
+    """Faqat boshlang'ich holatdan farqi saqlanadi (yangi versiyadagi yangi ssenariy geozonalari ham chiqadi)."""
+    diff = {k: {str(i): STATE[k].get(i) for i in {*b, *STATE[k]} if STATE[k].get(i) != b.get(i)} for k, b in _BASE.items()}
+    tmp = f"{STATE_FILE}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(diff, f, ensure_ascii=False)
+    os.replace(tmp, STATE_FILE)
+
+
+if STATE_FILE:
+    _load_state()
 
 
 WORK = (7 * 60, 15 * 60)    # sun'iy ish kuni (Toshkent vaqti, daqiqa): shu oraliqda aylanib yuradi
@@ -264,7 +305,10 @@ async def ajax(request: Request):
         if svc == "resource/update_zone" and params.get("callMode") in ("create", "update") and not _zone_ok(params):
             return JSONResponse({"error": 4, "reason": "VALIDATE_PARAMS_ERROR: {n: text, t: uint, w: uint, f: uint, c: uint, "
                                                       "p: [{x: double, y: double, r: uint}]}"})
-        return JSONResponse(_update(svc, params))
+        res = _update(svc, params)
+        if STATE_FILE:
+            _save_state()
+        return JSONResponse(res)
     if svc == "resource/get_zone_data":
         return JSONResponse([STATE["zones"][i] for i in params.get("col") or [] if i in STATE["zones"]])
     return JSONResponse({"error": 5, "reason": f"mock: {svc} qo'llab-quvvatlanmaydi"})

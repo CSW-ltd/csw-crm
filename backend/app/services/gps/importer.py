@@ -19,8 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, invalid
 from app.db.base import utcnow
-from app.models import District, Geozone, GeozoneVersion, GpsSource, Mahalla, MahallaGeozone, User, Vehicle, VehicleLink
+from app.models import District, Geozone, GeozoneVersion, GeozoneWrite, GpsSource, Mahalla, MahallaGeozone, User, Vehicle, VehicleLink
 from app.services import situation
+from app.services.gps import zone_writes
+from app.services.gps.zone_writes import hash_as
 from app.services.gps.names import match_unit, mfy_key
 
 MAX_ZIP = 10 * 1024 * 1024  # nginx cheklovi 12 MB — zip'ga faqat geojson/ va mfy_xarita/ papkalari kiritiladi
@@ -121,12 +123,14 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
                        hold: set | None = None) -> tuple[dict, dict]:
     """Geozonalarni xesh bo'yicha yangilaydi; ro'yxatda yo'qlari is_active=False — `hold`dagilar bundan mustasno (ommaviy o'chirish
     himoyasi, services/gps/zones_gone.py): faol qoladi, gone_at belgilanadi. Qaytgan geozonadan belgi olinadi.
-    CRM'da o'zgartirilgan / o'chirilgan / yaratilgan geozona (G1b-3, crm_state) qaytarib yuborilmaydi — faqat ext_hash yangilanadi.
+    CRM boshqaradigan geozona (crm_state) qaytarib yuborilmaydi: SmartGPS'da qo'lda o'zgargani / o'chirilgani — farq
+    (`zone_writes.mark_drift`, G1b-4), rahbar tanlaydi.
     Qaytaradi: (sonlar, {kalit: geozone.id} — faqat kelganlari)."""
     existing = {(g.ext_resource_id, g.ext_id): g for g in (await db.execute(select(Geozone).where(Geozone.source_id == source_id))).scalars()}
     first, fresh = not existing, set()
     n = {"new": 0, "changed": 0, "deactivated": 0, "held": 0}
     now = utcnow()
+    clash, same = [], []
     for k, z in zones.items():
         g = existing.get(k)
         if g is None:
@@ -135,14 +139,19 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
             existing[k] = g
             fresh.add(id(g))
             n["new"] += 1
-        elif g.crm_state == "deleted":
-            g.ext_hash = z.hash
+        elif g.crm_state == "deleted":  # CRM'da o'chirilgan, SmartGPS'da hali bor
+            if hash_as(z, g.color) != g.ext_hash:
+                g.ext_hash = hash_as(z, g.color)
+                clash.append((g, z))
             continue
-        elif g.crm_state == "edited":
-            if g.hash == z.hash:  # SmartGPS'da ham xuddi shunday bo'ldi — farq qolmadi
-                g.crm_state = g.ext_hash = None
-            else:
-                g.ext_hash = z.hash
+        elif g.crm_state in ("edited", "synced"):
+            if hash_as(z, g.color) == g.hash:  # bir xil (yoki faqat rangi o'zgargan)
+                if g.crm_state == "edited":
+                    same.append(g.id)
+                g.color, g.hash, g.ext_hash, g.crm_state = z.color, z.hash, z.hash, "synced"
+            elif g.crm_state == "synced" or hash_as(z, g.color) != g.ext_hash:  # SmartGPS'da qo'lda o'zgargan — rahbar tanlaydi
+                g.crm_state, g.ext_hash = "edited", hash_as(z, g.color)
+                clash.append((g, z))
             g.is_active, g.gone_at = True, None
             continue
         elif g.hash == z.hash and g.is_active:
@@ -156,6 +165,10 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
         g.coords = json.dumps(z.coords, separators=(",", ":"))
         g.min_lat, g.max_lat, g.min_lng, g.max_lng = z.bbox
     for k, g in existing.items():
+        if k not in zones and g.is_active and g.crm_state in ("edited", "synced"):
+            g.crm_state = "edited"
+            clash.append((g, None))
+            continue
         if k not in zones and g.is_active and g.crm_state != "new":
             if hold and k in hold:
                 g.gone_at = g.gone_at or now
@@ -164,6 +177,10 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
             g.is_active, g.gone_at = False, None
             n["deactivated"] += 1
     await db.flush()
+    await zone_writes.mark_drift(db, clash)
+    if same:
+        for w in (await db.execute(select(GeozoneWrite).where(GeozoneWrite.geozone_id.in_(same)))).scalars():
+            w.state, w.last_error, w.remote_shape, w.next_try_at = "ok", None, None, None
     await _versions(db, list(existing.values()), fresh, first)
     return n, {k: g.id for k, g in existing.items() if k in zones}
 
@@ -289,7 +306,7 @@ async def analyze(db: AsyncSession, b: Bundle, mapping: dict[str, int] | None = 
     old = {}
     if src:
         old = {(g.ext_resource_id, g.ext_id): (g.hash, g.is_active) for g in
-               (await db.execute(select(Geozone).where(Geozone.source_id == src.id))).scalars() if g.crm_state != "new"}
+               (await db.execute(select(Geozone).where(Geozone.source_id == src.id))).scalars() if g.crm_state is None}
     new = sum(1 for k in b.zones if k not in old)
     changed = sum(1 for k, z in b.zones.items() if k in old and (old[k][0] != z.hash or not old[k][1]))
     gone = sum(1 for k, (_, act) in old.items() if act and k not in b.zones)
@@ -406,7 +423,8 @@ async def apply_mahallas(db: AsyncSession, source_id: int, district_id: int, mah
             m.is_active = False
             stats["mahallas_deactivated"] += 1
     await db.flush()
-    present = set(zid.values())
+    # CRM'da shu mahalla uchun chizilgan tayoqcha (G1b-4) — shablonda bo'lmasa ham mahallada qoladi (faqat CRM'da o'chiriladi)
+    present = set(zid.values()) - set((await db.execute(select(Geozone.id).where(Geozone.source_id == source_id, Geozone.crm_type == "stick"))).scalars())
     for x in mahallas:
         m = rows[x["key"]]
         want = {(zid[k], "stick") for k in x["sticks"] if k in zid}

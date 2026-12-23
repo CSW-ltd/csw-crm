@@ -14,7 +14,7 @@ import json
 import re
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, invalid, not_found
@@ -129,7 +129,7 @@ async def pool(db: AsyncSession, district_id: int) -> list[Geozone]:
     # respublika / viloyat / tuman chegarasi korxona joyi bo'la olmaydi (har qanday nuqta uning ichida)
     area = select(GeozoneFolder.geozone_id).where(GeozoneFolder.level != "group", GeozoneFolder.geozone_id.is_not(None))
     q = (select(Geozone).where(Geozone.source_id.in_(sids), Geozone.is_active.is_(True), Geozone.kind.in_(["polygon", "circle"]),
-                               Geozone.crm_state.is_(None),  # CRM'da yaratilgan / o'zgartirilgani SmartGPS'dagidan farq qiladi
+                               or_(Geozone.crm_state.is_(None), Geozone.crm_state == "synced"),  # yozilmagani SmartGPS'dagidan farq qiladi
                                Geozone.id.not_in(skip), Geozone.id.not_in(objs), Geozone.id.not_in(area)).order_by(Geozone.id))
     return list((await db.execute(q)).scalars())
 
@@ -235,6 +235,9 @@ async def link(db: AsyncSession, actor: User, c: Customer, g: Geozone) -> str:
     data = await build(db, c)
     if data is None:
         raise invalid("zone_no_location", "Korxonada joylashuv yo'q")
+    if g.crm_state is not None:  # G1b-4: endi `customer_zones` boshqaradi
+        from app.services.gps import zone_writes
+        await zone_writes.release(db, g)
     data["n"] = (g.name or data["n"])[:200]
     if row is None:
         row = CustomerZone(customer_id=c.id, district_id=c.district_id, name=data["n"], payload="{}", payload_hash="")

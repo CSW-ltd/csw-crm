@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import DB, current_user, require_roles
 from app.models import User
 from app.models.enums import Role
-from app.services.gps import boundaries as district_boundaries, zone_requests, zone_rules, zone_tree
+from app.services.gps import boundaries as district_boundaries, zone_requests, zone_rules, zone_tree, zone_writes
 
 router = APIRouter(prefix="/gps/geozones", tags=["gps"])
 maps = APIRouter(prefix="/maps", tags=["gps"])  # barcha rollar xaritalari uchun
@@ -186,6 +186,35 @@ async def reject_change(change_id: int, body: NoteIn, user: User = Gps, db: Asyn
 @router.post("/changes/{change_id}/cancel")
 async def cancel_change(change_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
     return await zone_requests.cancel(db, user, change_id)
+
+
+@router.post("/changes/{change_id}/restore")
+async def restore_change(change_id: int, body: NoteIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """«Tiklash» (G1b-4): o'zgarishdan oldingi shakl yoki o'chirilgan geozona — rahbar / admin, darhol."""
+    return await zone_requests.restore(db, user, change_id, body.note)
+
+
+@router.get("/writes")
+async def writes(district_id: int | None = None, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """G1b-4: SmartGPS'ga yozilmaganlar — navbat, xato, farq (rahbar / admin)."""
+    return await zone_writes.listing(db, user, district_id)
+
+
+@router.post("/writes/{write_id}/retry")
+async def retry_write(write_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_writes.retry(db, user, write_id)
+
+
+@router.post("/writes/{write_id}/push")
+async def push_write(write_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Farqda «CRM'dagisini yozish»."""
+    return await zone_writes.push(db, user, write_id)
+
+
+@router.post("/writes/{write_id}/take")
+async def take_write(write_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Farqda «SmartGPS'dagisini olish»."""
+    return await zone_writes.take(db, user, write_id)
 
 
 @router.post("/grants")

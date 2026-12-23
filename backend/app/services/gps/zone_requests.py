@@ -4,8 +4,8 @@
   darhol; qolgani — so'rov (`GeozoneRequest`, pending) → rahbar / admin tasdiqlaydi, tuzatib tasdiqlaydi yoki rad etadi (izoh ≥10).
 - Mahalla chegarasi / tayoqchasi dispetcherga yopiq; «Bir marta» (`GeozoneGrant`) — bitta saqlash, doim tasdiq bilan.
 - Kutilayotganda hisoblar eski shakl bilan. O'chirish so'ralgani dispetcherga ko'rinmaydi (`Rights.hidden`), hisobda qoladi.
-- Tasdiqlangani CRM'da darhol kuchga kiradi (`geozones.crm_state`), sinxron qaytarmaydi; versiya yoziladi. SmartGPS'ga yozilmaydi (G1b-4) —
-  МСП / konteyner tashriflari SmartGPS hisobotidan, shu sabab ular eski shakl bilan qoladi.
+- Tasdiqlangani CRM'da darhol kuchga kiradi (`geozones.crm_state`), sinxron qaytarmaydi; versiya yoziladi. SmartGPS'ga navbat orqali yoziladi (`zone_writes`, G1b-4) —
+  МСП / konteyner tashriflari SmartGPS hisobotidan, shu sabab ular yozilgandan keyin yangi shakl bilan.
 - Shartnoma geozonasi bu yerdan o'tmaydi (`zone_contract`) — «Joylashuvni tasdiqlash» (`locations.confirm`) va `crm_zones.delete`.
 - Mahalla papkasida yaratilgan chiziq — shu mahalla tayoqchasi (`MahallaGeozone`), qamrovga kiradi."""
 from __future__ import annotations
@@ -20,11 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict, forbidden, invalid, not_found
 from app.db.base import utcnow
-from app.models import (CustomerZone, District, Geozone, GeozoneFolder, GeozoneFolderItem, GeozoneGrant, GeozoneRequest, GpsObject, GpsSource,
+from app.models import (CustomerZone, District, Geozone, GeozoneFolder, GeozoneFolderItem, GeozoneGrant, GeozoneRequest, GeozoneWrite, GpsObject, GpsSource,
                         MahallaGeozone, User)
 from app.models.enums import Role, SituationLevel
 from app.services import access, notifications, situation
-from app.services.gps import zone_rules, zone_tree
+from app.gps.objects import settings_of
+from app.services.gps import zone_rules, zone_tree, zone_writes
 from app.services.gps.importer import _versions, zone_hash
 
 NOTE_MIN, REJECT_MIN = 15, 10
@@ -32,7 +33,8 @@ MAX_POINTS = 3000
 CROSS_CHECK_MAX = 600  # o'zini kesish tekshiruvi O(n²)
 RADIUS, WIDTH = (5, 50_000), (1, 500)
 NEW_COLOR = "#3388ff"
-KIND_UZ = {"create": "yaratish", "update": "o'zgartirish", "delete": "o'chirish"}
+KIND_UZ = {"create": "yaratish", "update": "o'zgartirish", "delete": "o'chirish", "restore": "tiklash"}
+ASKED = ("create", "update", "delete")  # so'rov turlari; «Tiklash» — faqat rahbar / admin, darhol
 
 
 class ShapeIn(BaseModel):
@@ -49,11 +51,13 @@ class ChangeIn(BaseModel):
     name: str | None = Field(None, max_length=200)
     shape: ShapeIn | None = None
     note: str | None = Field(None, max_length=500)
+    ztype: str | None = Field(None, max_length=10)  # yaratishda: msp | kon | poligon | other — SmartGPS guruhi
 
 
 class ApproveIn(BaseModel):
     name: str | None = Field(None, max_length=200)
     shape: ShapeIn | None = None  # rahbar tuzatgan shakl
+    ztype: str | None = Field(None, max_length=10)
     force: bool = False  # so'rovdan keyin geozona o'zgargan bo'lsa ham
 
 
@@ -102,7 +106,7 @@ def clean(sh: ShapeIn, name: str | None, old: dict | None = None) -> dict:
         r = sh.radius
         if r is None or not math.isfinite(r) or not RADIUS[0] <= r <= RADIUS[1]:
             raise invalid("zone_radius", f"Radius {RADIUS[0]}–{RADIUS[1]} m")
-        return out | {"coords": _pt(sh.coords), "radius": round(r, 1)}
+        return out | {"coords": _pt(sh.coords), "radius": float(round(r))}
     pts: list[list[float]] = []
     for p in sh.coords:
         q = _pt(p)
@@ -114,7 +118,7 @@ def clean(sh: ShapeIn, name: str | None, old: dict | None = None) -> dict:
             raise invalid("zone_width", f"Kenglik {WIDTH[0]}–{WIDTH[1]} m")
         if len(pts) < 2:
             raise invalid("zone_shape", "Chiziqda kamida 2 ta nuqta bo'lsin")
-        return out | {"coords": pts, "width": round(w, 1)}
+        return out | {"coords": pts, "width": float(round(w))}
     if sh.kind != "polygon":
         raise invalid("zone_shape", "Geozona turi noto'g'ri")
     if len(pts) > 1 and pts[0] == pts[-1]:
@@ -125,6 +129,20 @@ def clean(sh: ShapeIn, name: str | None, old: dict | None = None) -> dict:
     if len(pts) <= CROSS_CHECK_MAX and crosses(pts) and not (old and len(old["coords"]) <= CROSS_CHECK_MAX and crosses(old["coords"])):
         raise invalid("zone_crosses", "Poligon chiziqlari bir-birini kesib o'tgan")
     return out | {"coords": pts}
+
+
+def _ztype(v: str | None, kind: str, stick: bool) -> str | None:
+    """Yangi geozona turi; mahalla papkasidagi chiziq — tayoqcha, turi yo'q."""
+    if stick:
+        return None
+    v = v or "other"
+    if v not in zone_writes.ZONE_TYPES or (v != "other" and kind == "line"):
+        raise invalid("zone_type", "Geozona turi noto'g'ri: МСП, konteyner va poligon — poligon yoki doira shaklida")
+    return v
+
+
+def _is_stick(f: GeozoneFolder | None, kind: str) -> bool:
+    return bool(f is not None and f.auto and f.mahalla_id and kind == "line")
 
 
 def shape_of(g: Geozone) -> dict:
@@ -198,7 +216,7 @@ async def extras(db: AsyncSession, user: User, g: Geozone, layer: str, rights: d
     """Geozona kartasi uchun: kutilayotgan so'rov va «Bir marta»."""
     r = (await db.execute(select(GeozoneRequest).where(GeozoneRequest.open_key == f"g{g.id}"))).scalar_one_or_none()
     once = not rights["edit"] and layer in ("boundary", "stick") and await grant_for(db, user, g.id) is not None
-    return {"crm_state": g.crm_state, "once": once,
+    return {"crm_state": g.crm_state, "once": once, "write": (await zone_writes.briefs(db, {g.id})).get(g.id),
             "pending": {"id": r.id, "kind": r.kind, "mine": r.created_by_id == user.id} if r else None}
 
 
@@ -214,7 +232,7 @@ async def _area_node(db: AsyncSession, geozone_id: int) -> GeozoneFolder | None:
 
 async def save(db: AsyncSession, actor: User, body: ChangeIn) -> dict:
     note = (body.note or "").strip()
-    if body.kind not in KIND_UZ:
+    if body.kind not in ASKED:
         raise invalid("zone_change_kind", "Amal noto'g'ri")
     if body.kind != "create" and len(note) < NOTE_MIN:
         raise invalid("zone_change_note", f"Izoh kamida {NOTE_MIN} belgi")
@@ -234,6 +252,7 @@ async def save(db: AsyncSession, actor: User, body: ChangeIn) -> dict:
         if body.shape is None:
             raise invalid("zone_shape", "Geozona chizilmagan")
         new = clean(body.shape, body.name)
+        new["ztype"] = _ztype(body.ztype, new["kind"], _is_stick(f, new["kind"]))
         await _source(db, f.district_id)
         r = GeozoneRequest(kind="create", district_id=f.district_id, folder_id=f.id, name=new["name"], new_shape=_dump(new))
         auto = R.folder(f.id, "auto")
@@ -311,30 +330,44 @@ async def _apply(db: AsyncSession, r: GeozoneRequest, sh: dict | None) -> None:
     """Kuchga kiritish (commit — chaqiruvchida)."""
     if r.kind == "create":
         src = await _source(db, r.district_id)
-        low = (await db.execute(select(func.min(Geozone.ext_id)).where(Geozone.source_id == src.id, Geozone.ext_resource_id == 0))).scalar_one()
-        g = Geozone(source_id=src.id, ext_resource_id=0, ext_id=min(low or 0, 0) - 1, color=NEW_COLOR, crm_state="new", is_active=True)
+        g = Geozone(source_id=src.id, ext_resource_id=0, ext_id=await zone_writes.next_new_id(db, src.id), color=NEW_COLOR, crm_state="new", is_active=True,
+                    crm_type=sh.get("ztype"))
         _put(g, sh)
         db.add(g)
         await db.flush()
         r.geozone_id = g.id
         f = await db.get(GeozoneFolder, r.folder_id) if r.folder_id else None
         if f is not None and f.level == "group" and not zone_tree._items_locked(f):
-            stick = bool(f.auto and f.mahalla_id and g.kind == "line")
+            stick = _is_stick(f, g.kind)
             if stick:
+                g.crm_type = "stick"
                 db.add(MahallaGeozone(mahalla_id=f.mahalla_id, geozone_id=g.id, role="stick"))
             db.add(GeozoneFolderItem(folder_id=f.id, geozone_id=g.id, auto=stick, added_by_id=r.created_by_id))
+        if g.crm_type == "poligon":  # tuman poligoni — qatnov hisoblari shundan
+            await db.refresh(src, attribute_names=["settings"], with_for_update=True)
+            sett = settings_of(src)
+            sett["poligon"] = sorted({*(sett.get("poligon") or []), g.id})
+            src.settings = json.dumps(sett, ensure_ascii=False)
         await db.flush()
         await _versions(db, [g], {id(g)}, False)
+        await zone_writes.enqueue(db, g, r.decided_by_id or r.created_by_id)
         return
     g = await db.get(Geozone, r.geozone_id, with_for_update=True) if r.geozone_id else None
-    if g is None or not g.is_active:
+    if g is None or (not g.is_active and r.kind != "restore"):
         raise conflict("zone_inactive", "Geozona endi faol emas — so'rovni rad eting")
-    if g.crm_state is None:
+    if g.crm_state in (None, "synced"):
         g.ext_hash = g.hash
-    if r.kind == "update":
+    if r.kind in ("update", "restore"):
+        if not g.is_active:  # «Tiklash»: o'chirilgan geozona
+            w = await zone_writes.row_of(db, g.id, lock=True)
+            g.is_active = True
+            if g.ext_resource_id == 0 or (w is not None and w.state == "ok"):  # SmartGPS'dan ham o'chirilgan — qaytadan yaratiladi
+                await zone_writes.make_new(db, g)
+            for o in (await db.execute(select(GpsObject).where(GpsObject.geozone_id == g.id))).scalars():
+                o.is_active = True
         _put(g, sh)
         if g.crm_state != "new":
-            g.crm_state = None if g.hash == g.ext_hash else "edited"
+            g.crm_state = "synced" if g.hash == g.ext_hash else "edited"
     else:
         g.is_active, g.gone_at = False, None
         g.crm_state = "deleted"
@@ -345,6 +378,7 @@ async def _apply(db: AsyncSession, r: GeozoneRequest, sh: dict | None) -> None:
             o.is_active = False
     await db.flush()
     await _versions(db, [g], set(), False)
+    await zone_writes.enqueue(db, g, r.decided_by_id or r.created_by_id)
 
 
 # --- qaror --------------------------------------------------------------------------------------------------------------------
@@ -381,10 +415,17 @@ async def approve(db: AsyncSession, actor: User, request_id: int, body: ApproveI
             raise conflict("zone_stale", "So'rovdan keyin geozona o'zgargan — qayta ko'rib chiqing")
     sh = json.loads(r.new_shape) if r.new_shape else None
     adjusted = False
+    ztype = sh.pop("ztype", None) if sh else None
+    if r.kind == "create" and body.ztype and ztype and body.ztype != ztype:
+        ztype, adjusted = _ztype(body.ztype, sh["kind"], False), True
     if sh is not None and (body.shape is not None or body.name is not None):
         fixed = clean(body.shape or ShapeIn(**{k: sh[k] for k in ("kind", "coords", "radius", "width")}), body.name if body.name is not None else sh["name"], sh)
         if fixed != sh:
-            adjusted, sh, r.final_shape, r.name = True, fixed, _dump(fixed), fixed["name"]
+            adjusted, sh, r.name = True, fixed, fixed["name"]
+    if r.kind == "create":
+        sh["ztype"] = ztype
+    if adjusted:
+        r.final_shape = _dump(sh)
     await _apply(db, r, sh)
     _close(r, "applied", actor)
     p = await _tell(db, r, actor, "adjusted" if adjusted else "approved")
@@ -430,7 +471,7 @@ async def listing(db: AsyncSession, user: User, state: str, district_id: int | N
         q = q.where(GeozoneRequest.created_by_id == user.id)
     if district_id is not None:
         q = q.where(GeozoneRequest.district_id == district_id)
-    counts = {k: 0 for k in KIND_UZ} | dict((await db.execute(
+    counts = {k: 0 for k in ASKED} | dict((await db.execute(
         q.with_only_columns(GeozoneRequest.kind, func.count()).where(GeozoneRequest.state == "pending").group_by(GeozoneRequest.kind))).all())
     q = (q.where(GeozoneRequest.state == "pending").order_by(GeozoneRequest.id) if state == "pending"
          else q.where(GeozoneRequest.state != "pending").order_by(GeozoneRequest.id.desc())).limit(200)
@@ -438,10 +479,12 @@ async def listing(db: AsyncSession, user: User, state: str, district_id: int | N
     users = dict((await db.execute(select(User.id, User.full_name).where(
         User.id.in_({u for r in rows for u in (r.created_by_id, r.decided_by_id) if u} or {-1})))).all())
     dist = dict((await db.execute(select(District.id, District.name).where(District.id.in_({r.district_id for r in rows} or {-1})))).all())
-    zones = {i: (h, a) for i, h, a in (await db.execute(select(Geozone.id, Geozone.hash, Geozone.is_active).where(
+    zones = {i: (h, a, g) for i, h, a, g in (await db.execute(select(Geozone.id, Geozone.hash, Geozone.is_active, Geozone).where(
         Geozone.id.in_({r.geozone_id for r in rows if r.geozone_id} or {-1})))).all()}
     folders = {f.id: f for f in (await db.execute(select(GeozoneFolder))).scalars()} if any(r.folder_id for r in rows) else {}
     layers = await zone_tree._layers(db, {r.geozone_id for r in rows if r.geozone_id})
+    writes = await zone_writes.briefs(db, set(zones)) if state != "pending" else {}
+    boss = _is_boss(user)
     items = []
     for r in rows:
         z = zones.get(r.geozone_id)
@@ -452,9 +495,91 @@ async def listing(db: AsyncSession, user: User, state: str, district_id: int | N
                       "final": json.loads(r.final_shape) if r.final_shape else None, "note": r.note, "mine": r.created_by_id == user.id,
                       "by": users.get(r.created_by_id), "at": r.created_at.isoformat(), "decided_by": users.get(r.decided_by_id),
                       "decided_at": r.decided_at.isoformat() if r.decided_at else None, "decision_note": r.decision_note,
+                      "write": writes.get(r.geozone_id),
+                      "can_restore": bool(boss and z and _restorable(r, z[2], layers.get(r.geozone_id))),
                       "stale": r.state == "pending" and r.kind != "create" and (z is None or not z[1] or z[0] != r.base_hash),
                       "inactive": r.state == "pending" and r.kind != "create" and (z is None or not z[1])})
     return {"counts": counts, "items": items, "can_decide": _is_boss(user), "note_min": NOTE_MIN, "reject_min": REJECT_MIN}
+
+
+# --- «Tiklash» (G1b-4) --------------------------------------------------------------------------------------------------------
+
+def _restorable(r: GeozoneRequest, g: Geozone, layer: str | None) -> bool:
+    """O'chirilgani — hali o'chiq bo'lsa; o'zgartirilgani — geozona faol va hozirgi shakli avvalgisidan farq qilsa."""
+    if r.state != "applied" or not r.old_shape or layer == "contract":
+        return False
+    if r.kind == "delete":
+        return not g.is_active and g.crm_state == "deleted"
+    return g.is_active and json.loads(r.old_shape) != shape_of(g)
+
+
+async def restore(db: AsyncSession, actor: User, request_id: int, note: str) -> dict:
+    """Tarixdagi o'zgarishdan oldingi shaklni (yoki o'chirilgan geozonani) qaytaradi — darhol, SmartGPS'ga ham yoziladi."""
+    _boss(actor)
+    text = (note or "").strip()
+    if len(text) < NOTE_MIN:
+        raise invalid("zone_change_note", f"Izoh kamida {NOTE_MIN} belgi")
+    src_r = await db.get(GeozoneRequest, request_id)
+    g = await db.get(Geozone, src_r.geozone_id, with_for_update=True) if src_r and src_r.geozone_id else None
+    if g is None:
+        raise not_found("Geozona")
+    if not _restorable(src_r, g, (await zone_tree._layers(db, {g.id})).get(g.id)):
+        raise conflict("zone_not_restorable", "Tiklab bo'lmaydi — geozona holati o'zgargan")
+    return await _record(db, actor, g, "restore", json.loads(src_r.old_shape), text)
+
+
+async def _record(db: AsyncSession, actor: User, g: Geozone, kind: str, new: dict | None, note: str) -> dict:
+    """Rahbar / adminning darhol amali: Tarix + kuchga kiritish + Vaziyat."""
+    src = await db.get(GpsSource, g.source_id)
+    old = shape_of(g)
+    r = GeozoneRequest(kind=kind, state="pending", via="head", open_key=f"g{g.id}", district_id=src.district_id, geozone_id=g.id,
+                       name=(new or old)["name"], old_shape=_dump(old), new_shape=_dump(new), base_hash=g.hash, note=note or None,
+                       created_by_id=actor.id, created_at=utcnow())
+    db.add(r)
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise conflict("zone_pending", "Bu geozona bo'yicha so'rov ko'rib chiqilmoqda")
+    await _apply(db, r, new)
+    _close(r, "applied", actor)
+    d = await db.get(District, src.district_id)
+    _event(db, r, actor, {"zone": r.name or "", "what": f"gzc_{kind}", "district": d.name if d else "", "by": actor.full_name, "note": note})
+    await situation.commit(db)
+    await notifications.publish(db)
+    return {"id": r.id, "state": r.state, "geozone_id": g.id}
+
+
+async def take_remote(db: AsyncSession, actor: User, g: Geozone, w: GeozoneWrite) -> dict:
+    """Farq (drift): SmartGPS'dagisi olinadi — CRM shakli o'shanga almashadi, u yerda o'chirilgan bo'lsa CRM'da ham o'chadi."""
+    rem = json.loads(w.remote_shape) if w.remote_shape else None
+    color = rem.pop("color", None) if rem else None
+    old = shape_of(g)
+    if rem is None:
+        g.is_active, g.gone_at, g.crm_state = False, None, "deleted"
+        for o in (await db.execute(select(GpsObject).where(GpsObject.geozone_id == g.id, GpsObject.is_active.is_(True)))).scalars():
+            o.is_active = False
+        node = await _area_node(db, g.id)
+        if node is not None:
+            node.geozone_id = None
+        w.op = "delete"
+    else:
+        g.is_active, g.color = True, color
+        _put(g, rem | {"name": rem.get("name") or g.name or ""})
+        g.crm_state, g.ext_hash = "synced", g.hash
+        w.op = "update"
+    w.state, w.attempts, w.next_try_at, w.last_error, w.remote_shape = "ok", 0, None, None, None
+    await db.flush()
+    await _versions(db, [g], set(), False)
+    r = GeozoneRequest(kind="delete" if rem is None else "update", state="applied", via="head", district_id=(await db.get(GpsSource, g.source_id)).district_id,
+                       geozone_id=g.id, name=g.name, old_shape=_dump(old), new_shape=_dump(rem), note="SmartGPS'dagisi olindi", created_by_id=actor.id,
+                       created_at=utcnow(), decided_by_id=actor.id, decided_at=utcnow())
+    db.add(r)
+    await db.flush()
+    d = await db.get(District, r.district_id)
+    _event(db, r, actor, {"zone": r.name or "", "what": f"gzc_{r.kind}", "district": d.name if d else "", "by": actor.full_name, "note": r.note})
+    await situation.commit(db)
+    return {"id": w.id, "state": w.state}
 
 
 # --- «Bir marta» ----------------------------------------------------------------------------------------------------------------

@@ -498,7 +498,7 @@ export type GpsSlot = "main" | "backup";
 export interface GpsWriteInfo { status: GpsTokenStatus; user: string | null; set_at: string | null; resource_id: number | null; resource_name: string | null;
   resources: { id: number; name: string }[]; error: string | null; test: { at: string; ok: boolean; error: string | null } | null;
   test_requested: boolean; groups: { id: number; name: string; count: number }[]; groups_at: string | null; groups_requested: boolean;
-  type_groups: Record<string, number>; default_group_id: number | null }
+  type_groups: Record<string, number>; default_group_id: number | null; zone_groups: Partial<Record<GzType, number>> }
 /** Joylashuv → SmartGPS: shartnoma geozonasi holati */
 export type CrmZoneState = "pending" | "ok" | "error" | "drift" | "deleted";
 export interface CrmZoneItem { id: number; customer_id: number; customer: string; code: string | null; contract: string | null; district_id: number;
@@ -899,18 +899,25 @@ export interface GzShape { id: number; name: string | null; kind: "polygon" | "l
   node?: number | null }
 /** Chizilayotgan / so'ralgan shakl (G1b-3); coords — [lng, lat] */
 export interface GzDraft { kind: "polygon" | "line" | "circle"; coords: number[][] | number[]; radius: number | null; width: number | null }
-export type GzChangeShape = GzDraft & { name: string | null };
-export interface GzChange { id: number; kind: "create" | "update" | "delete"; state: "pending" | "applied" | "rejected" | "cancelled"; via: "approval" | "once" | "auto" | "head";
+/** Yangi geozona turi (G1b-4) — SmartGPS guruhi shundan */
+export type GzType = "msp" | "kon" | "poligon" | "other";
+export type GzChangeShape = GzDraft & { name: string | null; ztype?: GzType | null };
+export interface GzWrite { id: number; op: "create" | "update" | "delete"; state: "pending" | "ok" | "error" | "drift"; error: string | null; attempts: number;
+  connected: boolean; written_at: string | null }
+export interface GzWriteItem extends GzWrite { geozone_id: number; name: string | null; district_id: number; district: string; at: string; crm: GzChangeShape | null;
+  remote: GzChangeShape | null }
+export interface GzWrites { counts: Record<"pending" | "error" | "drift", number>; items: GzWriteItem[] }
+export interface GzChange { id: number; write: GzWrite | null; can_restore: boolean; kind: "create" | "update" | "delete" | "restore"; state: "pending" | "applied" | "rejected" | "cancelled"; via: "approval" | "once" | "auto" | "head";
   name: string | null; district_id: number; district: string | null; geozone_id: number | null; layer: GzLayer; folder: string[] | null; old: GzChangeShape | null;
   new: GzChangeShape | null; final: GzChangeShape | null; note: string | null; mine: boolean; by: string | null; at: string; decided_by: string | null;
   decided_at: string | null; decision_note: string | null; stale: boolean; inactive: boolean }
-export interface GzChanges { counts: Record<GzChange["kind"], number>; items: GzChange[]; can_decide: boolean; note_min: number; reject_min: number }
+export interface GzChanges { counts: Record<"create" | "update" | "delete", number>; items: GzChange[]; can_decide: boolean; note_min: number; reject_min: number }
 export interface GzFolderPath { id: number; path: string[]; auto: boolean; locked?: boolean }
 export interface GzZoneCard { id: number; name: string | null; kind: GzShape["kind"]; kind_uz: string; color: string | null; is_active: boolean;
   gone_at: string | null; ext_id: number; district_id: number; district: string | null; layer: GzLayer; area_m2: number | null;
   perimeter_m: number | null; radius_m: number | null; width_m: number | null; folders: GzFolderPath[]; mahallas: { name: string; role: string }[];
   customer: { id: number; name: string; linked: boolean; zone_id: number; lat: number | null; lng: number | null } | null; versions: { from: string; to: string | null; reason: string; name: string | null }[];
-  rules: number; rights: Record<GzAction, boolean>; once: boolean; crm_state: "new" | "edited" | "deleted" | null;
+  rules: number; rights: Record<GzAction, boolean>; once: boolean; crm_state: "new" | "edited" | "deleted" | "synced" | null; write: GzWrite | null;
   pending: { id: number; kind: GzChange["kind"]; mine: boolean } | null;
   updated_at: string | null; coords: number[][] | number[]; node: { id: number; name: string; path: string[] } | null }
 export interface GzHit { id: number; name: string | null; kind: GzShape["kind"]; district_id: number; folders: GzFolderPath[] }

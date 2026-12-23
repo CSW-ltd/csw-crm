@@ -344,6 +344,8 @@ async def _layers(db: AsyncSession, gids: set[int]) -> dict[int, str]:
         out.setdefault(gid, kind)
     for gid, role in (await db.execute(select(MahallaGeozone.geozone_id, MahallaGeozone.role).where(MahallaGeozone.geozone_id.in_(gids)))).all():
         out.setdefault(gid, "boundary" if role == "boundary" else "stick")
+    for gid, tp in (await db.execute(select(Geozone.id, Geozone.crm_type).where(Geozone.id.in_(gids), Geozone.crm_type.in_(["msp", "kon"])))).all():
+        out.setdefault(gid, tp)  # CRM'da yaratilgan, SmartGPS hisobotida hali yo'q
     return out
 
 

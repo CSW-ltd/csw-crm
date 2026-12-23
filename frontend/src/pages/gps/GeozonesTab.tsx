@@ -13,6 +13,7 @@ import { errorCode, errorMessage } from "@/api/client";
 import { GZ_COLOR, type Ghost } from "@/components/GeozoneMap";
 import { ZoneForm, type ZoneFormState } from "@/components/gps/ZoneForm";
 import { GeozoneRequests } from "./GeozoneRequests";
+import { WRITE_COLOR } from "./GeozoneWrites";
 import { ZoneRules } from "@/components/gps/ZoneRules";
 import { resetBoundaries } from "@/components/map/clip";
 import { STATE_COLOR, vehicleState } from "@/components/liveMapShared";
@@ -58,6 +59,12 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
   const [layer, setLayer] = useState<GzLayer | "all">("all");
   const [selFolder, setSelFolder] = useState<number | null>(null);
   const [card, setCard] = useState<GzZoneCard | null>(null);
+  const queued = card?.write?.state === "pending" && card.write.connected ? card.id : null;
+  useEffect(() => {  // worker yozgach holat o'zi yangilanadi
+    if (queued == null) return;
+    const h = window.setInterval(() => { geozonesApi.zone(queued).then((c) => setCard((x) => (x?.id === queued ? c : x))).catch(() => undefined); }, 10_000);
+    return () => window.clearInterval(h);
+  }, [queued]);
   const [focus, setFocus] = useState<string | undefined>();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<GzHit[] | null>(null);
@@ -138,6 +145,7 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
       label: `${t("gze_pending")}: ${t(`gzq_k_${r.kind}` as MessageKey)} · ${r.name ?? ""}`, onClick: () => setReqView(true) }));
   }, [ed, reqs, shown, card, t]);
 
+  const stick = (n: GzNode | null, f: ZoneFormState) => n?.kind === "mahalla" && f.kind === "line";
   const startEdit = (z: GzZoneCard) => { setFocus(`${z.id}-${Date.now()}`); setEd({ zone: z, folder: null,
     f: { name: z.name ?? "", kind: z.kind, draft: draftOf(z), width: z.width_m, note: "" } }); };
   const startCreate = (n: GzNode) => { focusFolder(n); setEd({ zone: null, folder: n, f: { name: "", kind: "polygon", draft: null, width: null, note: "" } }); };
@@ -156,7 +164,8 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
           comment: f.note.trim(), smartgps: true });
         toast(t("gze_contract_saved"), "success");
       } else {
-        const r = await geozonesApi.saveChange({ kind: zone ? "update" : "create", geozone_id: zone?.id, folder_id: fd?.id, name: f.name, shape: draft, note: f.note });
+        const r = await geozonesApi.saveChange({ kind: zone ? "update" : "create", geozone_id: zone?.id, folder_id: fd?.id, name: f.name, shape: draft, note: f.note,
+          ...(zone || stick(fd, f) ? {} : { ztype: f.ztype }) });
         id = r.geozone_id;
         toast(t(r.state === "applied" ? "gz_saved" : "gze_sent"), "success");
       }
@@ -313,7 +322,7 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
   const isContract = card?.layer === "contract" && !!card.customer;
   const cardBody = ed ? <ZoneForm title={ed.zone ? t("gze_edit_title", { z: ed.zone.name ?? "" }) : t("gze_new_title", { f: ed.folder?.name ?? "" })} value={ed.f}
     onChange={(f) => setEd({ ...ed, f })} old={ed.zone ? oldDraft : null} lockName={ed.zone?.layer === "contract"} noteMin={ed.zone ? tree?.note_min ?? 15 : 0}
-    busy={busy} onSave={saveEdit} onCancel={() => setEd(null)}
+    withType={!ed.zone && !stick(ed.folder, ed.f)} busy={busy} onSave={saveEdit} onCancel={() => setEd(null)}
     saveLabel={t(tree?.can_rules || ed.zone?.layer === "contract" || (ed.zone ? ed.zone.rights.auto && !ed.zone.once : false) ? "save" : "gze_send")}
     hint={ed.zone?.layer === "contract" ? t("gze_contract_hint") : ed.zone && (ed.zone.layer === "msp" || ed.zone.layer === "kon") ? t("gze_visits_hint") : ed.zone?.once ? t("gze_once_hint")
       : ed.folder?.kind === "mahalla" && ed.f.kind === "line" ? t("gze_stick_hint") : undefined} /> : vehicle ? <VehicleInfo v={vehicle} staleMs={veh.staleMs} district={tree?.nodes.find((n) => n.level === "district" && n.district_id === vehicle.district_id)?.name}
@@ -373,7 +382,15 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
                 {card.rights.delete && <Button size="small" variant="outlined" color="error" data-action="gze-delete" onClick={() => setDlg({ kind: "zdel", zone: card, note: "" })}>
                   {t(isContract && card.customer!.linked ? "gze_unlink" : "gz_delete")}</Button>}
               </Stack>}
-              {card.crm_state && <Typography variant="caption" color="text.secondary">{t("gze_crm_only")}</Typography>}
+              {card.write && <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" data-gz-write={card.write.state}>
+                <Typography variant="body2" color="text.secondary">SmartGPS</Typography>
+                <Chip size="small" color={WRITE_COLOR[card.write.state]} label={t(`gzw_s_${card.write.state}` as MessageKey)} />
+                {card.write.state === "error" && canEdit && <Button size="small" data-action="gzw-retry" onClick={() => geozonesApi.retryWrite(card.write!.id)
+                  .then(() => { toast(t("gzw_queued"), "success"); pickZone(card.id, false); }).catch(fail)}>{t("gzw_retry")}</Button>}
+                {card.write.state === "drift" && tree?.can_rules && <Button size="small" onClick={() => setReqView(true)}>{t("gze_open")}</Button>}
+                {card.write.state !== "ok" && (card.write.error || !card.write.connected) && <Typography variant="caption" color="text.secondary" sx={{ width: "100%" }}>
+                  {card.write.connected ? card.write.error : t("gzw_off")}</Typography>}
+              </Stack>}
             </Stack>}
             {folder && <Stack spacing={1} sx={{ mt: 1 }}>
               <Box sx={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: "4px 10px" }}>

@@ -54,7 +54,7 @@ FUNCTIONS: dict[Role, list[Fn]] = {
         Fn("gps_geozones", "section", "nav_g_map", _r("GET /gps/geozones*")),
         Fn("gps_geozones_groups", "action", "nav_g_map", _r("POST /gps/geozones/folders*", "PATCH /gps/geozones/folders/{folder_id}",
                                                              "PUT /gps/geozones/folders/{folder_id}/items", "POST /gps/geozones/nodes", "PUT /gps/geozones/folders/{folder_id}/shape", "POST /gps/geozones/placement"), "gps_geozones"),
-        Fn("gps_geozones_edit", "action", "nav_g_map", _r("POST /gps/geozones/changes*"), "gps_geozones"),
+        Fn("gps_geozones_edit", "action", "nav_g_map", _r("POST /gps/geozones/changes*", "POST /gps/geozones/writes*"), "gps_geozones"),
         Fn("gps_sites", "section", "nav_g_map", _r("GET /sites*", "POST /sites*", "PUT /sites*")),
     ],
     Role.legal: [

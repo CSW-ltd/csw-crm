@@ -36,7 +36,7 @@ export function ZoneEdit({ kind, value, width, onChange }: ZoneEditProps) {
       cb.current.onChange(v);
     };
     map.on("pm:create", onCreate as unknown as L.LeafletEventHandlerFn);
-    map.pm.enableDraw(TOOL[kind], { pathOptions: { color: COLOR }, templineStyle: { color: COLOR, radius: 10 }, hintlineStyle: { color: COLOR, dashArray: "5 5" } });
+    map.pm.enableDraw(TOOL[kind], { tooltips: false, pathOptions: { color: COLOR }, templineStyle: { color: COLOR, radius: 10 }, hintlineStyle: { color: COLOR, dashArray: "5 5" } });
     return () => { map.off("pm:create", onCreate as unknown as L.LeafletEventHandlerFn); map.pm.disableDraw(); };
   }, [map, kind, value === null]);  // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -9,9 +9,11 @@ import MoreIcon from "@mui/icons-material/MoreVert";
 import SyncIcon from "@mui/icons-material/Sync";
 import { dispatchApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
+import { ZONE_TYPES } from "@/components/gps/ZoneForm";
 import { useI18n } from "@/i18n/I18nContext";
+import type { MessageKey } from "@/i18n/messages";
 import { confirmDialog, toast } from "@/lib/alerts";
-import type { District, GpsSlot, GpsSourceRow, GpsSourcesOverview, GpsSyncLogRow, GpsTokenStatus } from "@/types";
+import type { District, GpsSlot, GpsSourceRow, GpsSourcesOverview, GpsSyncLogRow, GpsTokenStatus, GzType } from "@/types";
 
 const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("ru-RU", { timeZone: "Asia/Tashkent" }).slice(0, 17) : "—");
 const TOKEN_COLOR: Record<GpsTokenStatus, "default" | "warning" | "success" | "error"> = { none: "default", pending: "warning", ok: "success", invalid: "error" };
@@ -22,9 +24,9 @@ const NO_TPL: Tpl = { mahalla: "", msp: "", msp_tashrif: "", kon: "", kon_tashri
 type Form = { id?: number; system: string; server: string; account: string; backup_account: string; district_id: number | ""; unit_group: string;
   templates: Tpl; seen: string[]; poligon: number[]; write_resource_id: number | ""; resources: { id: number; name: string }[];
   /** 2026-12-21: korxona turi → mavjud SmartGPS guruhi; mos kelmasa — umumiy guruh (majburiy) */
-  res0: number | ""; groups: { id: number; name: string; count: number }[]; default_group: number | ""; type_groups: Record<string, number | ""> };
+  res0: number | ""; groups: { id: number; name: string; count: number }[]; default_group: number | ""; type_groups: Record<string, number | "">; zone_groups: Partial<Record<GzType, number | "">> };
 const EMPTY: Form = { system: "smartgps", server: "", account: "", backup_account: "", district_id: "", unit_group: "", templates: NO_TPL, seen: [],
-  poligon: [], write_resource_id: "", resources: [], res0: "", groups: [], default_group: "", type_groups: {} };
+  poligon: [], write_resource_id: "", resources: [], res0: "", groups: [], default_group: "", type_groups: {}, zone_groups: {} };
 type Zone = { id: number; name: string | null; kind: string };
 
 /** Har ulanishda ikki token: asosiy va zaxira (boshqa akkauntdan bo'lishi mumkin). Worker har soatda tekshiradi, o'lsa o'zi zaxiraga
@@ -69,7 +71,8 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
         ...(form.write_resource_id !== "" ? { write_resource_id: form.write_resource_id } : {}),
         // guruhlar — faqat resurs o'zgarmagan bo'lsa (yangi resurs guruhlarini worker o'qiydi)
         ...(form.groups.length && form.write_resource_id === form.res0 ? { default_group_id: form.default_group === "" ? null : form.default_group,
-          type_groups: Object.fromEntries(Object.entries(form.type_groups).filter(([, v]) => v !== "")) as Record<string, number> } : {}) });
+          type_groups: Object.fromEntries(Object.entries(form.type_groups).filter(([, v]) => v !== "")) as Record<string, number>,
+          zone_groups: Object.fromEntries(Object.entries(form.zone_groups).filter(([, v]) => v !== "")) as Partial<Record<GzType, number>> } : {}) });
       else {
         const { id } = await dispatchApi.createSource({ district_id: body.district_id, unit_group: body.unit_group, system: form.system, server: form.server.trim(), account: form.account.trim() });
         await dispatchApi.updateSource(id, { backup_account, templates: body.templates });
@@ -185,7 +188,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                   backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "",
                   templates: { ...NO_TPL, ...s.templates }, seen: s.seen_templates, poligon: s.poligon ?? [],
                   write_resource_id: s.write.resource_id ?? "", resources: s.write.resources, res0: s.write.resource_id ?? "", groups: s.write.groups,
-                  default_group: s.write.default_group_id ?? "", type_groups: s.write.type_groups })}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                  default_group: s.write.default_group_id ?? "", type_groups: s.write.type_groups, zone_groups: s.write.zone_groups })}><EditIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("more")}><IconButton size="small" data-action="more" onClick={(e) => setMenu({ el: e.currentTarget, src: s })}>
                   <MoreIcon fontSize="small" /></IconButton></Tooltip>
               </Stack>
@@ -280,6 +283,12 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                   value={form.type_groups[String(b.id)] ?? ""} data-btype={b.id}
                   onChange={(e) => setForm({ ...form, type_groups: { ...form.type_groups, [String(b.id)]: e.target.value === "" ? "" : Number(e.target.value) } })}>
                   <MenuItem value="">{t("gpsc_write_type_default")}</MenuItem>
+                  {form.groups.map((g) => <MenuItem key={g.id} value={g.id}>{g.name} ({g.count})</MenuItem>)}</TextField>)}
+                <Typography variant="subtitle2" sx={{ pt: 1 }}>{t("gpsc_zone_groups")}</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ mt: "4px !important" }}>{t("gpsc_zone_groups_hint")}</Typography>
+                {ZONE_TYPES.map((k) => <TextField key={k} select size="small" label={t(`gze_t_${k}` as MessageKey)} value={form.zone_groups[k] ?? ""} data-ztype={k}
+                  onChange={(e) => setForm({ ...form, zone_groups: { ...form.zone_groups, [k]: e.target.value === "" ? "" : Number(e.target.value) } })}>
+                  <MenuItem value="">{t("gpsc_zone_group_none")}</MenuItem>
                   {form.groups.map((g) => <MenuItem key={g.id} value={g.id}>{g.name} ({g.count})</MenuItem>)}</TextField>)}
               </>)}
           </>}

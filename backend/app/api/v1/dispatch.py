@@ -74,6 +74,7 @@ class SourcePatch(BaseModel):
     default_group_id: int | None = None
     type_groups: dict[int, int | None] | None = Field(default=None, max_length=100)
     write_groups_refresh: bool | None = None
+    zone_groups: dict[str, int | None] | None = Field(default=None, max_length=10)  # G1b-4: msp / kon / poligon / other → guruh
 
 
 class TokenIn(BaseModel):

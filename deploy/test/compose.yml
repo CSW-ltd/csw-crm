@@ -99,6 +99,8 @@ services:
       APP_ENV: demo
       GPS_MOCK_CENTER: ${GPS_MOCK_CENTER:-40.6415,72.2390}  # sun'iy mashinalar shu nuqta atrofida aylanadi (sukut — demo Asaka)
       GPS_MOCK_SCENARIOS: "1"  # test ssenariylari geozonalari (app/scenarios, `[TEST] YURIDIKLAR` guruhi)
+      GPS_MOCK_STATE: /home/app/gps_mock.json  # CRM yozgan geozonalar deploydan keyin ham saqlanadi
+    volumes: ["gps_mock:/home/app"]
     networks: [internal]
     logging: *logging
 
@@ -116,4 +118,5 @@ networks:
 
 volumes:
   mysql_data:
+  gps_mock:
   minio_data:

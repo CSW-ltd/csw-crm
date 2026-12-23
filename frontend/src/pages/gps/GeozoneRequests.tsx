@@ -6,6 +6,7 @@ import { geozonesApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { ZoneForm, type ZoneFormState } from "@/components/gps/ZoneForm";
 import type { Ghost } from "@/components/GeozoneMap";
+import { GeozoneWrites } from "./GeozoneWrites";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
@@ -13,8 +14,8 @@ import { sizeText } from "@/lib/zoneShape";
 import type { GzChange, GzChanges, GzDraft, GzShape } from "@/types";
 
 const GeozoneMap = lazy(() => import("@/components/GeozoneMap"));
-type TabId = "create" | "update" | "delete" | "done";
-const TABS: TabId[] = ["create", "update", "delete", "done"];
+type TabId = "create" | "update" | "delete" | "writes" | "done";
+const TABS: TabId[] = ["create", "update", "delete", "writes", "done"];
 const dt = (s: string) => new Date(`${s}Z`).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const draftOf = (s: GzDraft): GzDraft => ({ kind: s.kind, coords: s.coords, radius: s.radius, width: s.width });
 
@@ -28,6 +29,11 @@ export function GeozoneRequests({ districtId, onChanged }: { districtId?: number
   const [reject, setReject] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [restore, setRestore] = useState<string | null>(null);
+  const [wn, setWn] = useState(0);  // SmartGPS: farq + xato
+  const loadWrites = useCallback(() => geozonesApi.writes(districtId).then((w) => setWn(w.counts.drift + w.counts.error)).catch(() => undefined), [districtId]);
+  const boss = !!data?.can_decide;
+  useEffect(() => { if (boss) loadWrites(); }, [boss, loadWrites]);
   const done = tab === "done";
 
   const load = useCallback(() => geozonesApi.changes(done ? "done" : "pending", districtId).then((d) => {
@@ -38,7 +44,7 @@ export function GeozoneRequests({ districtId, onChanged }: { districtId?: number
 
   const items = useMemo(() => (data?.items ?? []).filter((i) => (done ? i.state !== "pending" : i.state === "pending" && i.kind === tab)), [data, done, tab]);
   const r: GzChange | null = items.find((i) => i.id === selId) ?? items[0] ?? null;
-  useEffect(() => { setForm(null); setReject(null); setStale(false); }, [r?.id]);
+  useEffect(() => { setForm(null); setReject(null); setRestore(null); setStale(false); }, [r?.id]);
 
   const shown = r ? r.final ?? r.new : null;
   const ghosts = useMemo<Ghost[]>(() => {
@@ -54,19 +60,20 @@ export function GeozoneRequests({ districtId, onChanged }: { districtId?: number
 
   const act = async (fn: () => Promise<unknown>, ok: MessageKey) => {
     setBusy(true);
-    try { await fn(); toast(t(ok), "success"); setForm(null); setReject(null); setStale(false); setSelId(null); await load(); onChanged?.(); }
+    try { await fn(); toast(t(ok), "success"); setForm(null); setReject(null); setRestore(null); setStale(false); setSelId(null); await load(); onChanged?.(); }
     catch (e) { if (errorCode(e) === "zone_stale") setStale(true); else { fail(e); if (errorCode(e) === "zone_request_closed") load(); } }
     finally { setBusy(false); }
   };
-  const approve = (force: boolean) => act(() => geozonesApi.approveChange(r!.id, { force, ...(form ? { name: form.name, shape: form.draft! } : {}) }), "gzq_approved");
+  const approve = (force: boolean) => act(() => geozonesApi.approveChange(r!.id, { force, ...(form ? { name: form.name, shape: form.draft!, ztype: form.ztype } : {}) }), "gzq_approved");
   const kindUz = (k: GzChange["kind"]) => t(`gzq_k_${k}` as MessageKey);
 
   return (
     <Stack spacing={1.5} id="gz-requests">
       <Tabs value={tab ?? "update"} onChange={(_, v) => { setTab(v); setSelId(null); }} variant="scrollable">
-        {TABS.map((k) => <Tab key={k} value={k} data-gzq-tab={k} label={k === "done" ? t("gzq_history") : `${kindUz(k)} · ${data?.counts[k] ?? 0}`} />)}
+        {TABS.filter((k) => k !== "writes" || boss).map((k) => <Tab key={k} value={k} data-gzq-tab={k}
+          label={k === "done" ? t("gzq_history") : k === "writes" ? `SmartGPS · ${wn}` : `${kindUz(k)} · ${data?.counts[k] ?? 0}`} />)}
       </Tabs>
-      {!data ? <Box sx={{ p: 4, textAlign: "center" }}><CircularProgress /></Box> : !r ? <Typography color="text.secondary" sx={{ p: 2 }}>{t(done ? "gzq_no_history" : "gzq_empty")}</Typography>
+      {tab === "writes" ? <GeozoneWrites districtId={districtId} onChanged={() => { loadWrites(); onChanged?.(); }} /> : !data ? <Box sx={{ p: 4, textAlign: "center" }}><CircularProgress /></Box> : !r ? <Typography color="text.secondary" sx={{ p: 2 }}>{t(done ? "gzq_no_history" : "gzq_empty")}</Typography>
         : <Stack direction={{ xs: "column", md: "row" }} spacing={1.5}>
           <Paper variant="outlined" sx={{ width: { md: 340 }, flexShrink: 0, maxHeight: 640, overflow: "auto" }}>
             {items.map((i) => <Box key={i.id} component="button" data-gzq={i.name} onClick={() => setSelId(i.id)} sx={{ display: "block", width: "100%", textAlign: "left", border: 0,
@@ -84,14 +91,16 @@ export function GeozoneRequests({ districtId, onChanged }: { districtId?: number
             </Suspense>
             <Paper variant="outlined" sx={{ p: 2, mt: 1.5 }} data-gzq-card>
               {form ? <ZoneForm title={t("gzq_fix_title", { z: r.name ?? "" })} value={form} onChange={setForm} old={r.new && draftOf(r.new)} noteMin={null} saveLabel={t("gzq_fix_save")}
-                busy={busy} onSave={() => approve(stale)} onCancel={() => setForm(null)} /> : <Stack spacing={1}>
+                busy={busy} withType={!!form.ztype} onSave={() => approve(stale)} onCancel={() => setForm(null)} /> : <Stack spacing={1}>
                 <Typography variant="subtitle1" fontWeight={700}>{kindUz(r.kind)}: {r.name}</Typography>
                 <Box sx={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: "4px 10px" }}>
                   {([[t("gzq_by"), `${r.by ?? "—"} · ${dt(r.at)}${r.via === "once" ? ` · ${t("gzr_once")}` : r.via === "auto" ? ` · ${t("gzr_a_auto")}` : ""}`],
                     [t("gzq_place"), [r.district, ...(r.folder ?? []).filter((x) => x !== r.district)].filter(Boolean).join(" › ")],
                     r.old && r.new && r.old.name !== r.new.name && [t("gze_name"), `${r.old.name ?? "—"} → ${(r.final ?? r.new).name}`],
                     [t("gzq_size"), [r.old, r.new, r.final].filter(Boolean).map((s) => sizeText(s!)).join(" → ")],
+                    (r.final ?? r.new)?.ztype && [t("gze_type"), t(`gze_t_${(r.final ?? r.new)!.ztype}` as MessageKey)],
                     [t("gzq_note"), r.note || "—"],
+                    r.write && r.state === "applied" && ["SmartGPS", t(`gzw_s_${r.write.state}` as MessageKey)],
                     r.decided_at && r.state !== "cancelled" && [t("gzq_decided"), `${r.decided_by ?? "—"} · ${dt(r.decided_at)}`],
                     r.decision_note && [t("gzq_reason"), r.decision_note]] as ([string, string] | false | null | "")[]).filter((x): x is [string, string] => !!x)
                     .map(([k, v]) => [<Typography key={k} variant="body2" color="text.secondary">{k}</Typography>, <Typography key={`${k}v`} variant="body2">{v}</Typography>])}
@@ -104,15 +113,26 @@ export function GeozoneRequests({ districtId, onChanged }: { districtId?: number
                     <Button variant="contained" size="small" color={r.kind === "delete" ? "error" : "primary"} disabled={busy || r.inactive} data-action="gzq-approve" onClick={() => approve(r.stale || stale)}>
                       {t(r.kind === "delete" ? "gzq_approve_delete" : r.stale || stale ? "gzq_approve_force" : "gzq_approve")}</Button>
                     {r.new && <Button variant="outlined" size="small" disabled={busy || r.inactive} data-action="gzq-fix" onClick={() => { setStale(r.stale);
-                      setForm({ name: r.new!.name ?? "", kind: r.new!.kind, draft: draftOf(r.new!), width: r.new!.width, note: "" }); }}>{t("gzq_fix")}</Button>}
+                      setForm({ name: r.new!.name ?? "", kind: r.new!.kind, draft: draftOf(r.new!), width: r.new!.width, note: "", ztype: r.kind === "create" ? r.new!.ztype ?? undefined : undefined }); }}>{t("gzq_fix")}</Button>}
                     <Button variant="outlined" size="small" color="error" disabled={busy} data-action="gzq-reject" onClick={() => setReject("")}>{t("gzq_reject")}</Button></>}
                   {r.mine && !data.can_decide && <Button variant="outlined" size="small" disabled={busy} data-action="gzq-cancel"
                     onClick={() => act(() => geozonesApi.cancelChange(r.id), "gzq_cancelled")}>{t("gzq_cancel")}</Button>}
                 </Stack>}
+                {r.can_restore && <Stack direction="row"><Button variant="outlined" size="small" disabled={busy} data-action="gzq-restore" onClick={() => setRestore("")}>
+                  {t(r.kind === "delete" ? "gzq_restore" : "gzq_restore_shape")}</Button></Stack>}
               </Stack>}
             </Paper>
           </Box>
         </Stack>}
+      <Dialog open={restore != null} onClose={() => setRestore(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{t("gzq_restore_title", { z: r?.old?.name ?? r?.name ?? "" })}</DialogTitle>
+        <DialogContent><Typography variant="body2">{t(r?.kind === "delete" ? "gzq_restore_hint" : "gzq_restore_shape_hint")}</Typography>
+          <TextField autoFocus fullWidth multiline minRows={2} sx={{ mt: 1.5 }} id="gzq-restore-note" label={t("gz_note", { n: data?.note_min ?? 15 })} value={restore ?? ""}
+            inputProps={{ maxLength: 500 }} onChange={(e) => setRestore(e.target.value)} /></DialogContent>
+        <DialogActions><Button onClick={() => setRestore(null)}>{t("cancel")}</Button>
+          <Button variant="contained" disabled={busy || (restore ?? "").trim().length < (data?.note_min ?? 15)} data-action="gzq-restore-ok"
+            onClick={() => act(() => geozonesApi.restoreChange(r!.id, restore!), "gzq_restored")}>{t("gzq_restore")}</Button></DialogActions>
+      </Dialog>
       <Dialog open={reject != null} onClose={() => setReject(null)} fullWidth maxWidth="sm">
         <DialogTitle>{t("gzq_reject_title", { z: r?.name ?? "" })}</DialogTitle>
         <DialogContent><TextField autoFocus fullWidth multiline minRows={2} sx={{ mt: 1 }} id="gzq-reject-note" label={t("gz_note", { n: data?.reject_min ?? 10 })} value={reject ?? ""}

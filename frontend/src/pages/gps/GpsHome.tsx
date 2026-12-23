@@ -144,8 +144,8 @@ export function GpsHome() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel]);
   const [zoneReqs, setZoneReqs] = useState(0);
-  const loadZoneReqs = useCallback(() => { if (user?.is_head && sel != null) geozonesApi.changes("pending", one)
-    .then((r) => setZoneReqs(r.counts.create + r.counts.update + r.counts.delete)).catch(() => undefined); }, [user?.is_head, sel, one]);
+  const loadZoneReqs = useCallback(() => { if (user?.is_head && sel != null) Promise.all([geozonesApi.changes("pending", one), geozonesApi.writes(one)])
+    .then(([r, w]) => setZoneReqs(r.counts.create + r.counts.update + r.counts.delete + w.counts.drift + w.counts.error)).catch(() => undefined); }, [user?.is_head, sel, one]);
   useEffect(() => { loadZoneReqs(); }, [loadZoneReqs, tab]);
   useEffect(() => { if (one !== undefined || sel === "all") locationsApi.queue(one).then((r) => setLocCount(r.items.length)).catch(() => undefined); }, [sel, one]);
 
