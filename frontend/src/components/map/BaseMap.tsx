@@ -1,5 +1,6 @@
 /** Barcha xaritalarning asosi (M, 2026-12-23): xarita / sun'iy yo'ldosh qatlami, hudud chegarasi va surish / kichraytirish chegarasi.
- * MapContainer ichida BIRINCHI turadi (Fit'lardan oldin). Hudud chizmasi yo'q bo'lsa — oddiy to'liq xarita.
+ * MapContainer ichida BIRINCHI turadi (Fit'lardan oldin). Chegara — tuman chizmasi yoki (yo'q bo'lsa) mahallalari; birorta
+ * tumanda ham bo'lmasa — oddiy to'liq xarita. Bir nechta tumanda har birining nomi yoziladi.
  * `content` — xaritadagi narsalar nuqtalari: hududdan tashqaridagi iz / belgi bo'sh fonda ko'rinadi, unga surib borish mumkin. */
 import { useEffect, useMemo, useRef } from "react";
 import L from "leaflet";
@@ -49,11 +50,31 @@ export function BaseMap({ districts, content }: { districts: number[] | null | u
     const ctl = L.control.layers({ [t("map_layer_map")]: osm, [t("map_layer_sat")]: esri }, undefined, { position: "topright" }).addTo(map);
     const onBase = (e: L.LayersControlEvent) => { sat.current = e.layer === esri; };
     map.on("baselayerchange", onBase);
-    const line = clip && L.polygon(clip.latlngs, { color: "#1f5135", weight: 2, opacity: 0.8, dashArray: "8 5", fill: false, interactive: false, pmIgnore: true }).addTo(map);
+    const extra = L.layerGroup().addTo(map);
+    for (const a of clip?.areas ?? []) {
+      const own = a.source === "shape";  // mahallalardan olingan hudud — ingichka chiziqlar
+      L.polygon(a.rings.map((r) => [r]), { color: "#1f5135", weight: own ? 2 : 1, opacity: own ? 0.8 : 0.45, dashArray: "8 5", fill: false, interactive: false, pmIgnore: true }).addTo(extra);
+      if (clip!.areas.length > 1 && a.name) {
+        const b = L.latLngBounds(a.rings.flat());
+        L.tooltip({ permanent: true, direction: "top", interactive: false, className: "csw-area-name" }).setLatLng([b.getNorth(), b.getCenter().lng]).setContent(L.Util.template("{n}", { n: a.name.replace(/[<>&]/g, "") })).addTo(extra);
+      }
+    }
+    const note = clip?.missing.length ? new L.Control({ position: "bottomleft" }) : null;
+    if (note) {
+      note.onAdd = () => {
+        const d = L.DomUtil.create("div");
+        d.dataset.mapMissing = String(clip!.missing.length);
+        d.style.cssText = "background:rgba(255,255,255,.9);padding:4px 8px;border-radius:6px;font-size:12px;max-width:320px";
+        const m = clip!.missing;
+        d.textContent = t("map_missing", { list: m.slice(0, 3).join(", ") + (m.length > 3 ? ` +${m.length - 3}` : "") });
+        return d;
+      };
+      note.addTo(map);
+    }
     const el = map.getContainer(), bg = el.style.background;
     if (clip) el.style.background = "#f3f4f2";
     el.dataset.mapClip = clip ? "on" : "off";
-    return () => { map.off("baselayerchange", onBase); ctl.remove(); osm.remove(); esri.remove(); line?.remove(); el.style.background = bg; };
+    return () => { map.off("baselayerchange", onBase); ctl.remove(); osm.remove(); esri.remove(); extra.remove(); note?.remove(); el.style.background = bg; };
   }, [map, clip, t]);
   return null;
 }

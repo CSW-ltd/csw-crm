@@ -1,7 +1,7 @@
 /** Xarita faqat hudud ichida (M, 2026-12-23): tuman chegaralari va «kesilgan» plitka qatlami.
  *
  * Plitka (bo'lak) uch xil: tashqarida — umuman so'ralmaydi; to'liq ichida — oddiy rasm; chegaraga (BUFFER_M zaxira bilan) tegadi —
- * canvas'da chegara shakliga kesib chiziladi. Hisob — normallashgan Merkator [0..1] koordinatalarida (bir marta), har zumda bir xil. */
+ * canvas'da chiziladi: chegaradan BUFFER_M gacha asta so'nadi (fade), undan narisi bo'sh. Hisob — normallashgan Merkator [0..1] koordinatalarida (bir marta), har zumda bir xil. */
 import { useEffect, useState } from "react";
 import L from "leaflet";
 import { api } from "@/api/client";
@@ -9,18 +9,21 @@ import { api } from "@/api/client";
 export const BUFFER_M = 500;
 const EARTH = 40075016.686;
 type Pt = [number, number];
-interface Boundaries { items: { district_id: number; name: string | null; ring: Pt[] }[]; missing: { id: number; name: string }[] }
-export interface Clip { key: string; rings: Pt[][]; buf: number; latlngs: Pt[][]; bounds: L.LatLngBounds }
+export interface Area { district_id: number; name: string | null; source: "shape" | "mahalla"; rings: Pt[][] }
+interface Boundaries { items: Area[]; missing: { id: number; name: string }[] }
+/** missing — chegarasi ham, mahallasi ham yo'q tumanlar nomi (ular joyida xarita bo'sh) */
+export interface Clip { key: string; rings: Pt[][]; buf: number; areas: Area[]; missing: string[]; bounds: L.LatLngBounds }
 
 const merc = ([lat, lng]: Pt): Pt => {
   const s = Math.sin((Math.max(-85, Math.min(85, lat)) * Math.PI) / 180);
   return [(lng + 180) / 360, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)];
 };
 
-export function makeClip(key: string, latlngs: Pt[][]): Clip {
+export function makeClip(key: string, areas: Area[], missing: string[]): Clip {
+  const latlngs = areas.flatMap((a) => a.rings);
   const bounds = L.latLngBounds(latlngs.flat());
   const buf = BUFFER_M / (EARTH * Math.cos((bounds.getCenter().lat * Math.PI) / 180));
-  return { key, latlngs, rings: latlngs.map((r) => r.map(merc)), buf, bounds };
+  return { key, areas, missing, rings: latlngs.map((r) => r.map(merc)), buf, bounds };
 }
 
 function inRing(x: number, y: number, r: Pt[]): boolean {
@@ -61,6 +64,33 @@ export function insideClip(c: Clip, lat: number, lng: number): boolean {
 type Internal = { _isValidTile(c: L.Coords): boolean };
 const base = L.TileLayer.prototype as unknown as Internal & { createTile(c: L.Coords, done: L.DoneCallback): HTMLElement };
 
+const FADE = 10;
+/** Niqob: hudud ichida — to'liq, chegaradan tashqariga BUFFER_M gacha pog'onama-pog'ona so'nadi. Halqalar alohida chiziladi —
+ * ustma-ust mahallalar bir-birini o'chirmaydi va qo'shni chegaralarda chok qolmaydi. */
+function fadeMask(g: CanvasRenderingContext2D, clip: Clip, c: L.Coords) {
+  const n = 2 ** c.z, px = clip.buf * n * 256;
+  const paths = clip.rings.map((r) => {
+    const p = new Path2D();
+    r.forEach((q, i) => { const x = (q[0] * n - c.x) * 256, y = (q[1] * n - c.y) * 256; if (i) p.lineTo(x, y); else p.moveTo(x, y); });
+    p.closePath();
+    return p;
+  });
+  const tmp = document.createElement("canvas");
+  tmp.width = tmp.height = 256;
+  const t = tmp.getContext("2d")!;
+  t.lineJoin = "round";
+  const steps = Math.max(1, Math.min(FADE, Math.ceil(px)));
+  g.globalCompositeOperation = "lighter";
+  g.globalAlpha = 1 / steps;
+  for (let k = 1; k <= steps; k++) {
+    t.clearRect(0, 0, 256, 256);
+    t.lineWidth = Math.max(1, (2 * px * k) / steps);
+    for (const p of paths) { t.fill(p); t.stroke(p); }
+    g.drawImage(tmp, 0, 0);
+  }
+  g.globalAlpha = 1;
+}
+
 /** clip bo'lmasa — oddiy TileLayer. */
 export function tileLayer(url: string, options: L.TileLayerOptions, clip: Clip | null): L.TileLayer {
   if (!clip) return L.tileLayer(url, options);
@@ -83,15 +113,7 @@ export function tileLayer(url: string, options: L.TileLayerOptions, clip: Clip |
       const img = new Image();
       img.onload = () => {
         const g = cv.getContext("2d")!;
-        const n = 2 ** c.z;
-        g.beginPath();
-        for (const r of clip.rings) {
-          r.forEach((p, i) => { const x = (p[0] * n - c.x) * 256, y = (p[1] * n - c.y) * 256; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
-          g.closePath();
-        }
-        g.lineWidth = Math.max(1, clip.buf * n * 512);  // ikki tomonga BUFFER_M
-        g.lineJoin = "round";
-        g.fill(); g.stroke();
+        fadeMask(g, clip, c);
         g.globalCompositeOperation = "source-in";
         g.drawImage(img, 0, 0, 256, 256);
         done(undefined, cv);
@@ -114,8 +136,9 @@ function load(key: string): Promise<Clip | null> {
   const old = cache.get(key);
   if (old && Date.now() - old.at < TTL) return old.p;
   const p = api.get<Boundaries>("/maps/boundaries", { params: { districts: key === "all" ? undefined : key } })
-    // birortasining chizmasi yo'q — xarita avvalgidek to'liq (aks holda o'sha tuman bo'sh qolardi)
-    .then(({ data }) => (data.items.length && !data.missing.length ? makeClip(key + data.items.map((i) => i.ring.length).join(), data.items.map((i) => i.ring)) : null))
+    // birorta ham chegara yo'q bo'lsagina — to'liq xarita
+    .then(({ data }) => (data.items.length
+      ? makeClip(`${key}:${data.items.map((i) => `${i.source}${i.rings.length}`).join()}`, data.items, data.missing.map((m) => m.name)) : null))
     .catch(() => { cache.delete(key); return null; });
   cache.set(key, { at: Date.now(), p });
   return p;

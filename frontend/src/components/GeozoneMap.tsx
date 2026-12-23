@@ -1,12 +1,13 @@
 /** Dispatch «Geozonalar» xaritasi (G1a): tanlangan guruhlardagi geozonalar qatlam rangida, tasdiq kutayotgan / SmartGPS'da yo'q
  * (gone) — shtrix, tanlangani — qalin ko'k. Ko'p shakl uchun canvas rejimi (preferCanvas). Lazy yuklanadi. */
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Circle, MapContainer, Polygon, Polyline, Tooltip, useMap } from "react-leaflet";
 import type { GzLayer, GzShape } from "@/types";
 import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
 import { BaseMap } from "@/components/map/BaseMap";
+import { LiveLayer, type LiveProps } from "@/components/map/LiveLayer";
 
 export const GZ_COLOR: Record<GzLayer, string> = { boundary: "#2f6fd6", stick: "#2e9e5b", msp: "#d97706", kon: "#0e7490", contract: "#7c3aed",
   poligon: "#6b7280", other: "#db2777" };
@@ -42,38 +43,50 @@ function FitShapes({ zones, k, padRight = 0 }: { zones: GzShape[]; k: string; pa
   return null;
 }
 
-export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight, districts }: {
+export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight, districts, live }: {
   zones: GzShape[]; selected: number | null; onPick: (id: number) => void; fitKey: string;
   /** o'zgarganda xarita tanlangan geozonaga yaqinlashadi */
   focusKey?: string;
   /** papka / geozona bosilganda yaqinlashadigan shakllar (k — har bosishda yangi) */
   focus?: { zones: GzShape[]; k: string } | null;
   height?: number | string; full?: boolean; onFull?: (v: boolean) => void; overlay?: ReactNode;
+  /** jonli texnika qatlami (M2) */
+  live?: LiveProps;
   /** hudud (M): shu tumanlar chegarasidan tashqarida xarita yuklanmaydi; undefined — xodimning barcha tumanlari, null — cheklovsiz */
   districts?: number[] | null;
   /** o'ng tomonda karta ochiq bo'lsa — uning kengligi (px) */
   padRight?: number;
 }) {
   const sel = useMemo(() => zones.find((z) => z.id === selected) ?? null, [zones, selected]);
-  const content = useMemo(() => [...zones, ...(focus?.zones ?? [])].flatMap(pointsOf), [zones, focus]);
+  const [vehBox, setVehBox] = useState("");
+  const content = useMemo(() => {
+    const p = [...zones, ...(focus?.zones ?? [])].flatMap(pointsOf);
+    if (vehBox) { const [s, w, n, e] = vehBox.split(",").map(Number); p.push([s, w], [n, e]); }
+    return p;
+  }, [zones, focus, vehBox]);
+  const pick = useRef(onPick);
+  pick.current = onPick;
   const center = zones.length ? pointsOf(zones[0])[0] : ([41.3, 64.5] as [number, number]);
+  // mashina yangilanganda geozonalar qayta chizilmasin
+  const drawn = useMemo(() => zones.map((z) => {
+        const on = z.id === selected;
+        const color = on ? "#1f5fbf" : z.gone ? "#c2410c" : GZ_COLOR[z.layer];
+        const opt = { color, weight: on ? 4 : z.layer === "stick" ? 5 : 2, opacity: 0.9, dashArray: z.gone ? "6 5" : undefined,
+          fillOpacity: on ? 0.3 : z.node ? 0.04 : 0.12 };  // tugun chizmasi (papka) — ichidagilar ko'rinsin
+        const tip = <Tooltip sticky>{z.name ?? `#${z.id}`}</Tooltip>;
+        const ev = { click: () => pick.current(z.id) };
+        if (z.kind === "circle") return <Circle key={z.id} center={ll(z.coords as number[])} radius={z.radius ?? z.width ?? 10} pathOptions={opt} eventHandlers={ev}>{tip}</Circle>;
+        if (z.kind === "line") return <Polyline key={z.id} positions={pointsOf(z)} pathOptions={opt} eventHandlers={ev}>{tip}</Polyline>;
+        return <Polygon key={z.id} positions={pointsOf(z)} pathOptions={opt} eventHandlers={ev}>{tip}</Polygon>;
+      }), [zones, selected]);
   return (
     <MapFrame height={height} full={full} onFull={onFull} overlay={overlay} id="gz-map">
     <MapContainer center={center} zoom={zones.length ? 13 : 6} preferCanvas style={{ height: "100%", width: "100%" }} scrollWheelZoom>
       <MapFrameSync />
       <BaseMap districts={districts} content={content} />
       <Fit zones={zones} k={fitKey} />
-      {zones.map((z) => {
-        const on = z.id === selected;
-        const color = on ? "#1f5fbf" : z.gone ? "#c2410c" : GZ_COLOR[z.layer];
-        const opt = { color, weight: on ? 4 : z.layer === "stick" ? 5 : 2, opacity: 0.9, dashArray: z.gone ? "6 5" : undefined,
-          fillOpacity: on ? 0.3 : z.node ? 0.04 : 0.12 };  // tugun chizmasi (papka) — ichidagilar ko'rinsin
-        const tip = <Tooltip sticky>{z.name ?? `#${z.id}`}</Tooltip>;
-        const ev = { click: () => onPick(z.id) };
-        if (z.kind === "circle") return <Circle key={z.id} center={ll(z.coords as number[])} radius={z.radius ?? z.width ?? 10} pathOptions={opt} eventHandlers={ev}>{tip}</Circle>;
-        if (z.kind === "line") return <Polyline key={z.id} positions={pointsOf(z)} pathOptions={opt} eventHandlers={ev}>{tip}</Polyline>;
-        return <Polygon key={z.id} positions={pointsOf(z)} pathOptions={opt} eventHandlers={ev}>{tip}</Polygon>;
-      })}
+      {drawn}
+      {live && <LiveLayer {...live} onBox={setVehBox} />}
       {sel && focusKey && <FitShapes zones={[sel]} k={focusKey} padRight={padRight} />}
       {focus && <FitShapes zones={focus.zones} k={focus.k} padRight={padRight} />}
     </MapContainer>

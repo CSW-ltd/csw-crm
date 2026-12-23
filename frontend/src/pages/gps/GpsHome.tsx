@@ -297,7 +297,8 @@ export function GpsHome() {
         initialSelected={liveVehicle} />}
       {tab === "locations" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount} /></Box>}
       {tab === "geozones" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><GeozonesTab key={String(sel)} districtId={one}
-        canGroups={(user?.role === "gps" || user?.role === "admin") && !closed("gps_geozones_groups", one)} /></Box>}
+        canGroups={(user?.role === "gps" || user?.role === "admin") && !closed("gps_geozones_groups", one)}
+        canLive={!closed("gps_live", one)} onVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} /></Box>}
       {tab === "sites" && sel != null && districts && <Box sx={{ maxWidth: 1100 }}><SitesTab key={String(sel)} districtId={one} districts={districts}
         canEdit={canAck} /></Box>}
       </>}

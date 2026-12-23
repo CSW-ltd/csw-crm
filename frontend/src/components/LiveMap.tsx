@@ -6,25 +6,13 @@ import "leaflet/dist/leaflet.css";
 import { Circle, MapContainer, Marker, Polygon, Polyline, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
 import { BaseMap } from "@/components/map/BaseMap";
+import { vehicleIcon } from "@/components/map/vehicleIcon";
 import { useI18n } from "@/i18n/I18nContext";
 import type { LiveVehicle, MapLayers, VehicleTrackDay } from "@/types";
-import { BOUNDARY_COLOR, STATE_COLOR, STICK_COLOR, type VehicleState, vehicleState } from "./liveMapShared";
+import { BOUNDARY_COLOR, STICK_COLOR, vehicleState } from "./liveMapShared";
 
 const UZ: [number, number] = [41.3, 64.5];
 const ll = (p: [number, number]): [number, number] => [p[1], p[0]];  // [lng, lat] → [lat, lng]
-
-function icon(state: VehicleState, course: number | null, selected: boolean): L.DivIcon {
-  const c = STATE_COLOR[state];
-  const size = selected ? 30 : 24;
-  const arrow = course != null && state !== "offline"
-    ? `<div style="position:absolute;inset:0;transform:rotate(${course}deg)"><div style="position:absolute;left:50%;top:-7px;margin-left:-5px;
-        width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:8px solid ${c}"></div></div>` : "";
-  return L.divIcon({
-    className: "", iconSize: [size, size], iconAnchor: [size / 2, size / 2],
-    html: `<div style="position:relative;width:${size}px;height:${size}px">${arrow}<div style="width:100%;height:100%;border-radius:50%;
-      background:${c};border:${selected ? 3 : 2}px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45)"></div></div>`,
-  });
-}
 
 /** Birinchi ma'lumotda (yoki tuman almashganda) xaritani mahallalar / mashinalar chegarasiga moslaydi. */
 function Fit({ layers, vehicles, viewKey }: { layers: MapLayers | null; vehicles: LiveVehicle[]; viewKey: string }) {
@@ -110,7 +98,7 @@ export default function LiveMap({ viewKey, layers, vehicles, now, staleMs, selec
         {vehicles.filter((v) => v.position).map((v) => {
           const st = vehicleState(v, now, staleMs);
           return (
-            <Marker key={v.id} position={[v.position!.lat, v.position!.lng]} icon={icon(st, v.position!.course, v.id === selected)}
+            <Marker key={v.id} position={[v.position!.lat, v.position!.lng]} icon={vehicleIcon(st, v.position!.course, v.id === selected)}
               zIndexOffset={v.id === selected ? 1000 : 0} eventHandlers={{ click: () => onSelect(v.id === selected ? null : v.id) }}>
               {/* Raqam: yaqinlashtirilganda doim, aks holda hover'da */}
               <Tooltip key={zoom >= 15 ? "p" : "h"} permanent={zoom >= 15} direction="top" offset={[0, -12]}>

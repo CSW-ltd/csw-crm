@@ -1,7 +1,8 @@
 """Tuman chegaralari xaritalar uchun (M, qaror 2026-12-23): xarita bo'laklari (OSM / sun'iy yo'ldosh) faqat hudud ichida yuklanadi.
 
 Manba — «Geozonalar» daraxtida tuman papkasining o'z chizmasi (`geozone_folders.level='district'`, `geozone_id`: poligon yoki doira).
-Chizmasi yo'q tuman — `missing`: frontend (components/map/BaseMap) unda xaritani avvalgidek to'liq ko'rsatadi."""
+Chizmasi yo'q tuman (M2) — mahallalari chegaralari (`source: mahalla`); mahallasi ham yo'q — `missing`: xarita qolgan tumanlar bo'yicha
+kesiladi, birorta ham chegara bo'lmasagina to'liq ko'rinadi (components/map/BaseMap)."""
 from __future__ import annotations
 
 import math
@@ -9,7 +10,7 @@ import math
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import District, Geozone, GeozoneFolder, GpsSource, User
+from app.models import District, Geozone, GeozoneFolder, GpsSource, Mahalla, MahallaGeozone, User
 from app.services import access
 from app.services.gps.zone_pick import circle_of, polygon_points
 
@@ -50,6 +51,15 @@ async def boundaries(db: AsyncSession, user: User, district_ids: list[int] | Non
                                            Geozone.is_active.is_(True)))).all():
         ring = ring_of(g)
         if ring:
-            items.append({"district_id": did, "name": names.get(did), "ring": ring})
+            items.append({"district_id": did, "name": names.get(did), "source": "shape", "rings": [ring]})
+    lack = ids - {i["district_id"] for i in items}
+    by_d: dict[int, list] = {}
+    for did, g in (await db.execute(select(Mahalla.district_id, Geozone).join(MahallaGeozone, MahallaGeozone.mahalla_id == Mahalla.id)
+                                    .join(Geozone, Geozone.id == MahallaGeozone.geozone_id)
+                                    .where(Mahalla.district_id.in_(lack or {-1}), Mahalla.is_active.is_(True), Geozone.is_active.is_(True),
+                                           MahallaGeozone.role == "boundary").order_by(Geozone.id))).all():
+        if ring := ring_of(g):
+            by_d.setdefault(did, []).append(ring)
+    items += [{"district_id": did, "name": names.get(did), "source": "mahalla", "rings": rings} for did, rings in by_d.items()]
     have = {i["district_id"] for i in items}
     return {"items": items, "missing": [{"id": i, "name": n} for i, n in sorted(names.items(), key=lambda x: x[1]) if i not in have]}
