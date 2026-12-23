@@ -3,6 +3,7 @@ import { Alert, Box, CircularProgress } from "@mui/material";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { rememberPath } from "@/hooks/usePersisted";
 import { DriverLayout } from "@/components/DriverLayout";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { VersionBanner } from "@/components/VersionBanner";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
@@ -88,7 +89,7 @@ export function App() {
     <BrowserRouter>
       <VersionBanner />
       <PathMemory />
-      <Routes>
+      <ErrorBoundary><Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/w/:token" element={<Suspense fallback={null}><WaybillVerify /></Suspense>} />
         <Route path="/driver" element={<RequireRole roles={["driver"]}><DriverSection><DriverHome /></DriverSection></RequireRole>} />
@@ -101,7 +102,7 @@ export function App() {
         <Route path="/operator" element={<RequireRole roles={["operator"]}><DriverLayout full><OperatorHome /></DriverLayout></RequireRole>} />
         <Route path="/change-password" element={<ChangePasswordPage />} />
         <Route path="*" element={<Home />} />
-      </Routes>
+      </Routes></ErrorBoundary>
     </BrowserRouter>
   );
 }

@@ -313,3 +313,18 @@ async def test_type_groups_and_old_payload_upgrade(world, client_factory, sessio
     z = mock_server.STATE["zones"][row.ext_zone_id]
     assert row2.state == "ok" and row2.ext_zone_id == row.ext_zone_id and json.loads(row2.payload)["v"] == 2
     assert z["n"] == "\"Asaka Avto\" MChJ" and z["d"] == "" and _group(70)["zns"] == [] and row.ext_zone_id in _group(BANK)["zns"]
+
+
+async def test_write_info_without_resource(world, client_factory, sessionmaker):
+    """Yozish tokeni ulangan, resurs tanlanmagan (guruhlar o'qilmagan) — ro'yxatlar None emas: None admin sahifasini qulatgan edi."""
+    from app.scenarios import write_no_resource as wr
+    admin = await client_factory("admin")
+    async with sessionmaker() as db:
+        await wr.apply(db)
+        await wr.apply(db)
+    rows = [s for s in (await admin.get("/api/v1/dispatch/sources")).json()["sources"] if s["account"] == wr.ACCOUNT]
+    assert len(rows) == 1
+    w = rows[0]["write"]
+    assert w["status"] == "ok" and w["resource_id"] is None and w["groups"] == [] and len(w["resources"]) == 2
+    sid = await _source(admin, world["districts"]["a"])  # token hali tekshirilmagan
+    assert (await _write_info(admin, sid))["groups"] == []

@@ -1,3 +1,4 @@
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import type { ReactNode } from "react";
 import { Alert, AppBar, Box, Button, Container, MenuItem, Select, Toolbar, Typography } from "@mui/material";
 import { NotificationBell } from "@/components/NotificationBell";
@@ -43,7 +44,7 @@ export function DriverLayout({ children, wide = false, full = false }: { childre
         </Container>
       </Box>}
       {!online && <Alert severity="warning" square>{t("offline")}</Alert>}
-      <Container maxWidth={full ? false : wide ? "lg" : "md"} sx={{ py: 2 }}>{children}</Container>
+      <Container maxWidth={full ? false : wide ? "lg" : "md"} sx={{ py: 2 }}><ErrorBoundary>{children}</ErrorBoundary></Container>
     </Box>
   );
   // Admin va manager: Vaziyat paneli hodisalari jonli keladi (qo'ng'iroqcha + popup)

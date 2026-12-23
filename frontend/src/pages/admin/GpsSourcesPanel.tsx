@@ -144,7 +144,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                   <Chip size="small" color={TOKEN_COLOR[s.write.status]} label={t(`gpsc_tok_${s.write.status}`)} />
                 </Stack>
                 {s.write.status === "ok" && <Typography variant="caption" display="block" color={s.write.resource_id ? "text.secondary" : "warning.main"} sx={{ pl: "58px" }}>
-                  {s.write.resource_name ?? t("gpsc_write_no_res")} · {s.write.groups.find((g) => g.id === s.write.default_group_id)?.name
+                  {s.write.resource_name ?? t("gpsc_write_no_res")} · {(s.write.groups ?? []).find((g) => g.id === s.write.default_group_id)?.name
                     ?? <Box component="span" sx={{ color: "warning.main" }}>{t("gpsc_write_no_group")}</Box>}</Typography>}
                 {s.write.test && <Typography variant="caption" display="block" data-write-test={s.write.test.ok ? "ok" : "fail"}
                   color={s.write.test.ok ? "success.main" : "error"} sx={{ pl: "58px" }}>
@@ -187,7 +187,7 @@ export function GpsSourcesPanel({ districts }: { districts: District[] }) {
                 <Tooltip title={t("edit")}><IconButton size="small" data-action="edit" onClick={() => setForm({ id: s.id, system: s.system, server: s.server, account: s.account,
                   backup_account: s.backup_account ?? "", district_id: s.district_id ?? "", unit_group: s.unit_group ?? "",
                   templates: { ...NO_TPL, ...s.templates }, seen: s.seen_templates, reports: s.report_templates ?? [], poligon: s.poligon ?? [],
-                  write_resource_id: s.write.resource_id ?? "", resources: s.write.resources, res0: s.write.resource_id ?? "", groups: s.write.groups,
+                  write_resource_id: s.write.resource_id ?? "", resources: s.write.resources, res0: s.write.resource_id ?? "", groups: s.write.groups ?? [],
                   default_group: s.write.default_group_id ?? "", type_groups: s.write.type_groups, zone_groups: s.write.zone_groups })}><EditIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title={t("more")}><IconButton size="small" data-action="more" onClick={(e) => setMenu({ el: e.currentTarget, src: s })}>
                   <MoreIcon fontSize="small" /></IconButton></Tooltip>

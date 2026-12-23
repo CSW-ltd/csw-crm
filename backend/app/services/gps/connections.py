@@ -103,7 +103,8 @@ def _write_info(s: GpsSource) -> dict:
             "resource_id": s.write_resource_id, "resource_name": s.write_resource_name, "resources": st.get("write_resources") or [],
             "error": st.get("write_error"), "test": st.get("write_test"), "test_requested": bool(st.get("write_test_requested")),
             # 2026-12-21: korxona turi → mavjud SmartGPS guruhi (resursdan o'qilgan ro'yxat), mos kelmasa — umumiy guruh
-            "groups": st.get("write_groups") if st.get("write_groups_rid") == s.write_resource_id else [],
+            # resurs hali tanlanmagan / guruhlar o'qilmagan bo'lsa ham doim ro'yxat (2026-12-23: None sahifani qulatgan)
+            "groups": (st.get("write_groups") or []) if s.write_resource_id and st.get("write_groups_rid") == s.write_resource_id else [],
             "groups_at": st.get("write_groups_at"), "groups_requested": bool(st.get("write_groups_requested")),
             "type_groups": {str(k): int(v) for k, v in (st.get("type_groups") or {}).items() if v},
             "default_group_id": st.get("default_group_id"),

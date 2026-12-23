@@ -3,6 +3,7 @@ import { Box, Chip, IconButton, List, ListItemButton, ListItemIcon, ListItemText
 import { useTheme } from "@mui/material/styles";
 import MenuIcon from "@mui/icons-material/Menu";
 import MenuOpenIcon from "@mui/icons-material/MenuOpen";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { useI18n } from "@/i18n/I18nContext";
 
 /**
@@ -105,7 +106,7 @@ export function SideNav<T extends string>({ items, value, onPick, showGroups = t
       {big && <Paper variant="outlined" sx={{ position: "sticky", top: 76, maxHeight: "calc(100vh - 88px)", overflowY: "auto", overflowX: "hidden" }}>{list(narrow)}</Paper>}
       {!big && <SwipeableDrawer open={!!c?.drawer} onOpen={() => c?.setDrawer(true)} onClose={() => c?.setDrawer(false)} swipeAreaWidth={18}
         PaperProps={{ sx: { width: 270, pt: 1 } }}>{list(false)}</SwipeableDrawer>}
-      <Box sx={{ minWidth: 0 }}>{children}</Box>
+      <Box sx={{ minWidth: 0 }}><ErrorBoundary resetKey={value}>{children}</ErrorBoundary></Box>
     </Box>
   );
 }

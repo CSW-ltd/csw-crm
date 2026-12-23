@@ -4142,6 +4142,8 @@ export const MESSAGES = {
   rp_popup: ["Brauzer yangi oynani to'sdi. Shu sayt uchun ruxsat bering", "Браузер заблокировал окно. Разрешите его для этого сайта", "The browser blocked the window. Allow pop-ups for this site"],
   rp_map_geo: ["Yashil — borilgan, qizil — borilmagan. Jadvalda qator bosilsa, o'sha paytdagi izi ko'rinadi", "Зелёные — посещены, красные — нет. Нажмите строку в таблице, чтобы увидеть трек за это время", "Green were visited, red were not. Click a table row to see its track"],
   rp_map_hint: ["Jadvalda qator bosilsa, o'sha paytdagi izi ko'rinadi", "Нажмите строку в таблице, чтобы увидеть трек за это время", "Click a table row to see its track"],
+  crash_text: ["Bu bo'limda kutilmagan xato yuz berdi. Sahifani qayta yuklang yoki boshqa bo'limga o'ting", "В этом разделе произошла непредвиденная ошибка. Перезагрузите страницу или откройте другой раздел", "Something went wrong in this section. Reload the page or open another section"],
+  crash_reload: ["Qayta yuklash", "Перезагрузить", "Reload"],
   // backend xato kodlari
   err_report_no_source: ["Bu tumanda ishlaydigan SmartGPS ulanishi yo'q", "В этом районе нет рабочего подключения SmartGPS", "This district has no working SmartGPS connection"],
   err_report_template: ["Bu shablon ochiq emas. Admin GPS ulanishida belgilashi kerak", "Шаблон недоступен. Администратор должен отметить его в подключении GPS", "This template is not enabled. The administrator must select it in the GPS connection"],
