@@ -424,6 +424,11 @@ async def zone(db: AsyncSession, user: User, geozone_id: int) -> dict:
     if not R.zone(g.id, src.district_id, "view"):
         raise not_found("Geozona")
     layer = (await _layers(db, {g.id})).get(g.id, "other")
+    from app.services.gps import zone_requests
+    rights = {a: R.zone(g.id, src.district_id, a, layer) for a in zone_rules.ACTIONS}
+    if not R.free and any(f.geozone_id == g.id and f.level != "group" for f in (await db.execute(select(GeozoneFolder).where(
+            GeozoneFolder.geozone_id == g.id))).scalars()):  # tuman / viloyat chegarasi — faqat rahbar / admin
+        rights["edit"] = rights["delete"] = False
     nrules = len((await db.execute(select(GeozoneRule.id).where(GeozoneRule.geozone_id == g.id))).all()) if R.free else 0
     folders = {f.id: f for f in (await db.execute(select(GeozoneFolder))).scalars()}
     irows = (await db.execute(select(GeozoneFolderItem.folder_id, GeozoneFolderItem.auto).where(GeozoneFolderItem.geozone_id == g.id))).all()
@@ -433,7 +438,7 @@ async def zone(db: AsyncSession, user: User, geozone_id: int) -> dict:
     mq = (select(Mahalla.name, MahallaGeozone.role).join(MahallaGeozone, MahallaGeozone.mahalla_id == Mahalla.id)
           .where(MahallaGeozone.geozone_id == g.id))
     mah = [{"name": n, "role": r} for n, r in (await db.execute(mq)).all()]
-    cust = (await db.execute(select(Customer.id, Customer.name, CustomerZone.linked).join(CustomerZone, CustomerZone.customer_id == Customer.id)
+    cust = (await db.execute(select(Customer.id, Customer.name, CustomerZone.linked, CustomerZone.id, Customer.lat, Customer.lng).join(CustomerZone, CustomerZone.customer_id == Customer.id)
                              .where(CustomerZone.source_id == g.source_id, CustomerZone.ext_zone_id == g.ext_id,
                                     CustomerZone.state != "deleted"))).first()
     vers = [{"from": v.valid_from.isoformat(), "to": v.valid_to.isoformat() if v.valid_to else None, "reason": v.reason, "name": v.name}
@@ -443,10 +448,10 @@ async def zone(db: AsyncSession, user: User, geozone_id: int) -> dict:
     return {"id": g.id, "name": g.name, "kind": g.kind, "kind_uz": KIND_UZ.get(g.kind, g.kind), "color": g.color, "is_active": g.is_active,
             "gone_at": g.gone_at.isoformat() if g.gone_at else None, "ext_id": g.ext_id, "district_id": src.district_id,
             "district": d.name if d else None, "layer": layer, "rules": nrules,
-            "rights": {a: R.zone(g.id, src.district_id, a, layer) for a in zone_rules.ACTIONS},
+            "rights": rights, **await zone_requests.extras(db, user, g, layer, rights),
             "area_m2": round(area) if area else None, "perimeter_m": round(per) if per else None, "radius_m": g.radius_m, "width_m": g.width_m,
             "folders": [{**p, "locked": p["id"] in locked} for p in _paths(folders, fids)], "mahallas": mah,
-            "customer": {"id": cust[0], "name": cust[1], "linked": bool(cust[2])} if cust else None,
+            "customer": {"id": cust[0], "name": cust[1], "linked": bool(cust[2]), "zone_id": cust[3], "lat": cust[4], "lng": cust[5]} if cust else None,
             "versions": vers, "updated_at": g.updated_at.isoformat() if g.updated_at else None, "coords": json.loads(g.coords),
             "node": next(({"id": f.id, "name": f.name, "path": _paths(folders, [f.id])[0]["path"]} for f in folders.values()
                           if f.geozone_id == g.id), None)}

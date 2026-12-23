@@ -1,7 +1,7 @@
 """R2b: funksiya yopilishi — tekshiruv (`current_user` ichida) va xodim uchun xarita (`GET /auth/closed`).
 
 Tuman: so'rovdagi `district_id` (yo'l / query / JSON tanasi) yoki resursdan (customer, contract, request, appeal, varaqa, to'lov,
-schyot, mashina, ogohlantirish, STIR). Tuman aniqlanmasa — butun rolda yopilgan yoki xodimning barcha tumanlari yopilgan bo'lsa 403."""
+schyot, mashina, ogohlantirish, geozona / guruh / so'rov, STIR). Tuman aniqlanmasa — butun rolda yopilgan yoki xodimning barcha tumanlari yopilgan bo'lsa 403."""
 import json
 
 from fastapi import Request
@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.functions import BY_KEY, match, role_functions
 from app.core.permissions import HEAD_ROLES
-from app.models import (Appeal, Contract, Customer, GpsAlert, Invoice, OrderForm, Payment, Request as ServiceRequest, RoleClosure, User,
+from app.models import (Appeal, Contract, Customer, Geozone, GeozoneFolder, GeozoneRequest, GpsAlert, GpsSource, Invoice, OrderForm, Payment, Request as ServiceRequest, RoleClosure, User,
                         Vehicle)
 
 
@@ -104,6 +104,13 @@ async def request_district(db: AsyncSession, request: Request) -> int | None:
             return await _scalar(db, select(GpsAlert.district_id).where(GpsAlert.id == int(params["alert_id"])))
         if "customer_id" in params:
             return await _cust_district(db, params["customer_id"])
+        if "change_id" in params:
+            return await _scalar(db, select(GeozoneRequest.district_id).where(GeozoneRequest.id == int(params["change_id"])))
+        if params.get("geozone_id") not in (None, ""):
+            return await _scalar(db, select(GpsSource.district_id).join(Geozone, Geozone.source_id == GpsSource.id)
+                                 .where(Geozone.id == int(params["geozone_id"])))
+        if params.get("folder_id") not in (None, ""):
+            return await _scalar(db, select(GeozoneFolder.district_id).where(GeozoneFolder.id == int(params["folder_id"])))
         if params.get("stir"):
             return await _scalar(db, select(Customer.district_id).where(Customer.stir == str(params["stir"])).limit(1))
     except (TypeError, ValueError):

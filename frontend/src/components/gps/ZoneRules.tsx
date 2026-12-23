@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, ToggleButton,
+import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, ToggleButton,
   ToggleButtonGroup, Typography } from "@mui/material";
 import { geozonesApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
@@ -48,6 +48,10 @@ export function ZoneRules({ target, onClose, onSaved }: { target: Target; onClos
       onSaved();
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
+  const once = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try { await fn(); const d = await geozonesApi.rules({ folder_id, geozone_id }, uid); setData(d); toast(t("gz_saved"), "success"); } catch (e) { fail(e); } finally { setBusy(false); }
+  };
   const source = (a: GzAction) => {
     const e = data!.effective[a];
     if (!e.source) return t("gzr_from_default");
@@ -83,6 +87,16 @@ export function ZoneRules({ target, onClose, onSaved }: { target: Target; onClos
               <Typography variant="caption" color="text.secondary">{source(a)}</Typography>
             </Box>
           </Stack>)}
+          {data.once && <Box data-gzr-once sx={{ borderTop: 1, borderColor: "divider", pt: 1.25 }}>
+            <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+              <Typography variant="body2" fontWeight={600} sx={{ width: 150, flexShrink: 0 }}>{t("gzr_once")}</Typography>
+              {data.once.map((o) => <Chip key={o.id} color="warning" variant="outlined" label={o.user ?? t("gzr_all")} disabled={busy}
+                onDelete={() => once(() => geozonesApi.revokeOnce(o.id))} />)}
+              {!data.once.some((o) => o.user_id === uid) && <Button size="small" variant="outlined" disabled={busy} data-action="gzr-once"
+                onClick={() => once(() => geozonesApi.giveOnce(folder_id!, uid))}>{t("gzr_once_give")}</Button>}
+            </Stack>
+            <Typography variant="caption" color="text.secondary">{t("gzr_once_hint")}</Typography>
+          </Box>}
           {others.length > 0 && <Typography variant="body2" color="text.secondary">{t("gzr_others", { list: others.join(", ") })}</Typography>}
           <Alert severity="info">{t("gzr_hint")}</Alert>
         </Stack>}

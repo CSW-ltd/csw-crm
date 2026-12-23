@@ -76,9 +76,12 @@ def _zone(feat: dict) -> Zone | None:
     z = Zone(res, ext, kind, (str(p.get("nom") or "")[:200] or None), _num(p.get("kenglik_m")), _num(p.get("radius_m")),
              coords, (str(p.get("rang") or "")[:9] or None))
     z.bbox = (min(lats), max(lats), min(lngs), max(lngs))
-    z.hash = hashlib.sha256(json.dumps([z.kind, z.coords, z.width, z.radius, z.name, z.color], ensure_ascii=False,
-                                       separators=(",", ":")).encode()).hexdigest()
+    z.hash = zone_hash(z.kind, z.coords, z.width, z.radius, z.name, z.color)
     return z
+
+
+def zone_hash(kind: str, coords: list, width: float | None, radius: float | None, name: str | None, color: str | None) -> str:
+    return hashlib.sha256(json.dumps([kind, coords, width, radius, name, color], ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
 def _color(c) -> str:
@@ -118,6 +121,7 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
                        hold: set | None = None) -> tuple[dict, dict]:
     """Geozonalarni xesh bo'yicha yangilaydi; ro'yxatda yo'qlari is_active=False — `hold`dagilar bundan mustasno (ommaviy o'chirish
     himoyasi, services/gps/zones_gone.py): faol qoladi, gone_at belgilanadi. Qaytgan geozonadan belgi olinadi.
+    CRM'da o'zgartirilgan / o'chirilgan / yaratilgan geozona (G1b-3, crm_state) qaytarib yuborilmaydi — faqat ext_hash yangilanadi.
     Qaytaradi: (sonlar, {kalit: geozone.id} — faqat kelganlari)."""
     existing = {(g.ext_resource_id, g.ext_id): g for g in (await db.execute(select(Geozone).where(Geozone.source_id == source_id))).scalars()}
     first, fresh = not existing, set()
@@ -131,6 +135,16 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
             existing[k] = g
             fresh.add(id(g))
             n["new"] += 1
+        elif g.crm_state == "deleted":
+            g.ext_hash = z.hash
+            continue
+        elif g.crm_state == "edited":
+            if g.hash == z.hash:  # SmartGPS'da ham xuddi shunday bo'ldi — farq qolmadi
+                g.crm_state = g.ext_hash = None
+            else:
+                g.ext_hash = z.hash
+            g.is_active, g.gone_at = True, None
+            continue
         elif g.hash == z.hash and g.is_active:
             if g.gone_at is not None:
                 g.gone_at = None
@@ -142,7 +156,7 @@ async def upsert_zones(db: AsyncSession, source_id: int, zones: dict[tuple[int, 
         g.coords = json.dumps(z.coords, separators=(",", ":"))
         g.min_lat, g.max_lat, g.min_lng, g.max_lng = z.bbox
     for k, g in existing.items():
-        if k not in zones and g.is_active:
+        if k not in zones and g.is_active and g.crm_state != "new":
             if hold and k in hold:
                 g.gone_at = g.gone_at or now
                 n["held"] += 1
@@ -275,7 +289,7 @@ async def analyze(db: AsyncSession, b: Bundle, mapping: dict[str, int] | None = 
     old = {}
     if src:
         old = {(g.ext_resource_id, g.ext_id): (g.hash, g.is_active) for g in
-               (await db.execute(select(Geozone).where(Geozone.source_id == src.id))).scalars()}
+               (await db.execute(select(Geozone).where(Geozone.source_id == src.id))).scalars() if g.crm_state != "new"}
     new = sum(1 for k in b.zones if k not in old)
     changed = sum(1 for k, z in b.zones.items() if k in old and (old[k][0] != z.hash or not old[k][1]))
     gone = sum(1 for k, (_, act) in old.items() if act and k not in b.zones)

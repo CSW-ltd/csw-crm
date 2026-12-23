@@ -889,7 +889,7 @@ export interface GzNode { id: number; parent_id: number | null; name: string; le
 export interface GzTree { nodes: GzNode[]; note_min: number; zones: number; can_rules: boolean }
 export type GzAction = "view" | "create" | "edit" | "delete" | "auto";
 export type GzRuleScope = "both" | "self" | "inside";
-export interface GzRules { kind: "folder" | "zone"; id: number; name: string; staff: { id: number; name: string }[];
+export interface GzRules { once: { id: number; user_id: number | null; user: string | null; at: string }[] | null; kind: "folder" | "zone"; id: number; name: string; staff: { id: number; name: string }[];
   rules: { user_id: number | null; user: string | null; action: GzAction; allow: boolean; scope: GzRuleScope }[];
   effective: Record<GzAction, { allow: boolean; source: "own" | "folder" | null; from: string | null; personal: boolean }> }
 /** coords — [lng, lat]: poligon / chiziq — nuqtalar ro'yxati, doira — markaz */
@@ -897,12 +897,21 @@ export interface GzShape { id: number; name: string | null; kind: "polygon" | "l
   radius: number | null; width: number | null; color: string | null; layer: GzLayer; gone: boolean; district_id: number | null;
   /** shu geozona — qaysi tugunning o'z chizmasi */
   node?: number | null }
+/** Chizilayotgan / so'ralgan shakl (G1b-3); coords — [lng, lat] */
+export interface GzDraft { kind: "polygon" | "line" | "circle"; coords: number[][] | number[]; radius: number | null; width: number | null }
+export type GzChangeShape = GzDraft & { name: string | null };
+export interface GzChange { id: number; kind: "create" | "update" | "delete"; state: "pending" | "applied" | "rejected" | "cancelled"; via: "approval" | "once" | "auto" | "head";
+  name: string | null; district_id: number; district: string | null; geozone_id: number | null; layer: GzLayer; folder: string[] | null; old: GzChangeShape | null;
+  new: GzChangeShape | null; final: GzChangeShape | null; note: string | null; mine: boolean; by: string | null; at: string; decided_by: string | null;
+  decided_at: string | null; decision_note: string | null; stale: boolean; inactive: boolean }
+export interface GzChanges { counts: Record<GzChange["kind"], number>; items: GzChange[]; can_decide: boolean; note_min: number; reject_min: number }
 export interface GzFolderPath { id: number; path: string[]; auto: boolean; locked?: boolean }
 export interface GzZoneCard { id: number; name: string | null; kind: GzShape["kind"]; kind_uz: string; color: string | null; is_active: boolean;
   gone_at: string | null; ext_id: number; district_id: number; district: string | null; layer: GzLayer; area_m2: number | null;
   perimeter_m: number | null; radius_m: number | null; width_m: number | null; folders: GzFolderPath[]; mahallas: { name: string; role: string }[];
-  customer: { id: number; name: string; linked: boolean } | null; versions: { from: string; to: string | null; reason: string; name: string | null }[];
-  rules: number; rights: Record<GzAction, boolean>;
+  customer: { id: number; name: string; linked: boolean; zone_id: number; lat: number | null; lng: number | null } | null; versions: { from: string; to: string | null; reason: string; name: string | null }[];
+  rules: number; rights: Record<GzAction, boolean>; once: boolean; crm_state: "new" | "edited" | "deleted" | null;
+  pending: { id: number; kind: GzChange["kind"]; mine: boolean } | null;
   updated_at: string | null; coords: number[][] | number[]; node: { id: number; name: string; path: string[] } | null }
 export interface GzHit { id: number; name: string | null; kind: GzShape["kind"]; district_id: number; folders: GzFolderPath[] }
 export interface GzPlaceItem { zone_id: number; name: string | null; kind: GzShape["kind"]; layer: GzLayer; folder_id: number; path: string[] }

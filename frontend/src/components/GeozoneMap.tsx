@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Circle, MapContainer, Polygon, Polyline, Tooltip, useMap } from "react-leaflet";
-import type { GzLayer, GzShape } from "@/types";
+import type { GzDraft, GzLayer, GzShape } from "@/types";
+import { ZoneEdit, type ZoneEditProps } from "@/components/map/ZoneEdit";
 import { MapFrame, MapFrameSync } from "@/components/map/MapFrame";
 import { BaseMap } from "@/components/map/BaseMap";
 import { LiveLayer, type LiveProps } from "@/components/map/LiveLayer";
@@ -13,7 +14,10 @@ export const GZ_COLOR: Record<GzLayer, string> = { boundary: "#2f6fd6", stick: "
   poligon: "#6b7280", other: "#db2777" };
 const ll = (p: number[]): [number, number] => [p[1], p[0]];
 
-function pointsOf(z: GzShape): [number, number][] {
+/** Qo'shimcha shakl (G1b-3): so'ralgan / eski ko'rinish */
+export interface Ghost { id: string | number; shape: GzDraft; color: string; dashed?: boolean; label: string; onClick?: () => void }
+
+function pointsOf(z: Pick<GzShape, "kind" | "coords">): [number, number][] {
   if (z.kind === "circle") return [ll(z.coords as number[])];
   return (z.coords as number[][]).map(ll);
 }
@@ -37,19 +41,23 @@ function FitShapes({ zones, k, padRight = 0 }: { zones: GzShape[]; k: string; pa
     const b = L.latLngBounds(pts);
     // o'ngdagi karta xaritaning katta qismini yopmasa — shakl kartaning chap tomonida ko'rinsin
     const right = padRight && map.getSize().x > padRight * 2 ? padRight : 48;
-    map.flyToBounds(b, { paddingTopLeft: [48, 48], paddingBottomRight: [right, 48], maxZoom: 18, duration: 0.6 });
+    // animatsiyasiz: hudud cheklovi (BaseMap setMaxBounds) yangilansa uchish yarmida to'xtab, shakl juda kichik ko'rinib qolardi
+    map.fitBounds(b, { paddingTopLeft: [48, 48], paddingBottomRight: [right, 48], maxZoom: 18, animate: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, k]);
   return null;
 }
 
-export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight, districts, live }: {
+export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight, districts, live, ghosts, edit }: {
   zones: GzShape[]; selected: number | null; onPick: (id: number) => void; fitKey: string;
   /** o'zgarganda xarita tanlangan geozonaga yaqinlashadi */
   focusKey?: string;
   /** papka / geozona bosilganda yaqinlashadigan shakllar (k — har bosishda yangi) */
   focus?: { zones: GzShape[]; k: string } | null;
   height?: number | string; full?: boolean; onFull?: (v: boolean) => void; overlay?: ReactNode;
+  ghosts?: Ghost[];
+  /** chizish / tahrirlash rejimi (G1b-3): boshqa geozonalar bosilmaydi */
+  edit?: ZoneEditProps;
   /** jonli texnika qatlami (M2) */
   live?: LiveProps;
   /** hudud (M): shu tumanlar chegarasidan tashqarida xarita yuklanmaydi; undefined — xodimning barcha tumanlari, null — cheklovsiz */
@@ -60,12 +68,12 @@ export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, 
   const sel = useMemo(() => zones.find((z) => z.id === selected) ?? null, [zones, selected]);
   const [vehBox, setVehBox] = useState("");
   const content = useMemo(() => {
-    const p = [...zones, ...(focus?.zones ?? [])].flatMap(pointsOf);
+    const p = [...zones, ...(focus?.zones ?? []), ...(ghosts ?? []).map((g) => g.shape)].flatMap(pointsOf);
     if (vehBox) { const [s, w, n, e] = vehBox.split(",").map(Number); p.push([s, w], [n, e]); }
     return p;
-  }, [zones, focus, vehBox]);
+  }, [zones, focus, vehBox, ghosts]);
   const pick = useRef(onPick);
-  pick.current = onPick;
+  pick.current = edit ? () => undefined : onPick;
   const center = zones.length ? pointsOf(zones[0])[0] : ([41.3, 64.5] as [number, number]);
   // mashina yangilanganda geozonalar qayta chizilmasin
   const drawn = useMemo(() => zones.map((z) => {
@@ -86,6 +94,16 @@ export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, 
       <BaseMap districts={districts} content={content} />
       <Fit zones={zones} k={fitKey} />
       {drawn}
+      {ghosts?.map((g) => {
+        const opt = { color: g.color, weight: 3, dashArray: g.dashed ? "7 6" : undefined, fillOpacity: g.dashed ? 0.05 : 0.18 };
+        const tip = <Tooltip sticky>{g.label}</Tooltip>;
+        const ev = { click: () => { if (!edit) g.onClick?.(); } };
+        const k = `gh${g.id}-${g.color}-${g.dashed ? 1 : 0}`;
+        if (g.shape.kind === "circle") return <Circle key={k} center={ll(g.shape.coords as number[])} radius={g.shape.radius ?? 10} pathOptions={opt} eventHandlers={ev}>{tip}</Circle>;
+        if (g.shape.kind === "line") return <Polyline key={k} positions={pointsOf(g.shape)} pathOptions={{ ...opt, weight: 5 }} eventHandlers={ev}>{tip}</Polyline>;
+        return <Polygon key={k} positions={pointsOf(g.shape)} pathOptions={opt} eventHandlers={ev}>{tip}</Polygon>;
+      })}
+      {edit && <ZoneEdit key={edit.kind} {...edit} />}
       {live && <LiveLayer {...live} onBox={setVehBox} />}
       {sel && focusKey && <FitShapes zones={[sel]} k={focusKey} padRight={padRight} />}
       {focus && <FitShapes zones={focus.zones} k={focus.k} padRight={padRight} />}

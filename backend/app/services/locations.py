@@ -152,6 +152,8 @@ async def confirm(db: AsyncSession, actor: User, customer_id: int, body: Confirm
     if not c:
         raise not_found("customer")
     access.check_scope(actor, c.district_id)
+    from app.services.gps import zone_requests
+    await zone_requests.contract_guard(db, actor, c.id)
     if body.geozone_id is not None:
         zone = await apply_zone(db, actor, c, body.geozone_id, comment=body.comment, cadastre=body.cadastre)
     else:

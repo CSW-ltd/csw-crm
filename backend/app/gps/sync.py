@@ -157,7 +157,7 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
         hold, lost_new, guard = set(), 0, False
         if src.district_id:  # ommaviy o'chirish himoyasi (services/gps/zones_gone.py)
             cur = {(g.ext_resource_id, g.ext_id): g for g in (await db.execute(select(Geozone).where(
-                Geozone.source_id == src.id, Geozone.is_active.is_(True)))).scalars()}
+                Geozone.source_id == src.id, Geozone.is_active.is_(True)))).scalars() if g.crm_state != "new"}  # CRM'da yaratilgani SmartGPS'da yo'q
             hold, lost_new, guard = zones_gone.plan(cur, set(zones))
         zn, zid = await upsert_zones(db, src.id, zones, hold=hold)
         await zones_gone.after_sync(db, src, hold, lost_new, guard, active)

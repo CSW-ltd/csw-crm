@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import DB, current_user, require_roles
 from app.models import User
 from app.models.enums import Role
-from app.services.gps import boundaries as district_boundaries, zone_rules, zone_tree
+from app.services.gps import boundaries as district_boundaries, zone_requests, zone_rules, zone_tree
 
 router = APIRouter(prefix="/gps/geozones", tags=["gps"])
 maps = APIRouter(prefix="/maps", tags=["gps"])  # barcha rollar xaritalari uchun
@@ -149,6 +149,54 @@ async def rules(folder_id: int | None = None, geozone_id: int | None = None, use
 @router.put("/rules")
 async def put_rules(body: RulesIn, user: User = Gps, db: AsyncSession = DB) -> dict:
     return await zone_rules.put(db, user, body.folder_id, body.geozone_id, body.user_id, [(i.action, i.allow, i.scope) for i in body.items])
+
+
+class NoteIn(BaseModel):
+    note: str = Field(max_length=500)
+
+
+class GrantIn(BaseModel):
+    folder_id: int
+    user_id: int | None = None
+
+
+@router.get("/changes")
+async def changes(state: str = Query("pending", pattern="^(pending|done)$"), district_id: int | None = None, user: User = Gps,
+                  db: AsyncSession = DB) -> dict:
+    """G1b-3: geozona so'rovlari — rahbar / adminga hammasi, dispetcherga faqat o'ziniki."""
+    return await zone_requests.listing(db, user, state, district_id)
+
+
+@router.post("/changes")
+async def save_change(body: zone_requests.ChangeIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """Geozona yaratish / o'zgartirish / o'chirish: rahbar, admin va «Tasdiqsiz» — darhol (applied), qolgani — so'rov (pending)."""
+    return await zone_requests.save(db, user, body)
+
+
+@router.post("/changes/{change_id}/approve")
+async def approve_change(change_id: int, body: zone_requests.ApproveIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_requests.approve(db, user, change_id, body)
+
+
+@router.post("/changes/{change_id}/reject")
+async def reject_change(change_id: int, body: NoteIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_requests.reject(db, user, change_id, body.note)
+
+
+@router.post("/changes/{change_id}/cancel")
+async def cancel_change(change_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_requests.cancel(db, user, change_id)
+
+
+@router.post("/grants")
+async def give_once(body: GrantIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """«Bir marta»: mahalla chegarasi / tayoqchasini bitta o'zgartirish ruxsati (rahbar / admin)."""
+    return await zone_requests.give(db, user, body.folder_id, body.user_id)
+
+
+@router.delete("/grants/{grant_id}")
+async def revoke_once(grant_id: int, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_requests.revoke(db, user, grant_id)
 
 
 @router.get("/{geozone_id}")

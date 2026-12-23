@@ -9,7 +9,8 @@
   Ko'rish. Papka tarkibi (joylashtirish) — O'zgartirish qoidasi, lekin mahalla papkasida sukut bo'yicha ochiq (chizma o'zgarmaydi).
 - Rahbar / admin cheklanmaydi; tuman doirasi (`access.scope`) alohida — qoida boshqa tumanni ochmaydi.
 - Dispetcher papkani ko'chirib / o'chirib yoki tarkibini o'zgartirib cheklovdan chiqib keta olmaydi (`guard` → `rule_escape`).
-- edit / delete / auto geozonaning o'zida G1b-3 (chizish va tasdiq) da ishlatiladi; hozir — papka amallari va ko'rinish."""
+- edit / delete / auto geozonaning o'zida — G1b-3 (`zone_requests`: chizish, tasdiq). «Bir marta» (`GeozoneGrant`) — mahalla papkasiga
+  bir martalik O'zgartirish ruxsati, taqiqdan ustun, saqlanganda yopiladi."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -19,7 +20,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid, not_found
-from app.models import Geozone, GeozoneFolder, GeozoneFolderItem, GeozoneRule, GpsSource, User
+from app.models import Geozone, GeozoneFolder, GeozoneFolderItem, GeozoneGrant, GeozoneRequest, GeozoneRule, GpsSource, User
 from app.models.enums import Role
 from app.services import access, situation
 
@@ -46,6 +47,7 @@ class Rights:
     shape: dict[int, int] = field(default_factory=dict)  # geozona → tuguni
     zfolders: dict[int, set[int]] = field(default_factory=lambda: defaultdict(set))
     rules: dict[tuple[str, int, str], dict[int | None, GeozoneRule]] = field(default_factory=lambda: defaultdict(dict))
+    hidden: set[int] = field(default_factory=set)  # o'chirish so'ralgan — dispetcherga ko'rinmaydi (hisobda qatnashadi)
     _memo: dict[tuple[int, str], GeozoneRule | None] = field(default_factory=dict)
 
     def _at(self, kind: str, tid: int, action: str, place: str | None) -> GeozoneRule | None:
@@ -110,6 +112,8 @@ class Rights:
     def zone(self, gid: int, did: int | None, action: str, layer: str = "other") -> bool:
         if self.free:
             return True
+        if gid in self.hidden:
+            return False
         v = self.zone_rule(gid, did, "view")
         if v is not None and not v.allow:
             return False
@@ -119,7 +123,7 @@ class Rights:
         return r.allow if r is not None else _default(action, layer in ("boundary", "stick"))
 
     def visible(self, zd: dict[int, int]) -> dict[int, int]:
-        if self.free or not any(k[2] == "view" for k in self.rules):
+        if self.free or not (self.hidden or any(k[2] == "view" for k in self.rules)):
             return zd
         return {g: d for g, d in zd.items() if self.zone(g, d, "view")}
 
@@ -142,6 +146,9 @@ async def load(db: AsyncSession, user: User | None, *, as_staff: bool = False) -
     for x in (await db.execute(q)).scalars():
         kind, tid = ("f", x.folder_id) if x.folder_id is not None else ("g", x.geozone_id)
         r.rules[(kind, tid, x.action)][x.user_id] = x
+    if not as_staff:
+        r.hidden = set((await db.execute(select(GeozoneRequest.geozone_id).where(
+            GeozoneRequest.state == "pending", GeozoneRequest.kind == "delete", GeozoneRequest.geozone_id.is_not(None)))).scalars())
     if r.rules:
         for fid, gid in (await db.execute(select(GeozoneFolderItem.folder_id, GeozoneFolderItem.geozone_id))).all():
             r.zfolders[gid].add(fid)
@@ -227,7 +234,12 @@ async def get(db: AsyncSession, actor: User, folder_id: int | None, geozone_id: 
                   "source": None if x is None else ("own" if (x.folder_id if kind == "f" else x.geozone_id) == tid else "folder"),
                   "from": fnames.get(x.folder_id) if x is not None and x.folder_id is not None else None,
                   "personal": x is not None and x.user_id is not None}
-    return {"kind": "folder" if kind == "f" else "zone", "id": tid, "name": name, "staff": [{"id": u.id, "name": u.full_name} for u in staff],
+    once = None
+    if kind == "f" and r.mahalla.get(tid):
+        once = [{"id": x.id, "user_id": x.user_id, "user": n, "at": x.granted_at.isoformat()} for x, n in (await db.execute(
+            select(GeozoneGrant, User.full_name).outerjoin(User, User.id == GeozoneGrant.user_id)
+            .where(GeozoneGrant.folder_id == tid, GeozoneGrant.used_at.is_(None)).order_by(GeozoneGrant.id))).all()]
+    return {"once": once, "kind": "folder" if kind == "f" else "zone", "id": tid, "name": name, "staff": [{"id": u.id, "name": u.full_name} for u in staff],
             "rules": [{"user_id": x.user_id, "user": names.get(x.user_id), "action": x.action, "allow": x.allow, "scope": x.scope}
                       for x in sorted(rows, key=lambda x: (x.user_id or 0, ACTIONS.index(x.action)))],
             "effective": eff}

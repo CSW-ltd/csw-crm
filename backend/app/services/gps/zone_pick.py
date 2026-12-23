@@ -129,6 +129,7 @@ async def pool(db: AsyncSession, district_id: int) -> list[Geozone]:
     # respublika / viloyat / tuman chegarasi korxona joyi bo'la olmaydi (har qanday nuqta uning ichida)
     area = select(GeozoneFolder.geozone_id).where(GeozoneFolder.level != "group", GeozoneFolder.geozone_id.is_not(None))
     q = (select(Geozone).where(Geozone.source_id.in_(sids), Geozone.is_active.is_(True), Geozone.kind.in_(["polygon", "circle"]),
+                               Geozone.crm_state.is_(None),  # CRM'da yaratilgan / o'zgartirilgani SmartGPS'dagidan farq qiladi
                                Geozone.id.not_in(skip), Geozone.id.not_in(objs), Geozone.id.not_in(area)).order_by(Geozone.id))
     return list((await db.execute(q)).scalars())
 

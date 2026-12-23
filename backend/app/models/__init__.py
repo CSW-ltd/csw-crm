@@ -903,6 +903,10 @@ class Geozone(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
     # SmartGPS'da yo'qolgan, lekin ommaviy o'chirish himoyasi bilan admin tasdig'igacha faol qoldirilgan (services/gps/zones_gone.py)
     gone_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # G1b-3: CRM'da yaratilgan (new, ext_resource_id=0, manfiy ext_id) | o'zgartirilgan (edited) | o'chirilgan (deleted) — SmartGPS sinxroni
+    # shaklini / holatini qaytarmaydi; ext_hash — SmartGPS'dagi oxirgi ko'rilgan holat. SmartGPS'ga yozish — G1b-4.
+    crm_state: Mapped[str | None] = mapped_column(String(10))
+    ext_hash: Mapped[str | None] = mapped_column(String(64))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
@@ -965,6 +969,46 @@ class GeozoneRule(Base):
     scope: Mapped[str] = mapped_column(String(10), default="both", server_default="both")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class GeozoneRequest(Base):
+    """Geozona o'zgarishi (G1b-3, services/gps/zone_requests.py): create | update | delete. state: pending | applied | rejected |
+    cancelled; via: approval (rahbar tasdig'i) | once («Bir marta») | auto («Tasdiqsiz») | head (rahbar / admin o'zi).
+    *_shape — JSON {name, kind, coords, radius, width}; final_shape — faqat rahbar tuzatib tasdiqlagan bo'lsa.
+    open_key — «g{id}» ochiq so'rovda, yopilganda NULL: bitta geozonaga bitta ochiq so'rov."""
+    __tablename__ = "geozone_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    state: Mapped[str] = mapped_column(String(10), index=True)
+    via: Mapped[str] = mapped_column(String(10))
+    open_key: Mapped[str | None] = mapped_column(String(40), unique=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    geozone_id: Mapped[int | None] = mapped_column(ForeignKey("geozones.id", ondelete="SET NULL"), index=True)
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("geozone_folders.id", ondelete="SET NULL"))
+    name: Mapped[str | None] = mapped_column(String(200))
+    old_shape: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    new_shape: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    final_shape: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    base_hash: Mapped[str | None] = mapped_column(String(64))
+    note: Mapped[str | None] = mapped_column(String(500))
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(String(500))
+
+
+class GeozoneGrant(Base):
+    """«Bir marta» (G1b-3): rahbar bitta mahalla papkasiga chegara / tayoqchani bir marta o'zgartirish ruxsatini beradi
+    (user_id NULL — tuman dispetcherlaridan istalgan biri); dispetcher saqlaganda used_at yoziladi — ruxsat yopiladi."""
+    __tablename__ = "geozone_grants"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    folder_id: Mapped[int] = mapped_column(ForeignKey("geozone_folders.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    granted_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    used_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class GpsObject(Base):
