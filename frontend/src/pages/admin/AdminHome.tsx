@@ -47,17 +47,19 @@ import { AlertsBoard, useManagerAlerts } from "@/components/gps/AlertsBoard";
 import { HeadCleanupView, HeadFunctions, HeadJournalView, HeadStaff } from "@/components/head/HeadBoard";
 import FunctionsIcon from "@mui/icons-material/ToggleOff";
 import { useClosed } from "@/hooks/useClosed";
+import TrailsIcon from "@mui/icons-material/Timeline";
+import { TrailsTab } from "@/pages/gps/TrailsTab";
 import HeadStaffIcon from "@mui/icons-material/ManageAccounts";
 import CleanupIcon from "@mui/icons-material/DeleteSweep";
 import JournalIcon from "@mui/icons-material/History";
 
-const TABS = ["stats", "situation", "gpswatch", "gpsalerts", "appeals", "companies", "customers", "contracts", "sites", "orderforms", "invoices", "payments", "users", "districts", "vehicles", "geozones", "settings", "headstaff", "headfunctions", "headjournal", "headcleanup"] as const;
+const TABS = ["stats", "situation", "gpswatch", "gpstrails", "gpsalerts", "appeals", "companies", "customers", "contracts", "sites", "orderforms", "invoices", "payments", "users", "districts", "vehicles", "geozones", "settings", "headstaff", "headfunctions", "headjournal", "headcleanup"] as const;
 type TabId = (typeof TABS)[number];
 
 // Chap menyu: guruh va ikonka (Nazorat · Ish · Moliya · Ma'lumotnoma · Tizim)
 const NAV_META: Record<TabId, [MessageKey, JSX.Element]> = {
   stats: ["nav_g_control", <StatsIcon fontSize="small" />], situation: ["nav_g_control", <SituationIcon fontSize="small" />],
-  gpswatch: ["nav_g_control", <GpsWatchIcon fontSize="small" />], gpsalerts: ["nav_g_control", <AlertsIcon fontSize="small" />], appeals: ["nav_g_work", <AppealsIcon fontSize="small" />],
+  gpswatch: ["nav_g_control", <GpsWatchIcon fontSize="small" />], gpstrails: ["nav_g_control", <TrailsIcon fontSize="small" />], gpsalerts: ["nav_g_control", <AlertsIcon fontSize="small" />], appeals: ["nav_g_work", <AppealsIcon fontSize="small" />],
   companies: ["nav_g_work", <CompaniesIcon fontSize="small" />], customers: ["nav_g_work", <CompaniesIcon fontSize="small" />],
   contracts: ["nav_g_work", <ContractsIcon fontSize="small" />], sites: ["nav_g_work", <SitesIcon fontSize="small" />], orderforms: ["nav_g_work", <OrderFormsIcon fontSize="small" />],
   invoices: ["nav_g_finance", <InvoicesIcon fontSize="small" />], payments: ["nav_g_finance", <PaymentsIcon fontSize="small" />],
@@ -71,7 +73,7 @@ export interface RefData { regions: Region[]; districts: District[]; reload: () 
 
 // Yorliq → uni ko'rsatadigan ruxsat ("admin" — faqat admin)
 const TAB_PERM: Record<TabId, string[] | "admin"> = {
-  situation: "admin", gpswatch: "admin", gpsalerts: "admin", stats: ["stats.view"], appeals: ["appeals.view", "orders.view", "requests.view"], customers: ["customers.view"], companies: ["accounting.view"], contracts: ["customers.contract", "accounting.payments"], sites: ["customers.contract"], orderforms: ["accounting.payments"], invoices: ["accounting.payments"], payments: ["accounting.payments"], users: ["staff.view"], districts: "admin",
+  situation: "admin", gpswatch: "admin", gpstrails: "admin", gpsalerts: "admin", stats: ["stats.view"], appeals: ["appeals.view", "orders.view", "requests.view"], customers: ["customers.view"], companies: ["accounting.view"], contracts: ["customers.contract", "accounting.payments"], sites: ["customers.contract"], orderforms: ["accounting.payments"], invoices: ["accounting.payments"], payments: ["accounting.payments"], users: ["staff.view"], districts: "admin",
   vehicles: ["vehicles.view"], geozones: ["dispatch.import"], settings: ["settings.view", "settings.radius_edit"],
   headstaff: "admin", headfunctions: "admin", headjournal: "admin", headcleanup: "admin",  // R2a: aslida — faqat rol rahbari (pastda)
 };
@@ -144,6 +146,7 @@ export function AdminHome() {
       {tab === "situation" && <SituationTab {...ref} />}
       {tab === "stats" && <StatsTab {...ref} />}
       {tab === "gpswatch" && <GpsWatchTab />}
+      {tab === "gpstrails" && <TrailsTab canZones />}
       {tab === "gpsalerts" && (role === "manager" ? <AlertsBoard onGo={() => pick("gpswatch")} /> : <AlertReport />)}
       {tab === "headstaff" && <HeadStaff />}
       {tab === "headfunctions" && <HeadFunctions />}

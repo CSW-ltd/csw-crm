@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
-import type { GzAction, GzRules, GzRuleScope, GzChange, GzChanges, GzDraft, GzType, GzWrites, GzHit, GzPlacement, GzShape, GzTree, GzZoneCard, AutoMatch, PickZones, CrmZones, HasharItem, HasharList, HasharOptions, ArchiveStatus, ZoneChange, FleetYearData, FirmList, PassportBody, VehicleFileKind, VehiclePassport, TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteCandidate, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
+import type { GzAction, GzRules, GzRuleScope, GzChange, GzChanges, GzDraft, TrailData, TrailStatus, TrailVehicle, GzType, GzWrites, GzHit, GzPlacement, GzShape, GzTree, GzZoneCard, AutoMatch, PickZones, CrmZones, HasharItem, HasharList, HasharOptions, ArchiveStatus, ZoneChange, FleetYearData, FirmList, PassportBody, VehicleFileKind, VehiclePassport, TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteCandidate, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
   ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus , RecalcState, Waybill, WaybillCheck} from "@/types";
 
 /** Server sahifalaydigan ro'yxat: ustun bo'yicha tartib */
@@ -110,6 +110,20 @@ export const driversApi = {
     return api.post<{ id: number; name: string }>("/gps/drivers/files", fd, { params: { district_id }, timeout: 120_000 }).then((r) => r.data);
   },
   file: (id: number) => api.get<Blob>(`/gps/drivers/files/${id}`, { responseType: "blob" }).then((r) => r.data),
+};
+
+/** «Treklar» (G2) */
+export const trailsApi = {
+  vehicles: (district_id?: number) => api.get<{ max: number; items: TrailVehicle[] }>("/gps/trails/vehicles", { params: { district_id } }).then((r) => r.data),
+  list: (params: { vehicles: string; t_from: string; t_to: string }) => api.get<TrailData>("/gps/trails", { params, timeout: 60_000 }).then((r) => r.data),
+  export: async (params: { vehicles: string; t_from: string; t_to: string }) => {
+    const r = await api.get<Blob>("/gps/trails/export", { params, responseType: "blob", timeout: 120_000 });
+    const url = URL.createObjectURL(r.data);
+    const a = document.createElement("a");
+    a.href = url; a.download = /filename="([^"]+)"/.exec(r.headers["content-disposition"] ?? "")?.[1] ?? "treklar.xlsx";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
 };
 
 export const gpsApi = {
@@ -721,6 +735,8 @@ export const dispatchApi = {
   saveCoverageSettings: (body: Partial<CoverageSettings>) => api.put<CoverageSettings>("/dispatch/coverage-settings", body).then((r) => r.data),
   /** GPS arxivi (A bosqich): sozlama va holat; yig'ishni gps-worker bajaradi */
   archive: () => api.get<ArchiveStatus>("/dispatch/archive").then((r) => r.data),
+  trails: () => api.get<TrailStatus>("/dispatch/trails").then((r) => r.data),
+  saveTrails: (districts: number[]) => api.put<TrailStatus>("/dispatch/trails", { districts }).then((r) => r.data),
   saveArchive: (body: Partial<ArchiveStatus["settings"]>) => api.put<ArchiveStatus>("/dispatch/archive", body).then((r) => r.data),
   retryArchive: () => api.post<{ n: number }>("/dispatch/archive/retry").then((r) => r.data),
   archiveZoneChanges: () => api.get<ZoneChange[]>("/dispatch/archive/zone-changes").then((r) => r.data),

@@ -614,6 +614,18 @@ export interface MapStick { id: number; name: string | null; kind: "line" | "pol
 export interface MapMahalla { id: number; name: string; district_id: number; boundary: [number, number][][]; stick_ids: number[] }
 export interface MapLayers { district_ids: number[]; mahallas: MapMahalla[]; sticks: MapStick[] }
 export interface VehicleTrackDay { vehicle_id: number; plate: string; day: string; points: [number, number, number | null, string][] }
+// --- Treklar (G2) ---
+export interface TrailVehicle { id: number; plate: string; model: string | null; district_id: number; district: string; driver: string | null; full: boolean }
+/** points: [lat, lng, km/soat, epoch]. status: full — barcha xabarlar, shift — faqat smena, live — daqiqada bitta nuqta */
+export interface Trail { key: string; vehicle_id: number; plate: string; model: string | null; day: string; district_id: number;
+  status: "full" | "shift" | "live" | "period" | "pending" | "none" | "other"; points: [number, number, number, number][];
+  trips: { t0: number; t1: number; km: number; vmax: number; idle_s: number; gap: boolean }[]; stops: { t0: number; t1: number; lat: number; lng: number }[];
+  gaps: { t0: number; t1: number; a: [number, number]; b: [number, number]; km: number }[]; over: { t: number; v: number; lat: number; lng: number }[];
+  km: number; moving_s: number; stopped_s: number; vmax: number }
+export interface TrailData { traces: Trail[]; limit: number; max: number }
+export interface TrailStatus { days_back: number; halted_until: string | null; halt_error: string | null; rows: { district_id: number; district: string; on: boolean;
+  from: string | null; to: string | null; ok: number; empty: number; error: number; bytes: number;
+  load: { at: string; units: number; asked: number; errors: number; seconds: number; requests: number; messages: number; error: string | null } | null }[] }
 export interface PositionsEvent { district_id: number; items: (LivePosition & { vehicle_id: number })[] }
 
 // --- ТЕХ СВОДКА importi (GPS PR-D) ---

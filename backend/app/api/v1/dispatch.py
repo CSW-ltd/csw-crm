@@ -10,7 +10,7 @@ from app.api.deps import DB, require_perm
 from app.core.errors import invalid
 from app.gps import tokens
 from app.models import User
-from app.services.gps import archive_view, connections, cov_settings, importer, zones_gone
+from app.services.gps import archive_view, connections, cov_settings, importer, trails, zones_gone
 
 router = APIRouter(prefix="/dispatch", tags=["dispatch"])
 Import = Depends(require_perm("dispatch.import"))
@@ -144,6 +144,21 @@ async def archive_retry(user: User = Connect, db: AsyncSession = DB) -> dict:
 async def archive_zone_changes(district_id: int | None = None, user: User = Connect, db: AsyncSession = DB) -> list[dict]:
     """Geozonalar tarixi: qo'shilgan, o'zgargan, yo'qolgan (oxirgi 200 ta)."""
     return await archive_view.zone_changes(db, district_id)
+
+
+# --- Treklar (G2): to'liq kunlik iz yig'iladigan tumanlar ---
+class TrailsIn(BaseModel):
+    districts: list[int] = Field(max_length=300)
+
+
+@router.get("/trails")
+async def trails_status(user: User = Connect, db: AsyncSession = DB) -> dict:
+    return await trails.admin_status(db)
+
+
+@router.put("/trails")
+async def trails_save(body: TrailsIn, user: User = Connect, db: AsyncSession = DB) -> dict:
+    return await trails.admin_save(db, body.districts)
 
 
 @router.post("/sources")

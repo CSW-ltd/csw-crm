@@ -1180,6 +1180,24 @@ class VehicleDayTrack(Base):
     data: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"))
 
 
+class VehicleTrailDay(Base):
+    """Treklar (G2, app/gps/trails.py): to'liq kunlik iz (00:00–24:00, Toshkent), siqish — texnika.pack_track; 13 oy.
+    status: ok | empty (SmartGPS tarixida yo'q) | error. final — kun tugagach to'liq qayta olingan. district_id — o'sha kundagi tuman."""
+    __tablename__ = "vehicle_trail_days"
+    __table_args__ = (Index("ix_vehicle_trail_days_district_day", "district_id", "day"),)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True, index=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"))
+    status: Mapped[str] = mapped_column(String(10))
+    n: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_ts: Mapped[int | None] = mapped_column(Integer)
+    data: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"))
+    final: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    tries: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    error: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class VehicleIdle(Base):
     """Mashinaning oxirgi harakat kuni (turib qolgan kunlar, PR-F). GPS tarixidan bir marta topiladi (checked), keyin har kuni
     yuritiladi. manual_date — GPS tarixi bo'lmasa GPS xodimi qo'lda kiritgan to'xtagan sana (ustun)."""

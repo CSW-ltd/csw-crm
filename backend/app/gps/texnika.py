@@ -285,13 +285,19 @@ def trips_of(segs: list, t0: int | None = None) -> list[list[int]]:
     return trips
 
 
-def pack_track(msgs, t0: int, t1: int) -> tuple[int, bytes]:
-    """Smena izi: (nuqtalar soni, siqilgan farqlar). Turgan joyidagi takror nuqtalar (≤3 km/soat, 15 m ichida) tashlanadi."""
+def pack_track(msgs, t0: int, t1: int, beat: int | None = None) -> tuple[int, bytes]:
+    """Smena izi: (nuqtalar soni, siqilgan farqlar). Turgan joyidagi takror nuqtalar (≤3 km/soat, 15 m ichida) tashlanadi;
+    beat — turgan bo'lsa ham shuncha soniyada bitta nuqta qoladi (Treklar: signal uzilishini turishdan ajratish uchun)."""
     pts, last = [], None
     inside = [m for m in msgs if t0 <= m[0] <= t1]
+    row = lambda m: (int(m[0]), round(m[2] * 1e5), round(m[1] * 1e5), round(m[3]))  # noqa: E731
     for i, m in enumerate(inside):
-        if last is None or i == len(inside) - 1 or m[3] > STOP_KMH or hav(last, m) > 15:
-            pts.append((int(m[0]), round(m[2] * 1e5), round(m[1] * 1e5), round(m[3])))
+        prev = inside[i - 1] if i else None
+        if last is None or i == len(inside) - 1 or m[3] > STOP_KMH or hav(last, m) > 15 or (beat and (
+                m[0] - last[0] >= beat or prev[3] > STOP_KMH)):  # beat: to'xtash boshi va oxiri aniq qolsin
+            if beat and prev is not None and prev is not last and m[3] > STOP_KMH:
+                pts.append(row(prev))
+            pts.append(row(m))
             last = m
     prev, rows = (0, 0, 0), []
     for t, la, lo, v in pts:

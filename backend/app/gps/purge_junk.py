@@ -7,8 +7,8 @@ keyin ularni faolsizlantirgan. Ular ro'yxatlarda ko'rinadi va boshqa tumanlar ra
 
 O'chiriladi: faolsiz, `origin=gps`, firmasiz mashina, agar unga hech qaysi jadval bog'lanmagan bo'lsa (grafik, texnika, qamrov,
 tashrif, yo'l varaqasi, nosozlik, ko'chirish, pasport, fayl, haydovchi, ogohlantirish, arxiv ...). Mashina bilan birga faqat
-`vehicle_events`, faol bo'lmagan `vehicle_links` (has_gps=False) va jonli kuzatuv qoldig'i (`vehicle_positions`, `vehicle_tracks`)
-o'chadi. Bog'lanish jadvallari metadata'dan olinadi — yangi jadval qo'shilsa avtomatik «tarix» hisoblanadi."""
+`vehicle_events`, faol bo'lmagan `vehicle_links` (has_gps=False) va jonli kuzatuv qoldig'i (`vehicle_positions`, `vehicle_tracks`,
+`vehicle_trail_days`) o'chadi. Bog'lanish jadvallari metadata'dan olinadi — yangi jadval qo'shilsa avtomatik «tarix» hisoblanadi."""
 import argparse
 import asyncio
 from collections import Counter
@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.base import Base
 from app.models import District, Vehicle, VehicleLink
 
-FREE = ("vehicle_events", "vehicle_links", "vehicle_positions", "vehicle_tracks")  # mashina bilan birga o'chadi
+FREE = ("vehicle_events", "vehicle_links", "vehicle_positions", "vehicle_tracks", "vehicle_trail_days")  # mashina bilan birga o'chadi
 
 
 def _refs():

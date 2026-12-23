@@ -17,7 +17,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
-from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, crm_zones, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, transfers, zone_pick,
+from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, crm_zones, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, trails, transfers, zone_pick,
                               recalc, repairs, vehicles_view, visits_view, waybills, yearly)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -830,3 +830,27 @@ async def firm_delete(firm_id: int, user: User = Gps, db: AsyncSession = DB) -> 
 async def vehicle_track(vehicle_id: int, day: date | None = None, user: User = Live, db: AsyncSession = DB) -> dict:
     """Mashinaning bir kunlik izi (Toshkent kuni): [lat, lng, tezlik, vaqt]."""
     return await live_view.track(db, user, vehicle_id, day)
+
+
+# --- Treklar (G2, 2026-12-23): to'liq kunlik iz, to'xtashlar, qatnovlar — faqat bazadan ---
+TRAIL_T = dict(pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d$")
+
+
+@router.get("/trails/vehicles")
+async def trail_vehicles(district_id: int | None = None, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await trails.vehicles(db, user, district_id)
+
+
+@router.get("/trails")
+async def trail_list(vehicles: str = Query(..., pattern=r"^\d{1,9}(,\d{1,9}){0,9}$"), t_from: str = Query(..., **TRAIL_T), t_to: str = Query(..., **TRAIL_T), user: User = Gps,
+                     db: AsyncSession = DB) -> dict:
+    """Izlar: ko'pi bilan 10 mashina-kun. Vaqt — Toshkent, «2026-12-23T08:00»."""
+    return await trails.view(db, user, [int(x) for x in vehicles.split(",")], t_from, t_to)
+
+
+@router.get("/trails/export")
+async def trail_export(vehicles: str = Query(..., pattern=r"^\d{1,9}(,\d{1,9}){0,9}$"), t_from: str = Query(..., **TRAIL_T), t_to: str = Query(..., **TRAIL_T), user: User = Gps,
+                       db: AsyncSession = DB) -> Response:
+    data = await trails.export(db, user, [int(x) for x in vehicles.split(",")], t_from, t_to)
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="treklar-{t_from[:10]}.xlsx"'})
