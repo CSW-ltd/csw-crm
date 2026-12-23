@@ -950,6 +950,23 @@ class GeozoneFolderItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class GeozoneRule(Base):
+    """Geozona huquqi (G1b-2, services/gps/zone_rules.py): papka YOKI geozona × xodim (NULL — barcha dispetcherlar) × amal.
+    action: view | create | edit | delete | auto (tasdiqsiz); scope: both | self | inside (geozonada — self).
+    rule_key — «f12:all:view» / «g7:5:edit»: NULL ustunlarda ham yagonalik uchun."""
+    __tablename__ = "geozone_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rule_key: Mapped[str] = mapped_column(String(60), unique=True)
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("geozone_folders.id", ondelete="CASCADE"), index=True)
+    geozone_id: Mapped[int | None] = mapped_column(ForeignKey("geozones.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    action: Mapped[str] = mapped_column(String(10))
+    allow: Mapped[bool] = mapped_column(Boolean)
+    scope: Mapped[str] = mapped_column(String(10), default="both", server_default="both")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class GpsObject(Base):
     """МСП yoki konteyner (PR-E1): tumanning SmartGPS'dagi МСП / konteyner hisobot shablonidagi geozona. Worker kunlik
     sinxronda yozadi; group_name — SmartGPS geozona guruhi (yoki shablon jadvali nomi); mahalla_id — markazi qaysi mahalla

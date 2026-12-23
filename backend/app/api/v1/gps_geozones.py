@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import DB, require_roles
 from app.models import User
 from app.models.enums import Role
-from app.services.gps import zone_tree
+from app.services.gps import zone_rules, zone_tree
 
 router = APIRouter(prefix="/gps/geozones", tags=["gps"])
 Gps = Depends(require_roles(Role.gps, Role.admin))
@@ -117,6 +117,31 @@ async def placement(district_id: int, user: User = Gps, db: AsyncSession = DB) -
 @router.post("/placement")
 async def place(body: PlaceIn, user: User = Gps, db: AsyncSession = DB) -> dict:
     return await zone_tree.place(db, user, [(i.zone_id, i.folder_id) for i in body.items])
+
+
+class RuleItem(BaseModel):
+    action: str = Field(max_length=10)
+    allow: bool | None = None
+    scope: str = Field(default="both", max_length=10)
+
+
+class RulesIn(BaseModel):
+    folder_id: int | None = None
+    geozone_id: int | None = None
+    user_id: int | None = None
+    items: list[RuleItem] = Field(max_length=5)
+
+
+@router.get("/rules")
+async def rules(folder_id: int | None = None, geozone_id: int | None = None, user_id: int | None = None, user: User = Gps,
+                db: AsyncSession = DB) -> dict:
+    """G1b-2: papka yoki geozona huquqlari (faqat GPS rol rahbari / admin); user_id bo'sh — barcha dispetcherlar."""
+    return await zone_rules.get(db, user, folder_id, geozone_id, user_id)
+
+
+@router.put("/rules")
+async def put_rules(body: RulesIn, user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await zone_rules.put(db, user, body.folder_id, body.geozone_id, body.user_id, [(i.action, i.allow, i.scope) for i in body.items])
 
 
 @router.get("/{geozone_id}")

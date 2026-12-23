@@ -884,9 +884,14 @@ export type GzLevel = "republic" | "region" | "district" | "group";
 export type GzLayer = "boundary" | "stick" | "msp" | "kon" | "contract" | "poligon" | "other";
 /** kind: sgroup — SmartGPS guruhi (tarkibi sinxrondan), mahalla — mahalla avto papkasi (chegara — chizma, tayoqchalar — avto) */
 export interface GzNode { id: number; parent_id: number | null; name: string; level: GzLevel; auto: boolean; district_id: number | null;
-  kind: GzLevel | "sgroup" | "mahalla"; own: number; total: number; gone: number; can_add: boolean; can_edit: boolean; can_move: boolean;
+  kind: GzLevel | "sgroup" | "mahalla"; own: number; total: number; gone: number; can_add: boolean; can_edit: boolean; can_delete: boolean; can_move: boolean; rules: number;
   can_items: boolean; can_shape: boolean; geozone_id: number | null; shape_kind: "polygon" | "line" | "circle" | null; ungrouped?: number }
-export interface GzTree { nodes: GzNode[]; note_min: number; zones: number }
+export interface GzTree { nodes: GzNode[]; note_min: number; zones: number; can_rules: boolean }
+export type GzAction = "view" | "create" | "edit" | "delete" | "auto";
+export type GzRuleScope = "both" | "self" | "inside";
+export interface GzRules { kind: "folder" | "zone"; id: number; name: string; staff: { id: number; name: string }[];
+  rules: { user_id: number | null; user: string | null; action: GzAction; allow: boolean; scope: GzRuleScope }[];
+  effective: Record<GzAction, { allow: boolean; source: "own" | "folder" | null; from: string | null; personal: boolean }> }
 /** coords — [lng, lat]: poligon / chiziq — nuqtalar ro'yxati, doira — markaz */
 export interface GzShape { id: number; name: string | null; kind: "polygon" | "line" | "circle"; coords: number[][] | number[];
   radius: number | null; width: number | null; color: string | null; layer: GzLayer; gone: boolean; district_id: number | null;
@@ -897,6 +902,7 @@ export interface GzZoneCard { id: number; name: string | null; kind: GzShape["ki
   gone_at: string | null; ext_id: number; district_id: number; district: string | null; layer: GzLayer; area_m2: number | null;
   perimeter_m: number | null; radius_m: number | null; width_m: number | null; folders: GzFolderPath[]; mahallas: { name: string; role: string }[];
   customer: { id: number; name: string; linked: boolean } | null; versions: { from: string; to: string | null; reason: string; name: string | null }[];
+  rules: number; rights: Record<GzAction, boolean>;
   updated_at: string | null; coords: number[][] | number[]; node: { id: number; name: string; path: string[] } | null }
 export interface GzHit { id: number; name: string | null; kind: GzShape["kind"]; district_id: number; folders: GzFolderPath[] }
 export interface GzPlaceItem { zone_id: number; name: string | null; kind: GzShape["kind"]; layer: GzLayer; folder_id: number; path: string[] }
