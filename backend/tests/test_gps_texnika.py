@@ -138,7 +138,7 @@ async def test_worker_report_and_api(world, client_factory, sessionmaker):
     assert (await gps.put(f"/api/v1/gps/texnika/idle/{world['vehicles']['vb']}", json={"stopped": None})).status_code == 404
     await gps.put(f"/api/v1/gps/texnika/idle/{v2}", json={"stopped": "2026-03-01"})
     rows = {x["plate"]: x for x in (await gps.get("/api/v1/gps/texnika", params={"day": TUE.isoformat()})).json()["rows"]}
-    assert rows["60 102 AB"]["idle"]["days"] == 1  # dushanba yurgan — qo'lda kiritilgan eskiroq sanadan ustun
+    assert rows["60 102 AB"]["idle"]["days"] == 10  # T1: qo'lda kiritilgan sana shu kungacha yozilgan yurishdan ustun
 
     x = await gps.get("/api/v1/gps/texnika/export", params={"day": TUE.isoformat()})
     assert x.status_code == 200 and x.headers["content-disposition"].endswith('texnika-2026-03.xlsx"')

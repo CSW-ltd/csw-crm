@@ -25,13 +25,14 @@ from app.gps import alerts, feeds, objects, tokens
 from app.gps.client import GpsError, WialonClient
 from app.models import GpsSource, Vehicle, VehicleDay, VehicleDayTrack, VehicleIdle
 from app.services import schedule
-from app.services.gps import cov_settings, yearly
+from app.services.gps import cov_settings, transfers, yearly
 
 log = logging.getLogger("gps_worker.texnika")
 TZ = timezone(timedelta(hours=5))
 MOVE_KMH = 5   # shundan tez — harakatda
 STOP_KMH = 3   # shundan sekin — to'xtab turibdi
-IDLE_MAX_DAYS = 1200
+IDLE_MAX_DAYS = 1200  # oxirgi xabardan orqaga qarab
+MAX_KMH = 200  # undan tez «yurish» — GPS sakrashi
 
 
 # ---------------------------------------------------------------- hisobot jadvallarini o'qish (agentdagidek)
@@ -409,25 +410,37 @@ def timeline(msgs, t0: int, t1: int, gap: int = 600) -> list[list]:
     return [x for x in out if x[1] - x[0] >= 60 or x[2] == "mv"]
 
 
+def _real(a, b) -> bool:
+    """Ikki nuqta orasi haqiqiy yurish: tezlik bor va GPS «sakrashi» emas."""
+    return (a[3] > STOP_KMH or b[3] > STOP_KMH) and hav(a, b) <= MAX_KMH / 3.6 * max(b[0] - a[0], 1)
+
+
+def track_km(msgs, t0: int, t1: int) -> float:
+    """SmartGPS hisobotida masofa bo'lmaganda — smena izidan (km)."""
+    ms = [m for m in msgs if t0 <= m[0] <= t1]
+    return round(sum(hav(a, b) for a, b in zip(ms, ms[1:]) if _real(a, b)) / 1000, 2)
+
+
 def moved_days(msgs, min_km: float) -> list[date]:
     per: dict[date, float] = {}
     for a, b in zip(msgs, msgs[1:]):
-        if a[3] > STOP_KMH or b[3] > STOP_KMH:
+        if _real(a, b):
             k = datetime.fromtimestamp(a[0], TZ).date()
             per[k] = per.get(k, 0) + hav(a, b)
     return [d for d, v in per.items() if v > min_km * 1000]
 
 
-async def last_move_date(c: WialonClient, uid: int, before_ts: int, min_km: float) -> date | None:
-    """Oxirgi marta (kunda min_km dan ko'p) yurgan kun — GPS tarixidan 30 kunlik bo'laklar bilan orqaga qarab."""
+async def last_move_date(c: WialonClient, uid: int, before_ts: int, min_km: float) -> tuple[date | None, date | None]:
+    """(oxirgi marta — kunda min_km dan ko'p — yurgan kun, tarixdagi eng eski xabar kuni) — GPS tarixidan 30 kunlik bo'laklar bilan
+    orqaga qarab. Yurgani topilmasa ikkinchisi — «kamida shu kundan beri turibdi»."""
     try:
         it = (await c.call("core/search_item", {"id": uid, "flags": 0x00000401})).get("item") or {}
         last_msg = (it.get("lmsg") or {}).get("t") or (it.get("pos") or {}).get("t")
     except GpsError:
         last_msg = None
     t_hi = min(before_ts, int(last_msg)) + 1 if last_msg else before_ts
-    stop = before_ts - IDLE_MAX_DAYS * 86400
-    empty = 0
+    stop = t_hi - IDLE_MAX_DAYS * 86400  # oxirgi xabari juda eski bo'lsa ham tarixi qidiriladi
+    empty, oldest = 0, None
     while t_hi > stop:
         t_lo = t_hi - 30 * 86400
         ms = await c.messages(uid, t_lo, t_hi)
@@ -438,11 +451,12 @@ async def last_move_date(c: WialonClient, uid: int, before_ts: int, min_km: floa
             t_hi = t_lo
             continue
         empty = 0
+        oldest = datetime.fromtimestamp(ms[0][0], TZ).date()
         days = moved_days(ms, min_km)
         if days:
-            return max(days)
+            return max(days), oldest
         t_hi = t_lo
-    return None
+    return None, oldest
 
 
 # ---------------------------------------------------------------- worker aylanishi
@@ -490,6 +504,7 @@ class Runner:
         self.traced: set[tuple[int, date, bool]] = set()  # izi to'ldirilgan (yoki urinib ko'rilgan) o'tgan kunlar
         self.trace_errors = 0  # oxirgi trace_day'da SmartGPS javob bermagan mashinalar
         self.retry: dict[tuple[int, date, bool], tuple[int, datetime]] = {}  # xato kun: (urinishlar, keyingi urinish vaqti)
+        self.refit: set[tuple[int, date]] = set()  # T1: masofasi qayta tekshirilgan o'tgan kunlar
         self.tried: set[tuple[int, date]] = set()  # G2: avtomatik to'ldirishda olingan o'tgan kunlar
 
     async def run_day(self, db: AsyncSession, district_id: int, day: date, now: datetime | None = None) -> dict:
@@ -499,13 +514,12 @@ class Runner:
         min_km = float(st["tex_min_km"])
         fh, fm = cov_settings.hm(st["final_at"])
         final = now_ts >= day_start(day + timedelta(days=1)) + fh * 3600 + fm * 60
-        vehicles = list((await db.execute(select(Vehicle).where(Vehicle.district_id == district_id, Vehicle.is_active)
-                                          .order_by(Vehicle.plate))).scalars())
+        vehicles = await transfers.members(db, district_id, day, active_only=True)  # ko'chirilgani — ko'chirilgan kunigacha eski tumanda
         sched = {r.vehicle_id: r for r in await schedule.owner_rows(db, district_id, day)}  # hasharga berilgani ham
         links = await feeds.links(db, district_id, [v.id for v in vehicles])  # o'z ulanishi, bo'lmasa obyektni ko'radigan boshqasi
         own = await feeds.own_source(db, district_id)  # hisobot shablonlari nomlari — tumanning o'z ulanishidan
         old = {r.vehicle_id: r for r in (await db.execute(select(VehicleDay).where(
-            VehicleDay.district_id == district_id, VehicleDay.day == day))).scalars()}
+            VehicleDay.vehicle_id.in_([v.id for v in vehicles] or [-1]), VehicleDay.day == day))).scalars()}
         idle = {r.vehicle_id: r for r in (await db.execute(select(VehicleIdle).where(
             VehicleIdle.vehicle_id.in_([v.id for v in vehicles] or [-1])))).scalars()}
         tpl_cache: dict[int, tuple] = {}
@@ -514,6 +528,7 @@ class Runner:
         stats = {"vehicles": 0, "went": 0, "errors": 0}
         for v in vehicles:
             row = old.get(v.id) or VehicleDay(district_id=district_id, day=day, vehicle_id=v.id)
+            row.district_id = district_id  # ko'chirish kuni ertalab eski tumanda yozilgan qator — endi shu tumanda
             row.computed_at, row.final, row.error = now, final, None
             link = links.get(v.id)
             vals: dict = {}
@@ -545,7 +560,9 @@ class Runner:
                         await trace.apply(db, v.id, day, msgs, sh[0], sh[1], sched[v.id].mahalla_ids if v.id in sched else [], vals)
                         segs = timeline(msgs, sh[0], sh[1], int(st["gap_s"]))
                     km = vals.get("probeg")
-                    row.went = bool(sh) and (km is None or km >= min_km)
+                    if sh and km is None:  # hisobotda masofa yo'q — bitta GPS sakrashi «yurgan kun» bo'lib qolmasin
+                        km = vals["izkm"] = track_km(msgs, sh[0], sh[1])
+                    row.went = bool(sh) and km >= min_km
                     if not row.went:
                         await self._idle(db, c, uid, v.id, idle, day, now_ts, min_km)
                 except GpsError as e:
@@ -611,11 +628,44 @@ class Runner:
         rec = idle.get(vehicle_id)
         if rec is not None and rec.checked:
             return
-        found = await last_move_date(c, uid, min(now_ts, day_start(day)), min_km)
+        found, oldest = await last_move_date(c, uid, min(now_ts, day_start(day)), min_km)
         if rec is None:
             rec = idle[vehicle_id] = VehicleIdle(vehicle_id=vehicle_id)
             db.add(rec)
-        rec.last_move, rec.checked, rec.updated_at = found, True, utcnow()
+        rec.last_move, rec.min_since, rec.checked, rec.updated_at = found, None if found else oldest, True, utcnow()
+
+    async def refit_day(self, db: AsyncSession, district_id: int, day: date) -> int:
+        """T1: SmartGPS hisobotida masofasi bo'lmagan «yurgan» kunlar — masofa GPS izidan (`izkm`); min km'dan kam bo'lsa «yurmagan»ga
+        o'tadi va oxirgi harakat sanasi tarixdan qayta qidiriladi. Tarixi yo'q kun o'zgarmaydi (`izkm: null`). Qaytaradi: tuzatilganlar."""
+        min_km = float((await cov_settings.get(db))["tex_min_km"])
+        rows = list((await db.execute(select(VehicleDay).where(VehicleDay.district_id == district_id, VehicleDay.day == day, *NO_KM))).scalars())
+        links = await feeds.links(db, district_id, [r.vehicle_id for r in rows])
+        fixed = []
+        for r in rows:
+            km = None
+            if r.vehicle_id in links and r.shift_start and r.shift_end:
+                src, uid = links[r.vehicle_id]
+                t0, t1 = (int(x.replace(tzinfo=timezone.utc).timestamp()) for x in (r.shift_start, r.shift_end))
+                try:
+                    msgs = await (await self.poller._client(db, src)).messages(uid, t0, t1)
+                except GpsError as e:  # keyingi ishga tushishda qayta uriniladi
+                    await self.poller._drop(src.id)
+                    log.warning("masofa %s %s mashina %s: %s", district_id, day, r.vehicle_id, e)
+                    continue
+                km = track_km(msgs, t0, t1) if msgs else None
+            r.report = json.dumps(json.loads(r.report or "{}") | {"izkm": km}, separators=(",", ":"))
+            if km is not None and km < min_km:
+                r.went = False
+                fixed.append(r.vehicle_id)
+        for rec in (await db.execute(select(VehicleIdle).where(VehicleIdle.vehicle_id.in_(fixed or [-1])))).scalars():
+            rec.checked = False
+            if rec.last_move == day:
+                rec.last_move = None
+        await db.flush()
+        if fixed:
+            await yearly.refresh(db, fixed, day)
+        await db.commit()
+        return len(fixed)
 
 
 def due_hour(loc: datetime, window: str) -> int | None:
@@ -635,6 +685,17 @@ async def _stale_day(sessionmaker: async_sessionmaker, district_id: int, today: 
             VehicleDay.district_id == district_id, VehicleDay.day >= today.replace(day=1), VehicleDay.day < today,
             VehicleDay.went.is_(True), VehicleDay.has_gps.is_(True)).order_by(VehicleDay.day))).all()
     return next((d for d, rep in rows if '"tezlik_oraliq"' not in (rep or "")), None)
+
+
+# T1: masofasiz «yurgan» deb yozilgan kunlar (SmartGPS hisobotida km bo'lmagan)
+NO_KM = (VehicleDay.went.is_(True), VehicleDay.has_gps.is_(True), VehicleDay.report.not_like('%"probeg"%'), VehicleDay.report.not_like('%"izkm"%'))
+
+
+async def _no_km_day(sessionmaker: async_sessionmaker, district_id: int, today: date, tried: set) -> date | None:
+    """Masofasi tekshirilmagan eng yangi o'tgan kun (davr chegarasisiz) — bir aylanishda bittadan."""
+    async with sessionmaker() as db:
+        return (await db.execute(select(func.max(VehicleDay.day)).where(
+            VehicleDay.district_id == district_id, VehicleDay.day < today, VehicleDay.day.not_in([d for did, d in tried if did == district_id]), *NO_KM))).scalar()
 
 
 # Izi hali yozilmagan ishlagan kun (3-bosqichdan oldin hisoblangan)
@@ -723,6 +784,14 @@ async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime |
         if not jobs and (miss := await _missing_day(sessionmaker, did, today, runner.tried)) is not None:
             runner.tried.add((did, miss))  # mashinasi yo'q / xato kun qayta-qayta olinmasin
             jobs.append((miss, -1))
+        if not jobs and (nokm := await _no_km_day(sessionmaker, did, today, runner.refit)) is not None:
+            runner.refit.add((did, nokm))
+            async with sessionmaker() as db:
+                try:
+                    log.info("masofa: tuman %s, %s — %s mashina «yurmagan»ga o'tdi", did, nokm, await runner.refit_day(db, did, nokm))
+                except Exception as e:  # noqa: BLE001
+                    log.warning("masofa %s %s: %s", did, nokm, e)
+                    await db.rollback()
         if not jobs and (old := await _untraced_day(sessionmaker, did, today, runner.traced | {
                 k for k, (_, at) in runner.retry.items() if at > now})) is not None:
             old, pol = old

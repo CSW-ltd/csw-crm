@@ -9,11 +9,11 @@
 from datetime import date
 
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid, not_found
-from app.models import (District, DriverEvent, DriverProfile, User, Vehicle, VehicleDayOff, VehicleEvent, VehicleRepair, VehicleTransfer,
+from app.models import (District, DriverEvent, DriverProfile, User, Vehicle, VehicleDay, VehicleDayOff, VehicleEvent, VehicleRepair, VehicleTransfer,
                         WorkSchedule, WorkScheduleMahalla, WorkScheduleObject)
 from app.models.enums import Role, SituationLevel
 from app.services import access, notifications, situation
@@ -28,6 +28,28 @@ class TransferIn(BaseModel):
 
 def can(user: User) -> bool:
     return user.role == Role.admin or (user.role == Role.gps and access.is_head(user))
+
+
+async def district_on(db: AsyncSession, vehicles: list[Vehicle], day: date) -> dict[int, int]:
+    """Mashina shu kuni qaysi tumanda bo'lgan: undan keyingi birinchi ko'chirishning eski tumani, bo'lmasa — hozirgisi."""
+    out = {v.id: v.district_id for v in vehicles}
+    for vid, src in (await db.execute(select(VehicleTransfer.vehicle_id, VehicleTransfer.from_district_id).where(
+            VehicleTransfer.vehicle_id.in_(list(out) or [-1]), VehicleTransfer.day > day)
+            .order_by(VehicleTransfer.day.desc(), VehicleTransfer.id.desc()))).all():
+        out[vid] = src
+    return out
+
+
+async def members(db: AsyncSession, district_id: int, day: date, *, active_only: bool = False) -> list[Vehicle]:
+    """Tumanning shu kungi mashinalari (ko'chirilgani — ko'chirilgan kunigacha eski tumanda). Hozir faolsizi — faqat hisoblangan kuni bilan."""
+    left = select(VehicleTransfer.vehicle_id).where(VehicleTransfer.from_district_id == district_id, VehicleTransfer.day > day)
+    had = select(VehicleDay.vehicle_id).where(VehicleDay.district_id == district_id, VehicleDay.day == day)
+    q = select(Vehicle).where(or_(Vehicle.is_active.is_(True) & or_(Vehicle.district_id == district_id, Vehicle.id.in_(left)), Vehicle.id.in_(had)))
+    if active_only:
+        q = q.where(Vehicle.is_active.is_(True))
+    vs = list((await db.execute(q.order_by(Vehicle.plate))).scalars())
+    where = await district_on(db, vs, day)
+    return [v for v in vs if where[v.id] == district_id]
 
 
 async def apply(db: AsyncSession, v: Vehicle, to_district: int, day: date, *, origin: str, reason: str, actor: User | None) -> VehicleTransfer:

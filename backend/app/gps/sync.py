@@ -214,13 +214,19 @@ async def sync_source(db: AsyncSession, src: GpsSource, *, transport=None) -> Gp
                     obj_stats[f"{kind}_{k}"] = v
         stats = {"resources": len(resources), "zones": len(zones), **{f"zones_{k}": v for k, v in zn.items()},
                  "groups": len(groups), **{f"groups_{k}": v for k, v in gn.items()},
-                 **{k: v for k, v in fl.items() if k != "plate_conflicts"}, "unit_group_found": group_found, **mst, **obj_stats,
+                 **{k: v for k, v in fl.items() if k not in ("plate_conflicts", "shared_plates", "left_manual")}, "unit_group_found": group_found, **mst, **obj_stats,
                  **({"templates_missing": missing} if missing else {})}
         log.ok = True
         warn = [] if group_found else [f"Mashinalar guruhi «{src.unit_group}» SmartGPS'da topilmadi — akkauntning barcha obyektlari olindi"]
         if fl.get("plate_conflicts"):
             warn.append(f"Raqami boshqa mashinada band (boshqa tumanda, faol yoki admin o'chirgan): {len(fl['plate_conflicts'])} ta "
                         f"({', '.join(fl['plate_conflicts'][:5])})")
+        if fl.get("shared_plates"):
+            warn.append(f"Ikki tuman akkauntida ko'rinadi, CRM'da eski tumanida qoldi — SmartGPS'da eski akkaunt ruxsatini oling: "
+                        f"{len(fl['shared_plates'])} ta ({', '.join(fl['shared_plates'][:5])})")
+        if fl.get("left_manual"):
+            warn.append(f"SmartGPS'da bu akkauntdan chiqqan, boshqa ulanishda ham yo'q (qo'lda qo'shilgan mashina): {len(fl['left_manual'])} ta "
+                        f"({', '.join(fl['left_manual'][:5])})")
         if limited:
             warn.append("Zaxira token boshqa akkauntniki — mashinalar faqat yangilandi (yangisi qo'shilmadi, hech biri faolsizlanmadi)")
         if fl.get("vehicles_moved"):

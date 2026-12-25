@@ -716,8 +716,15 @@ export interface BookObjects { district_id: number; kind: "msp" | "kon"; from: s
   total: { plan: number; done: number; other: number; missed: number; extra: number; pct: number | null } }
 /** W2b: tuman kitobi › Texnika — mashina × kun. */
 export type BookTexCell = { s: "go"; km: number } | { s: "idle"; days: number | null } | { s: "nogps" } | null;
+/** T1: yurmagan mashina joyi (oxirgi GPS nuqtasi), signali va firmasi (firm — faqat GPS rahbari / admin javobida). */
+export interface IdlePlace { lat: number | null; lng: number | null; at: string | null; no_signal: number | null; mahalla: string | null;
+  district: string | null; away: boolean; note: string | null; firm?: string | null }
+export interface IdleInfo { since: string | null; days: number | null; unknown: boolean; manual: boolean }
+export interface IdleRow extends IdleInfo { vehicle_id: number; plate: string; model: string | null; district_id: number; district: string | null; no_gps: boolean; place: IdlePlace }
+export interface IdleList { day: string; inactive_days: number; rows: IdleRow[]; options: { id: number; plate: string; district: string | null }[] }
 export interface BookTex { district_id: number; from: string; to: string; fleet: number; days: { date: string; wd: string }[];
-  rows: { vehicle_id: number; plate: string; model: string | null; values: Record<string, number | null>; cells: BookTexCell[] }[];
+  rows: { vehicle_id: number; plate: string; model: string | null; values: Record<string, number | null>; cells: BookTexCell[];
+    moved?: { to: string | null; day: string | null } | null; idle?: IdleInfo | null; place?: IdlePlace | null }[];
   kpi: Record<string, number | null>; day_total: { km: number; went: number; computed: boolean; final: boolean }[] }
 export interface TexPerson { name: string | null; phone: string | null }
 export interface TexKpiVeh { vehicle_id: number; plate: string; model: string | null }
@@ -843,7 +850,7 @@ export interface TexValues { boshi?: number | null; oxiri?: number | null; umumi
 export interface TexRow { vehicle_id: number; plate: string; model: string | null; computed: boolean; went: boolean; has_gps: boolean | null;
   error: string | null; driver: string | null; mahallas: string[]; service: Service | null; task?: string | null;
   shift: { start: string | null; end: string | null; open: boolean } | null; v: TexValues; trip: { time: number; km: number; fuel: number } | null;
-  idle: { since: string | null; days: number | null; unknown: boolean; manual: boolean } | null;
+  idle: IdleInfo | null; place?: IdlePlace | null;
   /** G2: grafikda holati yo'q, lekin yurgan (unplanned — qizil «!»); nosoz / «Chiqmaydi» bo'lib yurgan — to'q sariq */
   repair?: boolean; flag?: "unplanned" | "repair_went" | "off_went" | null; /** hashar: shu kuni qaysi tumanga berilgan */ hashar?: string | null }
 export interface TexReport { day: string; district_id: number; rows: TexRow[]; final: boolean; computed_at: string | null;

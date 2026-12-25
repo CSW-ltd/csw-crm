@@ -2,7 +2,7 @@ import { api } from "./client";
 import { clearTokens, saveTokens, type Tokens } from "@/lib/session";
 import { closeSocket } from "@/lib/socket";
 import type { GzAction, GzRules, GzRuleScope, GzChange, GzChanges, GzDraft, OwnKind, OwnReportData, ReportOptions, SmartReport, SmartReportFull, TrailData, TrailStatus, TrailVehicle, GzType, GzWrites, GzHit, GzPlacement, GzShape, GzTree, GzZoneCard, AutoMatch, PickZones, CrmZones, HasharItem, HasharList, HasharOptions, ArchiveStatus, ZoneChange, FleetYearData, FirmList, PassportBody, VehicleFileKind, VehiclePassport, TexDetail, TexTrack, Driver, DriverBody, DriverDetail, DriverFileKind, DriverOptions, AlertReport, AlertReportItem, CtrRegistry, OkedSuggest, CtrCard, CtrEnteredDrill, CtrFunnel, CtrKind, CtrSum, CtrTypeList, CtrTypes, BusinessTypeIn, BusinessTypesData, AgMfy, TexKpi, TexPoligon, BookGroups, BookMatrix, BookObjects, BookTex, BookTexDay, ContractStatus, CustomerKind, CustomerPhoto, Site, SiteCandidate, SiteDetail,  ContractListQuery,  DidoxAccountItem, DidoxList, TplBlock, TplList, TplVersion, StatUncovered, RegBatch, RegDistrict, RegMapping, RegPreview, GpsToday, HeadJournal, ClosedMap, HeadFunction, GpsAlertItem, GpsCompare, StatCovSub, StatDrill, StatOverview, StatPeriod3, StatTopic, StatTopicData, GpsAlertList, GpsScope, LiveData, MahallaGroup, TexReport, CoverageData, CoverageMahalla, CoverageSettings, ObjectsStatusData, SvodkaPreview, MapLayers, VehicleTrackDay, ContractCheck, ContractDraft, ContractItem, StirLookup, Geofence, LocationQueue, LocationInfo, NotificationItem, ExistingImportResult, FixDistrictsResult, HeadCleanup, TariffOverview, InvoiceItem, PaymentImportResult, GpsImportReport, GpsImportSummary, GpsSlot, GpsSourcesOverview, GpsSyncLogRow, MonthForm, MonthFormCustomer, ProviderReq, CompanyCompare, CompanyRow, GreenItem, PaymentItem, Access, AdminUser, Appeal, OrderFormBrief, OrderPaper, ScheduleDay, ScheduleRow, Service, VehicleOption, RequestDetail, RequestItem, RequestSource, Stats, WasteType, AdminVehicle, DistrictRadius, CompleteResult, Coords, ContractType, CustomerDetail, CustomerListItem, District, DriverTask, FailReason, FileKind,
-  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus , RecalcState, Waybill, WaybillCheck} from "@/types";
+  ImportBatch, ImportResult, LocationStatus, Region, Role, SituationEvent, SituationLevel, User, DayOff, ScheduleWeekDay, WeekKpi, WeekKpiKey, FleetList, FleetStatus, IdleList, RecalcState, Waybill, WaybillCheck} from "@/types";
 
 /** Server sahifalaydigan ro'yxat: ustun bo'yicha tartib */
 export type SortQuery = { sort?: string; desc?: boolean };
@@ -229,6 +229,9 @@ export const gpsApi = {
   },
   setIdle: (vehicle_id: number, stopped: string | null, district_id: number) =>
     api.put(`/gps/texnika/idle/${vehicle_id}`, { stopped }, { params: { district_id } }).then((r) => r.data),
+  // T1: to'xtab qolgan texnika — GPS rol rahbari
+  idleList: (district_id?: number) => api.get<IdleList>("/gps/idle", { params: { district_id } }).then((r) => r.data),
+  idleSave: (vehicle_id: number, stopped: string | null, place: string | null) => api.put(`/gps/idle/${vehicle_id}`, { stopped, place }).then((r) => r.data),
   // ogohlantirishlar (PR-G1)
   alerts: (day: string, district_id: number) => api.get<GpsAlertList>("/gps/alerts", { params: { day, district_id } }).then((r) => r.data),
   ackAlert: (id: number, note: string) => api.post<GpsAlertItem>(`/gps/alerts/${id}/ack`, { note }).then((r) => r.data),

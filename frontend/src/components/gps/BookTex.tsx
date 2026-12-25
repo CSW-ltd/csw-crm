@@ -7,6 +7,7 @@ import { type Drill, DrillNum } from "./TexDetail";
 import { todayIso } from "@/components/PeriodFilter";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
+import { IdleNote, idleDays, isInactive } from "./IdleNote";
 import type { BookGroups, BookTex, BookTexDay, TexReport, TexRow, TexValues } from "@/types";
 
 const MV = "#2e7d32", ST = "#f9a825", IDLE = "#d32f2f";
@@ -57,6 +58,10 @@ const DRILL: Record<string, Pick<Drill, "kind" | "band">> = { km: { kind: "km" }
 
 export function TexJami({ d, onDrill }: { d: BookTex; onDrill?: (x: Drill) => void }) {
   const { t } = useI18n();
+  const here = d.rows.filter((r) => !r.moved), moved = d.rows.filter((r) => r.moved);  // ko'chirilgani — pastda, jamiga davrdagi ishi kiradi
+  const off = here.filter((r) => isInactive(r.idle)), active = here.filter((r) => !isInactive(r.idle));
+  const SPAN = JAMI.length + 3;
+  const block = (label: string, color: string, bg: string, id: string) => <tr id={id}><XTd cs={SPAN} sx={{ color, bgcolor: bg, fontWeight: 800 }}>{label}</XTd></tr>;
   const sum = (key: string) => d.rows.reduce((a, r) => a + (r.values[key] ?? 0), 0);
   const pol = sum("poligon");
   const total: Record<string, number | null> = Object.fromEntries(JAMI.map(([key]) => [key, sum(key)]));
@@ -65,23 +70,30 @@ export function TexJami({ d, onDrill }: { d: BookTex; onDrill?: (x: Drill) => vo
   const num = (key: string, v: number | null | undefined, u: string, vehicle?: Drill["vehicle"]) => <DrillNum n={v} k={key}
     onClick={onDrill && DRILL[key] ? () => onDrill({ ...DRILL[key], vehicle }) : undefined}>{cell(v, u)}</DrillNum>;
   const cell = (v: number | null | undefined, u: string) => (u === "dur" ? hms(v) : u === "cnt" ? int(v) : n1e(v));
+  const row = (r: BookTex["rows"][number], i: number) => <tr key={r.vehicle_id} data-veh={r.plate}>
+    <XTd num>{i + 1}</XTd>
+    <XTd><Typography sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, fontSize: 14 }}>{r.plate}</Typography>
+      {r.model && <Typography variant="caption" color="text.secondary">{r.model}</Typography>}</XTd>
+    {JAMI.map(([key, u]) => <XTd key={key} num sx={(key === "stuck" || key === "sp3") && (r.values[key] ?? 0) > 0 ? { color: IDLE, fontWeight: 700 } : undefined}>
+      {key === "stuck" ? (r.moved ? "" : r.idle ? idleDays(r.idle, t("tex_no_history")) : int(r.values.stuck)) : num(key, r.values[key], u, { id: r.vehicle_id, plate: r.plate })}</XTd>)}
+    <XTd sx={{ fontSize: 13, minWidth: 220 }}>{r.moved ? t("tx_moved_to", { to: r.moved.to ?? "—", d: r.moved.day ? dmy(r.moved.day) : "—" }) : r.idle && <IdleNote idle={r.idle} p={r.place} />}</XTd>
+  </tr>;
   return <Stack spacing={1.5} id="tex-jami">
     <Typography variant="caption" color="text.secondary">{t("tx_jami_hint", { a: dmy(d.from), b: dmy(d.to) })}</Typography>
     <XTable big id="book-tex" maxHeight="70vh">
       <thead><tr>
         <XTh w={36}>№</XTh><XTh w={130}>{t("bk_t_vehicle")}</XTh>
         {JAMI.map(([key]) => <XTh key={key} num w={key.startsWith("sp") || key === "days" ? 70 : 96}>{t(`st3_k_${key}` as MessageKey)}</XTh>)}
+        <XTh w={220}>{t("tx_place")}</XTh>
       </tr></thead>
       <tbody>
-        {d.rows.map((r, i) => <tr key={r.vehicle_id} data-veh={r.plate}>
-          <XTd num>{i + 1}</XTd>
-          <XTd><Typography sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, fontSize: 14 }}>{r.plate}</Typography>
-            {r.model && <Typography variant="caption" color="text.secondary">{r.model}</Typography>}</XTd>
-          {JAMI.map(([key, u]) => <XTd key={key} num sx={(key === "stuck" || key === "sp3") && (r.values[key] ?? 0) > 0 ? { color: IDLE, fontWeight: 700 } : undefined}>
-            {num(key, r.values[key], u, { id: r.vehicle_id, plate: r.plate })}</XTd>)}
-        </tr>)}
+        {active.map(row)}
+        {off.length > 0 && block(t("tx_off_block", { n: off.length }), "#b42318", "rgba(211,47,47,.08)", "tex-jami-off")}
+        {off.map((r, i) => row(r, active.length + i))}
+        {moved.length > 0 && block(t("tx_moved_block", { n: moved.length }), "#475569", "action.hover", "tex-jami-moved")}
+        {moved.map((r, i) => row(r, here.length + i))}
         <tr className="xt-total"><XTd /><XTd>{t("st3_total")}</XTd>
-          {JAMI.map(([key, u]) => <XTd key={key} num>{num(key, total[key], u)}</XTd>)}</tr>
+          {JAMI.map(([key, u]) => <XTd key={key} num>{num(key, total[key], u)}</XTd>)}<XTd /></tr>
       </tbody>
     </XTable>
   </Stack>;
@@ -92,7 +104,7 @@ const DAY_COLS = 28;
 /** Kun varag'i — agent kunlik varag'i (A–AD): «Ишламаган техника» / «Ишлаган техника» bloklari, «Жами» qatori; qator bosilsa — o'ng panel. */
 export function TexDaySheet({ rep, sel, onSel, onDrill }: { rep: TexReport; sel: number | null; onSel: (vehicleId: number) => void; onDrill?: (x: Drill) => void }) {
   const { t } = useI18n();
-  const idle = rep.rows.filter((x) => !x.went), work = rep.rows.filter((x) => x.went);
+  const off = rep.rows.filter((x) => !x.went && isInactive(x.idle)), idle = rep.rows.filter((x) => !x.went && !isInactive(x.idle)), work = rep.rows.filter((x) => x.went);
   if (!rep.rows.some((x) => x.computed)) return <Typography color="text.secondary" id="tex-day-empty">{t("tx_day_empty")}</Typography>;
   const ok = work.filter((x) => x.has_gps).map((x) => x.v);
   const S = (key: keyof TexValues) => ok.reduce((a, v) => a + (Number(v[key]) || 0), 0);
@@ -121,8 +133,8 @@ export function TexDaySheet({ rep, sel, onSel, onDrill }: { rep: TexReport; sel:
       <XTd num>{full ? num(v.tezlik_soni, int(v.tezlik_soni), { kind: "speed" }, x) : ""}</XTd>
       {[0, 1, 2].map((i) => <XTd key={i} num sx={i === 2 && (b[i] ?? 0) > 0 ? { color: IDLE, fontWeight: 700 } : undefined}>{full ? num(b[i], b[i] ?? 0, { kind: "speed", band: i }, x) : ""}</XTd>)}
       <XTd num sx={x.idle ? { color: IDLE } : undefined}>{x.idle ? (x.idle.since ? dmy(x.idle.since) : t("tex_no_history")) : ""}</XTd>
-      <XTd num sx={x.idle ? { color: IDLE, fontWeight: 700 } : undefined}>{x.idle?.days ?? ""}</XTd>
-      <XTd sx={{ fontSize: 12, color: "text.secondary" }}>{note}</XTd>
+      <XTd num sx={x.idle ? { color: IDLE, fontWeight: 700 } : undefined}>{x.idle?.days ? idleDays(x.idle, "") : ""}</XTd>
+      <XTd sx={{ fontSize: 12, color: "text.secondary" }}>{note}{x.idle && <IdleNote idle={x.idle} p={x.place} />}</XTd>
     </tr>;
   };
   return <XTable big id="tex-day" maxHeight="70vh">
@@ -132,7 +144,7 @@ export function TexDaySheet({ rep, sel, onSel, onDrill }: { rep: TexReport; sel:
         <XTh rs={2} w={160}>{t("st3_td_mfy")}</XTh><XTh cs={2}>{t("tx_g_garage")}</XTh><XTh cs={5}>{t("tx_g_time")}</XTh>
         <XTh rs={2} num w={60}>{t("tex_c_gas")}</XTh><XTh rs={2} num w={60}>{t("tex_c_pol")}</XTh><XTh rs={2} num w={70}>{t("tex_c_km")}</XTh>
         <XTh rs={2} num w={70}>{t("tex_c_fuel")}</XTh><XTh cs={3}>{t("tx_g_trip")}</XTh><XTh cs={2}>{t("tx_g_stop")}</XTh>
-        <XTh cs={4}>{t("tx_g_speed")}</XTh><XTh cs={2}>{t("tx_g_idle")}</XTh><XTh rs={2} w={110}>{t("tex_c_note")}</XTh>
+        <XTh cs={4}>{t("tx_g_speed")}</XTh><XTh cs={2}>{t("tx_g_idle")}</XTh><XTh rs={2} w={220}>{t("tex_c_note")}</XTh>
       </tr>
       <tr>
         <XTh w={110}>{t("bk_t_vehicle")}</XTh><XTh w={150}>{t("f_driver")}</XTh>
@@ -146,10 +158,12 @@ export function TexDaySheet({ rep, sel, onSel, onDrill }: { rep: TexReport; sel:
       </tr>
     </thead>
     <tbody>
+      {off.length > 0 && block(t("tx_off_block", { n: off.length }), "#b42318", "rgba(211,47,47,.16)")}
+      {off.map((x, i) => row(x, i + 1))}
       {idle.length > 0 && block(t("tx_idle_block", { n: idle.length }), "#b42318", "rgba(211,47,47,.08)")}
-      {idle.map((x, i) => row(x, i + 1))}
+      {idle.map((x, i) => row(x, off.length + i + 1))}
       {work.length > 0 && block(t("tx_work_block", { n: work.length }), MV, "rgba(46,125,50,.08)")}
-      {work.map((x, i) => row(x, idle.length + i + 1))}
+      {work.map((x, i) => row(x, off.length + idle.length + i + 1))}
       <tr className="xt-total">
         <XTd /><XTd>{t("st3_total")}</XTd><XTd num>{work.length}</XTd><XTd /><XTd /><XTd /><XTd />
         {(["umumiy", "turish", "motor", "harakat", "xolostoy"] as const).map((key) => <XTd key={key} num>{hms(S(key))}</XTd>)}
@@ -157,7 +171,7 @@ export function TexDaySheet({ rep, sel, onSel, onDrill }: { rep: TexReport; sel:
         <XTd /><XTd /><XTd />
         <XTd num>{int(S("toxtash_soni"))}</XTd><XTd num>{hms(S("toxtash_vaqt"))}</XTd><XTd num>{num(S("tezlik_soni"), int(S("tezlik_soni")), { kind: "speed" })}</XTd>
         {[0, 1, 2].map((i) => <XTd key={i} num>{num(band(i), band(i), { kind: "speed", band: i })}</XTd>)}
-        <XTd /><XTd num>{idle.length}</XTd><XTd />
+        <XTd /><XTd num>{off.length + idle.length}</XTd><XTd />
       </tr>
     </tbody>
   </XTable>;
@@ -180,8 +194,9 @@ export function TexDayPanel({ x, canEdit, onEditIdle, onOpenVehicle }: { x: Book
       {kv.map(([a, b]) => [<Typography key={a} variant="body2" color="text.secondary">{a}</Typography>,
         <Typography key={a + "v"} variant="body2" sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, textAlign: "right" }}>{b}</Typography>])}
     </Box> : <Typography variant="body2" sx={{ color: IDLE, fontWeight: 700 }}>
-      {r.has_gps === false ? t("tex_no_gps") : `${t("tex_idle")}${r.idle?.days ? " · " + t("tex_idle_days", { n: r.idle.days }) : ""}`}
+      {r.has_gps === false ? t("tex_no_gps") : `${t("tex_idle")}${r.idle?.days ? " · " + t("tex_idle_days", { n: idleDays(r.idle, "") }) : ""}`}
       {r.idle?.since ? ` · ${t("tex_since", { d: dmy(r.idle.since) })}` : ""}{r.idle?.manual ? ` · ${t("tex_manual")}` : ""}</Typography>}
+    {r.idle && <IdleNote idle={r.idle} p={r.place} />}
     {r.idle && canEdit && <Button size="small" variant="outlined" onClick={() => onEditIdle(r)} id="book-idle-edit">{t("tex_idle_edit")}</Button>}
     {x.segs.length > 0 && <Box>
       <Typography variant="caption" color="text.secondary">{t("bk_t_shift_line")}</Typography>

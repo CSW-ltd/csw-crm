@@ -1231,6 +1231,9 @@ class VehicleIdle(Base):
     last_move: Mapped[date | None] = mapped_column(Date)
     checked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
     manual_date: Mapped[date | None] = mapped_column(Date)
+    manual_set: Mapped[date | None] = mapped_column(Date)  # qo'lda kiritilgan kun: shu kungacha yozilgan yurishlardan ustun
+    manual_place: Mapped[str | None] = mapped_column(String(200))
+    min_since: Mapped[date | None] = mapped_column(Date)  # tarixda yurgani topilmadi — kamida shu kundan beri turibdi
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 

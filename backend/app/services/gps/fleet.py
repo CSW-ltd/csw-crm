@@ -16,7 +16,9 @@ SmartGPS'da boshqa tuman akkauntiga ko'chirilgan obyekt (mashinaning o'z tumani 
 yangi tumanga `origin=gps` bo'lib o'tadi; CRM'da qo'lda ko'chirilgan mashina (`origin=crm`) avtomatik qaytarilmaydi.
 Ro'yxatdan chiqqan obyekt bog'lanishi o'chirilmaydi — `has_gps=False` (tarixiy): obyekt ID keyin ham taniladi.
 Cheklangan rejim (asosiy akkauntdan boshqa akkaunt tokeni — zaxira): faqat bog'lanish / nom / raqam yangilanadi, mashina
-yaratilmaydi, faolsizlanmaydi va ko'chirilmaydi."""
+yaratilmaydi, faolsizlanmaydi va ko'chirilmaydi.
+2026-12-25: SmartGPS'dagi ko'chirish admin qo'shgan (`origin!=gps`) mashinaga ham o'tadi; ikkala akkauntda qolgani (`shared_plates`) va
+SmartGPS'dan chiqib, hech qayerda ko'rinmagan admin mashinasi (`left_manual`) — ulanish ogohlantirishida."""
 import re
 
 from sqlalchemy import select
@@ -84,11 +86,12 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
     here = [v for v in allv if v.district_id == district_id]
     st = {"units": len(units), "vehicles_created": 0, "vehicles_reactivated": 0, "vehicles_deactivated": 0, "vehicles_moved": 0,
           "vehicles_linked": 0, "vehicles_renamed": 0, "vehicles_shared": 0, "duplicates_freed": 0, "units_skipped": 0,
-          "plate_conflicts": [], "limited": limited}
+          "plate_conflicts": [], "shared_plates": [], "left_manual": [], "limited": limited}
     matched: dict[int, int] = {}  # shu tuman mashinasi → obyekt
     foreign: dict[int, int] = {}  # boshqa tumandagi mashina → obyekt (CRM tumani ushlab turadi; ma'lumot shu ulanish orqali ham)
     used: set[int] = set()
     links = {lk.ext_unit_id: lk for lk in (await db.execute(select(VehicleLink).where(VehicleLink.source_id == source_id))).scalars()}
+    mine = {lk.vehicle_id for lk in links.values()}  # shu ulanishda obyekti bo'lgan (hozir yoki avval) mashinalar
     others = await _links_on_server(db, src)
     today = schedule.today()
 
@@ -100,6 +103,8 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
             if held or (not v.is_active and v.origin != "gps"):
                 foreign[v.id] = uid
                 st["vehicles_shared"] += 1
+                if _seen_by_own(v, others.get(uid, [])):
+                    st["shared_plates"].append(v.plate)
                 return
             await transfers.apply(db, v, district_id, today, origin="gps", actor=None,
                                   reason=f"SmartGPS'da boshqa akkauntga ko'chirilgan (obyekt «{units[uid]}»)")
@@ -197,7 +202,7 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
         if uid is not None:
             v.gps_name = (units[uid] or "")[:150] or None
             v.no_gps = False  # SmartGPS'da obyekti paydo bo'ldi — endi GPS'li
-        elif units and v.origin == "gps" and v.is_active and not limited:  # bo'sh javobda (xato) hech narsa faolsizlanmaydi
+        elif units and v.is_active and not limited and (v.origin == "gps" or v.id in mine):  # bo'sh javobda (xato) hech narsa faolsizlanmaydi
             seen = [(lk, did) for lks in others.values() for lk, did in lks
                     if lk.vehicle_id == v.id and lk.has_gps and did is not None and did != district_id]
             if seen:  # boshqa tuman akkaunti ko'radi: SmartGPS'da ko'chirilgan — CRM'da ko'chirilmagan bo'lsa, o'sha tumanga
@@ -205,6 +210,9 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
                     await transfers.apply(db, v, seen[0][1], today, origin="gps", actor=None,
                                           reason="SmartGPS'da boshqa akkauntga ko'chirilgan (eski akkauntda endi yo'q)")
                     st["vehicles_moved"] += 1
+                continue
+            if v.origin != "gps":  # admin qo'shgani faolsizlantirilmaydi — SmartGPS'dan chiqqani haqida ogohlantirish
+                st["left_manual"].append(v.plate)
                 continue
             v.is_active = False
             st["vehicles_deactivated"] += 1

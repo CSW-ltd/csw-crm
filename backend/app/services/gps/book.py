@@ -175,15 +175,42 @@ async def objects(db: AsyncSession, user: User, district_id: int, kind: str, per
             "days": [{"date": d.isoformat(), "wd": HAFTA[d.weekday()]} for d in days], "rows": out_rows, "day_total": day_tot, "total": tot}
 
 
+async def _tex_state(db: AsyncSession, user: User, district_id: int, vids: list[int], rows: list, end: date) -> tuple[dict, dict, dict]:
+    """«Жами» qatorlari holati: (ko'chirilgan {mashina: {to, day} | None — davrda bu yerda bo'lmagan}, turib qolgan, joyi).
+    Turib qolish — davrning oxirgi hisoblangan kuniga nisbatan."""
+    from sqlalchemy import select
+
+    from app.models import District, Vehicle, VehicleTransfer
+    from app.services.gps import idle_view, transfers
+    from app.services.gps.texnika_view import idle_since
+    vs = list((await db.execute(select(Vehicle).where(Vehicle.id.in_(vids or [-1])))).scalars())
+    where = await transfers.district_on(db, vs, end)
+    had = {r.vehicle_id for r in rows}
+    gone = [v.id for v in vs if where[v.id] != district_id]
+    names = dict((await db.execute(select(District.id, District.name))).all()) if gone else {}
+    left = {t.vehicle_id: t.day for t in (await db.execute(select(VehicleTransfer).where(
+        VehicleTransfer.vehicle_id.in_(gone or [-1]), VehicleTransfer.from_district_id == district_id, VehicleTransfer.day <= end)
+        .order_by(VehicleTransfer.day, VehicleTransfer.id))).scalars()}
+    moved = {i: {"to": names.get(where[i]), "day": left[i].isoformat() if i in left else None} if i in had else None for i in gone}
+    if not rows:
+        return moved, {}, {}
+    last = max(r.day for r in rows)
+    went = {r.vehicle_id for r in rows if r.day == last and r.went}
+    still = [v for v in vs if v.id not in moved and v.id not in went]
+    idles = {i: {"since": s.isoformat() if s else None, "days": (last - s).days + 1 if s else None, "unknown": u, "manual": m}
+             for i, (s, u, m) in (await idle_since(db, [v.id for v in still], last)).items()}
+    return moved, idles, await idle_view.places(db, still, last, user)
+
+
 async def tex(db: AsyncSession, user: User, district_id: int, period: str, d_from: date | None = None, d_to: date | None = None,
               now: datetime | None = None) -> dict:
     """Texnika: mashina × kun (katakda — kunlik km, «turib» N kun yoki «GPS yo'q»), qator — agent «Жами» ustunlari (stats_tex.vehicles),
     kartalar — stats_tex._block (W1 matritsasi bilan bitta manba)."""
     from collections import defaultdict
-    from app.services import stats_tex
+    from app.services import schedule, stats_tex
     from app.services import stats_topics as st
     from app.services.gps.coverage_view import HAFTA
-    from app.services.gps.texnika_view import _idle_since
+    from app.services.gps.texnika_view import idle_since
     check_district(user, district_id)
     now = now or utcnow()
     w = st.window(period, d_from, d_to, now)
@@ -197,9 +224,12 @@ async def tex(db: AsyncSession, user: User, district_id: int, period: str, d_fro
     for d in days:
         ids = [r.vehicle_id for r in rows if r.day == d and not r.went and r.has_gps]
         if ids:
-            idle[d] = await _idle_since(db, ids, d)
+            idle[d] = await idle_since(db, ids, d)
     out, day_km, day_went = [], [0.0] * len(days), [0] * len(days)
+    moved, idles, place = await _tex_state(db, user, district_id, list(vals), rows, min(days[-1], schedule.today()))
     for vid, v in vals.items():
+        if moved.get(vid, 0) is None:  # keyinroq kelgan mashina — bu davrda shu tumanda bo'lmagan
+            continue
         cells = []
         for i, d in enumerate(days):
             r = by.get((vid, d))
@@ -215,7 +245,9 @@ async def tex(db: AsyncSession, user: User, district_id: int, period: str, d_fro
             else:
                 since = (idle.get(d, {}).get(vid) or (None,))[0]
                 cells.append({"s": "idle", "days": (d - since).days + 1 if since else None})
-        out.append({"vehicle_id": vid, "plate": v["name"], "model": v["model"], "values": v["values"], "cells": cells})
+        it = idles.get(vid)
+        out.append({"vehicle_id": vid, "plate": v["name"], "model": v["model"], "cells": cells, "moved": moved.get(vid), "idle": it, "place": place.get(vid),
+                    "values": v["values"] | {"stuck": None if vid in moved or not rows else it["days"] if it else 0}})
     computed, final = defaultdict(bool), defaultdict(lambda: True)
     for r in rows:
         computed[r.day] = True
@@ -250,7 +282,7 @@ async def tex_day(db: AsyncSession, user: User, district_id: int, vehicle_id: in
     from app.core.errors import not_found
     from app.services.gps import texnika_view
     check_district(user, district_id)
-    rep = await texnika_view.report(db, district_id, day)
+    rep = await texnika_view.report(db, district_id, day, user, places=True)
     row = next((r for r in rep["rows"] if r["vehicle_id"] == vehicle_id), None)
     if row is None:
         raise not_found("vehicle")

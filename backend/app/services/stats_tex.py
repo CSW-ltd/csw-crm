@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import not_found
 from app.models import Mahalla, User, Vehicle, VehicleDay, WorkSchedule
-from app.services.gps.texnika_view import _clock, _idle_since
+from app.services.gps.texnika_view import _clock, idle_since
 
 SUM_KEYS = ("probeg", "poligon", "gaz", "yoqilgi", "umumiy", "turish", "motor", "harakat", "xolostoy", "toxtash_soni", "toxtash_vaqt", "tezlik_soni")
 # KPI: (kalit, birlik, ko'payishi yaxshimi)
@@ -90,7 +90,7 @@ async def _stuck(db: AsyncSession, rows: list[VehicleDay]) -> dict[int, int | No
     for did, day in by_d.items():
         ids = [r.vehicle_id for r in rows if r.district_id == did and r.day == day and not r.went]
         if ids:
-            for vid, (since, _, _) in (await _idle_since(db, ids, day)).items():
+            for vid, (since, _, _) in (await idle_since(db, ids, day)).items():
                 out[vid] = (day - since).days + 1 if since else None
     return out
 
@@ -219,7 +219,7 @@ async def days(db: AsyncSession, district_id: int, vehicle_id: int, w, limit: in
         o = int(round(val.get("poligon") or 0)) if ok else 0
         stuck = None
         if not r.went:
-            since, _, _ = (await _idle_since(db, [vehicle_id], r.day))[vehicle_id]
+            since, _, _ = (await idle_since(db, [vehicle_id], r.day))[vehicle_id]
             stuck = {"since": since.isoformat() if since else None, "days": (r.day - since).days + 1 if since else None}
         g = lambda k: (val.get(k) if ok else None)  # noqa: E731
         out.append({"id": r.id, "day": r.day.isoformat(), "went": r.went, "has_gps": r.has_gps,

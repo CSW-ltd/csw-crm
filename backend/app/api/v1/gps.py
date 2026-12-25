@@ -17,7 +17,7 @@ from app.repositories import requests as req_repo
 from app.schemas import AssignIn, RequestOut
 from app.services import access, assignment_service, closures, locations, mahalla_groups, schedule
 from app.services.storage import Storage
-from app.services.gps import (alert_report, alerts_view, book, hashar, compare_view, crm_zones, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, trails, transfers, zone_pick,
+from app.services.gps import (idle_view, alert_report, alerts_view, book, hashar, compare_view, crm_zones, coverage_view, drivers, grafik, live_view, passport, svodka, tex_detail, tex_kpi, texnika_view, today_view, trails, transfers, zone_pick,
                               recalc, repairs, reports, reports_own, vehicles_view, visits_view, waybills, yearly)
 
 router = APIRouter(prefix="/gps", tags=["gps"])
@@ -462,7 +462,7 @@ async def coverage_export(day: date | None = None, district_id: int | None = Que
 @router.get("/texnika")
 async def texnika(day: date | None = None, district_id: int | None = Query(None), user: User = Live, db: AsyncSession = DB) -> dict:
     """A–AD qiymatlari (smena bo'yicha), turib qolgan kunlar, KPI va smena chizig'i."""
-    return await texnika_view.report(db, _district(user, district_id), day or schedule.today())
+    return await texnika_view.report(db, _district(user, district_id), day or schedule.today(), user, places=True)
 
 
 @router.get("/texnika/export")
@@ -487,6 +487,19 @@ async def texnika_idle(vehicle_id: int, body: IdleIn, district_id: int | None = 
                        db: AsyncSession = DB) -> dict:
     """GPS tarixi bo'lmagan mashina uchun to'xtagan sanani qo'lda kiritish."""
     await texnika_view.set_idle(db, _district(user, district_id), vehicle_id, body.stopped)
+    return {"ok": True}
+
+
+# --- To'xtab qolgan texnika (T1, 2026-12-25): GPS rol rahbari oynasi ---
+@router.get("/idle")
+async def idle_list(district_id: int | None = Query(None), user: User = Gps, db: AsyncSession = DB) -> dict:
+    return await idle_view.listing(db, user, district_id)
+
+
+@router.put("/idle/{vehicle_id}")
+async def idle_save(vehicle_id: int, body: idle_view.IdleBody, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """To'xtagan sana va joyini qo'lda kiritish (stopped: null — olib tashlash)."""
+    await idle_view.save(db, user, vehicle_id, body)
     return {"ok": True}
 
 

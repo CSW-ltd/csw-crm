@@ -33,8 +33,9 @@ def _trip(v: dict) -> dict | None:
             "fuel": round((v.get("yoqilgi") or 0) / o, 1)}
 
 
-async def _idle_since(db: AsyncSession, vids: list[int], day: date) -> dict[int, tuple[date | None, bool, bool]]:
-    """{mashina: (to'xtagan sana, noma'lum, qo'lda)} — shu kunga nisbatan."""
+async def idle_since(db: AsyncSession, vids: list[int], day: date) -> dict[int, tuple[date | None, bool, bool]]:
+    """{mashina: (to'xtagan sana, noma'lum, qo'lda)} — shu kunga nisbatan. Sana bor va «noma'lum» — kamida shu kundan beri
+    (GPS tarixi shundan boshlanadi). Qo'lda kiritilgani kiritilgan kunigacha yozilgan yurishlardan ustun, keyingisi — undan ustun."""
     last = dict((await db.execute(select(VehicleDay.vehicle_id, func.max(VehicleDay.day)).where(
         VehicleDay.vehicle_id.in_(vids or [-1]), VehicleDay.went.is_(True), VehicleDay.day < day)
         .group_by(VehicleDay.vehicle_id))).all())
@@ -45,19 +46,22 @@ async def _idle_since(db: AsyncSession, vids: list[int], day: date) -> dict[int,
         lm = last.get(v)
         if r and r.last_move and r.last_move < day and (lm is None or r.last_move > lm):
             lm = r.last_move
-        if r and r.manual_date and r.manual_date <= day and (lm is None or r.manual_date > lm):
+        if r and r.manual_date and r.manual_date <= day and (lm is None or r.manual_date > lm or (r.manual_set is not None and lm <= r.manual_set)):
             out[v] = (r.manual_date, False, True)
         elif lm:
             out[v] = (lm + timedelta(days=1), False, False)
+        elif r and r.min_since and r.min_since <= day:
+            out[v] = (r.min_since, True, False)
         else:
             out[v] = (None, True, False)
     return out
 
 
-async def report(db: AsyncSession, district_id: int, day: date) -> dict:
-    vehicles = list((await db.execute(select(Vehicle).where(Vehicle.district_id == district_id, Vehicle.is_active)
-                                      .order_by(Vehicle.plate))).scalars())
-    rows = {r.vehicle_id: r for r in (await db.execute(select(VehicleDay).where(VehicleDay.district_id == district_id,
+async def report(db: AsyncSession, district_id: int, day: date, user=None, *, places: bool = False) -> dict:
+    """places — yurmagan mashinalarga joyi / signali (idle_view.places); user — firmani ko'ra olishini tekshirish uchun."""
+    from app.services.gps import idle_view, transfers
+    vehicles = await transfers.members(db, district_id, day)
+    rows = {r.vehicle_id: r for r in (await db.execute(select(VehicleDay).where(VehicleDay.vehicle_id.in_([v.id for v in vehicles] or [-1]),
                                                                                 VehicleDay.day == day))).scalars()}
     from app.models import District
     from app.services import schedule
@@ -70,7 +74,7 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
     from app.models import User
     drivers = {u.id: u.full_name for u in (await db.execute(select(User).where(
         User.id.in_([s.driver_id for s in sched.values() if s.driver_id] or [-1])))).scalars()}
-    idle = await _idle_since(db, [v.id for v in vehicles], day)
+    idle = await idle_since(db, [v.id for v in vehicles], day)
     from app.models import VehicleDayOff
     from app.services.gps import repairs
     broken = await repairs.active(db, district_id, day)
@@ -83,6 +87,10 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
         if not went or vid in sched:
             return None
         return "repair_went" if vid in broken else "off_went" if vid in offs else "unplanned"
+
+    def stopped(vid: int) -> dict:
+        since, unknown, manual = idle[vid]
+        return {"since": since, "days": (day - since).days + 1 if since else None, "unknown": unknown, "manual": manual}
     out, segs = [], []
     for v in vehicles:
         r, s = rows.get(v.id), sched.get(v.id)
@@ -94,13 +102,12 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
                         "driver": drivers.get(s.driver_id) if s and s.driver_id else (s.driver_text if s else None),
                         "mahallas": [names[i] for i in s.mahalla_ids if i in names] if s else [],
                         "service": s.service if s else None, "task": s.task if s else None,
-                        "shift": None, "shift_ts": (None, None, False), "v": {}, "trip": None, "idle": None,
+                        "shift": None, "shift_ts": (None, None, False), "v": {}, "trip": None, "idle": None if s else stopped(v.id),
                         "repair": v.id in broken, "flag": None, "hashar": hdist.get(away[v.id]) if v.id in away else None})
             continue
         it = None
         if r is not None and not went:
-            since, unknown, manual = idle[v.id]
-            it = {"since": since, "days": (day - since).days + 1 if since else None, "unknown": unknown, "manual": manual}
+            it = stopped(v.id)
         out.append({"vehicle_id": v.id, "plate": v.plate, "model": v.model, "computed": r is not None, "went": went,
                     "has_gps": bool(r.has_gps) if r else None, "error": r.error if r else None,
                     "driver": drivers.get(s.driver_id) if s and s.driver_id else None,
@@ -113,6 +120,11 @@ async def report(db: AsyncSession, district_id: int, day: date) -> dict:
                     "repair": v.id in broken, "flag": flag(v.id, went), "hashar": hdist.get(away[v.id]) if v.id in away else None})
         if r and r.shift_start:
             segs.append({"vehicle_id": v.id, "plate": v.plate, "segs": json.loads(r.timeline or "[]")})
+    if places:
+        ids = {x["vehicle_id"] for x in out if x["idle"]}
+        pl = await idle_view.places(db, [v for v in vehicles if v.id in ids], day, user)
+        for x in out:
+            x["place"] = pl.get(x["vehicle_id"])
     out.sort(key=lambda x: (x["went"] or x["idle"] is None, -(x["idle"]["days"] or 10 ** 6) if x["idle"] else 0, x["plate"]))
     went = [x for x in out if x["went"]]
     S = lambda k: sum((x["v"].get(k) or 0) for x in went)  # noqa: E731
@@ -138,7 +150,9 @@ async def set_idle(db: AsyncSession, district_id: int, vehicle_id: int, manual: 
     if rec is None:
         rec = VehicleIdle(vehicle_id=vehicle_id)
         db.add(rec)
-    rec.manual_date = manual
+    rec.manual_date, rec.manual_set = manual, datetime.now(TZ).date() if manual else None
+    if manual is None:
+        rec.manual_place = None
     await db.commit()
 
 
@@ -160,6 +174,11 @@ SUM_KEYS = ("probeg", "poligon", "gaz", "umumiy", "motor", "harakat", "xolostoy"
 def _dur(s):
     """Vaqt (soniya) → Excel kun ulushi. 1 daqiqadan kam vaqt umuman ko'rsatilmaydi."""
     return None if s is None or s < 60 else s / 86400
+
+
+def _place_text(p: dict, no_gps: bool) -> str:
+    area = ", ".join(x for x in (p["mahalla"], p["district"]) if x) or (f"{p['lat']:.5f}, {p['lng']:.5f}" if p["lat"] is not None else "")
+    return "; ".join(x for x in ("GPS ўрнатилмаган" if no_gps else f"GPS сигнали йўқ — {p['no_signal']} кун" if p["no_signal"] else "", p["note"] or "", area) if x)
 
 
 def _hms(ts, day: date) -> str | None:
@@ -209,7 +228,7 @@ async def export_month(db: AsyncSession, districts: list[tuple[int, str]], day: 
     wb.remove(wb.active)
     reps: dict[date, list[tuple[str, dict]]] = {}
     for d in days:
-        reps[d] = [(name, await report(db, did, d)) for did, name in districts]
+        reps[d] = [(name, await report(db, did, d, places=True)) for did, name in districts]
 
     def style(ws, r, fill=None, bold=False):
         for c in range(1, NC + 1):
@@ -317,7 +336,9 @@ async def export_month(db: AsyncSession, districts: list[tuple[int, str]], day: 
                     ws.cell(r, 27, it["since"].strftime("%d.%m.%Y") if it["since"] else "маълумот йўқ")
                     ws.cell(r, 28, d.strftime("%d.%m.%Y"))
                     if it["days"]:
-                        ws.cell(r, 29, it["days"])
+                        ws.cell(r, 29, f"≥ {it['days']}" if it["unknown"] else it["days"])
+                    if x.get("place"):
+                        ws.cell(r, NC, _place_text(x["place"], x["has_gps"] is False)).font = gry
                     for c in (27, 28, 29):
                         ws.cell(r, c).fill = idl
                 style(ws, r)
@@ -375,8 +396,15 @@ async def export_month(db: AsyncSession, districts: list[tuple[int, str]], day: 
                 for i, n in enumerate(v.get("tezlik_oraliq") or []):
                     s["oraliq"][i] += n
                 if d == days[-1]:
-                    last[x["vehicle_id"]] = 0 if x["went"] else (x["idle"]["days"] if x["idle"] and x["idle"]["days"] else "маълумот йўқ")
-        for n, (vid, s) in enumerate(acc.items(), 1):
+                    last[x["vehicle_id"]] = 0 if x["went"] else (f"≥ {x['idle']['days']}" if x["idle"]["unknown"] else x["idle"]["days"]) if x["idle"] and x["idle"]["days"] else "маълумот йўқ"
+        here = {x["vehicle_id"] for x in reps[days[-1]][k][1]["rows"]} if days else set()  # oxirgi kunda yo'g'i — ko'chirilgan: pastda
+        order = [i for i in acc if i in here] + [i for i in acc if i not in here]
+        for n, (vid, s) in enumerate(((i, acc[i]) for i in order), 1):
+            if vid not in here and (n == 1 or order[n - 2] in here):
+                ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=len(JAMI_HD))
+                ws.cell(r, 1, f"Бошқа туманга кўчирилган — {len(acc) - len(here & set(acc))} та").font = Font(bold=True)
+                ws.cell(r, 1).fill = tum
+                r += 1
             O = s.get("poligon", 0)
             vals = [n, s["nom"], s["days"], round(s.get("probeg", 0), 1), int(O), int(s.get("gaz", 0)),
                     _dur(s.get("umumiy", 0)), _dur(s.get("motor", 0)), _dur(s.get("harakat", 0)), _dur(s.get("xolostoy", 0)),
