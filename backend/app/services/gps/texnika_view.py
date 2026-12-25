@@ -9,9 +9,9 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import invalid, not_found
-from app.models import GpsSource, Mahalla, Vehicle, VehicleDay, VehicleIdle
-from app.services.gps import cov_settings
+from app.core.errors import AppError, invalid, not_found
+from app.models import GpsSource, Mahalla, User, Vehicle, VehicleDay, VehicleEvent, VehicleIdle
+from app.services.gps import cov_settings, passport
 
 TZ = timezone(timedelta(hours=5))
 OYLAR = ["", "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -35,7 +35,7 @@ def _trip(v: dict) -> dict | None:
 
 async def idle_since(db: AsyncSession, vids: list[int], day: date) -> dict[int, tuple[date | None, bool, bool]]:
     """{mashina: (to'xtagan sana, noma'lum, qo'lda)} — shu kunga nisbatan. Sana bor va «noma'lum» — kamida shu kundan beri
-    (GPS tarixi shundan boshlanadi). Qo'lda kiritilgani kiritilgan kunigacha yozilgan yurishlardan ustun, keyingisi — undan ustun."""
+    (GPS tarixi shundan boshlanadi). Qo'lda kiritilgani kiritilgan kunidan oldingi yurishlardan ustun, o'sha kungi va keyingi yurish — undan ustun."""
     last = dict((await db.execute(select(VehicleDay.vehicle_id, func.max(VehicleDay.day)).where(
         VehicleDay.vehicle_id.in_(vids or [-1]), VehicleDay.went.is_(True), VehicleDay.day < day)
         .group_by(VehicleDay.vehicle_id))).all())
@@ -46,7 +46,7 @@ async def idle_since(db: AsyncSession, vids: list[int], day: date) -> dict[int, 
         lm = last.get(v)
         if r and r.last_move and r.last_move < day and (lm is None or r.last_move > lm):
             lm = r.last_move
-        if r and r.manual_date and r.manual_date <= day and (lm is None or r.manual_date > lm or (r.manual_set is not None and lm <= r.manual_set)):
+        if r and r.manual_date and r.manual_date <= day and (lm is None or r.manual_date > lm or (r.manual_set is not None and lm < r.manual_set)):
             out[v] = (r.manual_date, False, True)
         elif lm:
             out[v] = (lm + timedelta(days=1), False, False)
@@ -140,7 +140,8 @@ async def report(db: AsyncSession, district_id: int, day: date, user=None, *, pl
                     "bands": [sum((x["v"].get("tezlik_oraliq") or [0, 0, 0])[i] for x in went) for i in range(3)]}}
 
 
-async def set_idle(db: AsyncSession, district_id: int, vehicle_id: int, manual: date | None) -> None:
+async def set_idle(db: AsyncSession, user: User, district_id: int, vehicle_id: int, manual: date | None) -> None:
+    """Dispetcher tugmasi. GPS rahbari / admin kiritgan sanani dispetcher o'zgartirmaydi; har o'zgarish mashina tarixiga yoziladi."""
     v = await db.get(Vehicle, vehicle_id)
     if not v or v.district_id != district_id:
         raise not_found("vehicle")
@@ -150,7 +151,13 @@ async def set_idle(db: AsyncSession, district_id: int, vehicle_id: int, manual: 
     if rec is None:
         rec = VehicleIdle(vehicle_id=vehicle_id)
         db.add(rec)
+    if rec.manual_by_id and not passport.sees_firm(user) and passport.sees_firm(await db.get(User, rec.manual_by_id)):
+        raise AppError(403, "idle_head_only", "To'xtagan sanani GPS rahbari kiritgan — uni faqat rahbar o'zgartiradi")
+    if manual != rec.manual_date:
+        db.add(VehicleEvent(vehicle_id=vehicle_id, actor_id=user.id, action="idle",
+                            summary=f"To'xtagan sana kiritildi: {manual:%d.%m.%Y}" if manual else "Qo'lda kiritilgan to'xtagan sana olib tashlandi"))
     rec.manual_date, rec.manual_set = manual, datetime.now(TZ).date() if manual else None
+    rec.manual_by_id = user.id if manual else None
     if manual is None and not v.no_gps:  # GPS'siz mashinaning joyi faqat shu yozuvda
         rec.manual_place = None
     await db.commit()

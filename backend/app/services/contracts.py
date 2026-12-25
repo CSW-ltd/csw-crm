@@ -332,6 +332,9 @@ def _apply(cust: Customer, ct: Contract, body: ContractDraftIn, site: Site | Non
         setattr(cust, f, (getattr(r, f) or "").strip() or None)
     cust.is_rented = r.is_rented
     if site is not None:  # D3b: bozor ichida — joylashuv nuqtadan, tasdiqlangan
+        if site.customer_id == cust.id and site.status == "pending":  # bozorning o'zi: legal nuqtasi GPS tasdig'igacha bozorniki ham
+            _apply_location(cust, r.lat, r.lng)
+            site.lat, site.lng, site.geofence = cust.lat, cust.lng, cust.geofence or sites.NO_SHAPE
         sites.apply_to(cust, site)
     else:
         cust.site_id = None
@@ -357,7 +360,7 @@ async def create(db: AsyncSession, actor: User, body: ContractDraftIn) -> Contra
     number = await next_number(db, prov.code if prov else "SH", body.valid_from.year)
     ct = Contract(customer_id=cust.id, number=number, status="draft", is_active=False, created_by_id=actor.id, events=[],
                   type=body.type, valid_from=body.valid_from, valid_to=body.valid_to)
-    _apply(cust, ct, body, await db.get(Site, body.requisites.site_id) if body.requisites.site_id else None)
+    _apply(cust, ct, body, await sites.for_contract(db, cust, body.requisites.site_id))
     _event(ct, actor, "created")
     db.add(ct)
     await db.flush()
@@ -380,7 +383,7 @@ async def create_existing(db: AsyncSession, storage: Storage, actor: User, body:
     ct = Contract(customer_id=cust.id, number=(ex.number or "").strip(), status="draft", is_active=False, created_by_id=actor.id, events=[],
                   type=body.type, valid_from=body.valid_from, valid_to=body.valid_to, source="manual", signed_on=ex.signed_on,
                   platform=(ex.platform or "other") if pid else None, platform_id=pid)
-    _apply(cust, ct, body, await db.get(Site, body.requisites.site_id) if body.requisites.site_id else None)
+    _apply(cust, ct, body, await sites.for_contract(db, cust, body.requisites.site_id))
     _event(ct, actor, "imported")
     db.add(ct)
     await db.flush()
@@ -453,7 +456,7 @@ async def update(db: AsyncSession, actor: User, contract_id: int, body: Contract
     cust, errs = await validate(db, actor, body, own_id=ct.id, existing_src=ct.source in ("manual", "import"),
                                 fresh=not ct.number and ct.source not in ("manual", "import"))
     _raise(errs)
-    _apply(cust, ct, body, await db.get(Site, body.requisites.site_id) if body.requisites.site_id else None)
+    _apply(cust, ct, body, await sites.for_contract(db, cust, body.requisites.site_id))
     if not ct.number:  # tugallanmagan loyiha — raqam tekshiruvdan o'tgach beriladi
         prov = await _provider(db, cust.district_id)
         ct.number = await next_number(db, prov.code if prov else "SH", body.valid_from.year)

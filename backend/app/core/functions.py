@@ -57,7 +57,7 @@ FUNCTIONS: dict[Role, list[Fn]] = {
         Fn("gps_geozones_groups", "action", "nav_g_map", _r("POST /gps/geozones/folders*", "PATCH /gps/geozones/folders/{folder_id}",
                                                              "PUT /gps/geozones/folders/{folder_id}/items", "POST /gps/geozones/nodes", "PUT /gps/geozones/folders/{folder_id}/shape", "POST /gps/geozones/placement"), "gps_geozones"),
         Fn("gps_geozones_edit", "action", "nav_g_map", _r("POST /gps/geozones/changes*", "POST /gps/geozones/writes*"), "gps_geozones"),
-        Fn("gps_sites", "section", "nav_g_map", _r("GET /sites*", "POST /sites*", "PUT /sites*")),
+        Fn("gps_sites", "action", "nav_g_map", _r("POST /sites*", "PUT /sites*"), "gps_locations"),
     ],
     Role.legal: [
         Fn("legal_new_contract", "action", "nav_g_work", _r(
@@ -109,7 +109,7 @@ NAME_UZ: dict[str, str] = {
     "gps_geozones": "Geozonalar (guruh daraxti, xarita)",
     "gps_geozones_edit": "Geozonani chizish, o'zgartirish, o'chirish",
     "gps_geozones_groups": "Geozona guruhlarini yaratish / ko'chirish / o'chirish",
-    "gps_sites": "Obyektlar (bozor, umumiy nuqta)",
+    "gps_sites": "Bozor joylashuvini chizish / tasdiqlash",
     "legal_new_contract": "Yangi shartnoma",
     "legal_sign": "Imzoga yuborish / imzolandi",
     "legal_existing": "Mavjud shartnomalar importi",

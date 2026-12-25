@@ -12,15 +12,15 @@ csw-db: backup.sh (har tun) ──▶ /var/backups/csw (7 kun) + S3 csw-backups-
 
 ## Reliz oqimi
 
-Filiallar: `dev` (test) → `prod` (production) → `master` (oxirgi barqaror versiya).
+Filiallar: `dev` (test) → `master` (testda sinalgan) → `prod` (production), faqat fast-forward — SHA o'zgarmaydi.
 
 1. `dev`ga push → GitHub Actions testlar + `ghcr.io/csw-ltd/csw-crm-{api,web}:<to'liq SHA>` rasmlari.
 2. **Test:** `cd /opt/csw/deploy/test && ../deploy.sh $(git rev-parse origin/dev)` → https://legal.test.csw.uz va boshqa test portallarida sinov.
-3. **Prod:** `dev` → `prod` fast-forward (`git push origin dev:prod`) — SHA o'zgarmaydi. Migratsiyali reliz bo'lsa avval
+3. **Prod:** test sinovdan o'tgach `dev` → `master`, keyin `master` → `prod` fast-forward. Migratsiyali reliz bo'lsa avval
    csw-db'da `sudo systemctl start csw-backup` → keyin `cd /opt/csw/deploy/app && ../deploy.sh <o'sha SHA>`.
-4. Bir necha kun muammosiz ishlasa: `prod` → `master` (`git push origin prod:master`) — tiklash nuqtasi.
-5. Muammo bo'lsa: tezkor — `../deploy.sh --rollback` (faqat rasm; migratsiya qaytmaydi — kerak bo'lsa `restore.sh`);
-   jiddiy — `prod` kodini `master` holatiga qaytarish (revert commit) va `../deploy.sh $(git rev-parse origin/master)`.
+4. Muammo bo'lsa: `../deploy.sh --rollback` yoki `../deploy.sh <oldingi SHA>` — rasm va fayllar qaytadi, api migratsiyasiz ishga
+   tushadi (`.no-migrate.yml`: eski rasm yangi migratsiyani bilmaydi), baza yangi holatda qoladi — kerak bo'lsa `restore.sh`.
+   Tuzatish yoki revert commit `dev`da qilinadi va `dev` → `master` → `prod` orqali o'tadi.
 
 `deploy.sh` (D, 2026-12-12) hammasini **bitta commitga** keltiradi:
 1. `git fetch`; SHA filial tarixida bo'lishi shart (`deploy/app` — `origin/prod`, `deploy/test` — `origin/dev`);

@@ -486,7 +486,7 @@ class IdleIn(BaseModel):
 async def texnika_idle(vehicle_id: int, body: IdleIn, district_id: int | None = Query(None), user: User = Gps,
                        db: AsyncSession = DB) -> dict:
     """GPS tarixi bo'lmagan mashina uchun to'xtagan sanani qo'lda kiritish."""
-    await texnika_view.set_idle(db, _district(user, district_id), vehicle_id, body.stopped)
+    await texnika_view.set_idle(db, user, _district(user, district_id), vehicle_id, body.stopped)
     return {"ok": True}
 
 

@@ -14,8 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict, invalid, not_found
 from app.models import Customer, Site, User
-from app.models.enums import LocationStatus
-from app.services import access, situation, sites
+from app.services import access, notifications, situation, sites
 
 NOTE_MIN = 10
 
@@ -52,30 +51,112 @@ class SiteLinkIn(BaseModel):
 
 async def set_site(db: AsyncSession, actor: User, customer_id: int, site_id: int | None, note: str) -> dict:
     text = _note(note)
+    site = await db.get(Site, site_id, with_for_update=True) if site_id is not None else None  # qulf tartibi GPS tasdig'i bilan bir xil
     c = await _customer(db, actor, customer_id)
+    if await sites.owned(db, c.id):
+        raise conflict("site_owner", "Bu korxona — bozorning o'zi (boshqaruvi)")
     if site_id is None:
         if c.site_id is None:
             raise conflict("not_in_site", "Korxona bozorga biriktirilmagan")
         old = await db.get(Site, c.site_id)
-        c.site_id, c.geofence = None, None
-        if c.lat is not None and c.lng is not None:
-            c.location_status, c.location_source = LocationStatus.pending, "legal"  # GPS qayta tasdiqlaydi
-        else:
-            c.location_status, c.location_source = LocationStatus.none, None
-        c.location_confirmed_by_id = c.location_confirmed_at = None
+        sites.detach(c)
         _log(db, actor, c, "site_out", f"Bozordan chiqarildi: «{c.name}» ← «{old.name if old else '—'}»", text,
              {"site": old.name if old else None})
     else:
-        site = await db.get(Site, site_id)
         if not site or site.district_id != c.district_id:
             raise invalid("site_district", "Bozor korxona tumanida bo'lishi kerak")
         if c.site_id == site.id:
             raise conflict("already_in_site", "Korxona shu bozorga biriktirilgan")
+        if c.location_source == "site":  # boshqa bozordan o'tyapti — eskisining joylashuvi qolmasin
+            sites.detach(c)
         sites.apply_to(c, site, actor.id)
         _log(db, actor, c, "site_in", f"Bozorga biriktirildi: «{c.name}» → «{site.name}»", text, {"site": site.name})
+        if site.status == "confirmed":
+            await sites.tell_gps(db, actor, site, "site_member", f"«{site.name}» bozoriga «{c.name}» biriktirildi — joylashuvi avtomat tasdiqlandi",
+                                 {"site": site.name, "customer": c.name})
     await _zone(db, actor, c)
     await situation.commit(db)
+    await notifications.publish(db)
     return {"id": c.id, "site_id": c.site_id, "location_status": c.location_status.value}
+
+
+class MarketIn(BaseModel):
+    site_id: int | None = None  # GPS avval chizgan, boshqaruvi ko'rsatilmagan bozor; None — yangi bozor
+
+
+async def open_market(db: AsyncSession, actor: User, customer_id: int, body: MarketIn) -> dict:
+    """T1c: bozor bilan tuzilgan shartnomadan — «Bu bozor». Yangisi `pending`: GPS chegarasini chizib, tarkibi bilan tasdiqlaydi
+    (korxonaning o'z joylashuvi tasdiqlangan bo'lsa ham — bozor sifatida hali ko'rilmagan)."""
+    from app.models import Contract
+    from app.services.locations import QUEUE_STATUSES
+    site = await db.get(Site, body.site_id, with_for_update=True) if body.site_id else None
+    c = await _customer(db, actor, customer_id)
+    if c.site_id is not None or await sites.owned(db, c.id):
+        raise conflict("already_in_site", "Korxona bozorga biriktirilgan")
+    if not (await db.execute(select(Contract.id).where(Contract.customer_id == c.id, Contract.status.in_(QUEUE_STATUSES)).limit(1))).first():
+        raise conflict("market_contract_required", "Avval bozor bilan shartnoma tuzing")
+    if body.site_id:
+        if site is None or site.district_id != c.district_id:
+            raise invalid("site_district", "Bozor korxona tumanida bo'lishi kerak")
+        if site.customer_id is not None:
+            raise conflict("market_taken", "Bu bozor boshqa shartnomaga bog'langan")
+        site.customer_id = c.id
+    else:
+        site = Site(district_id=c.district_id, name=(c.brand or c.name)[:200], lat=c.lat, lng=c.lng, geofence=c.geofence or sites.NO_SHAPE, status="pending",
+                    customer_id=c.id, created_by_id=actor.id)
+        db.add(site)
+    await db.flush()
+    sites.apply_to(c, site, actor.id)
+    _log(db, actor, c, "market_on", f"Bozor deb belgilandi: «{c.name}»", site.name, {"site": site.name})
+    if site.status == "pending":
+        await sites.tell_gps(db, actor, site, "site_pending", f"Yangi bozor: «{site.name}» — joylashuvini tarkibi bilan tasdiqlang",
+                             {"site": site.name, "customer": c.name})
+    await _zone(db, actor, c)
+    await situation.commit(db)
+    await notifications.publish(db)
+    return {"id": site.id, "status": site.status}
+
+
+async def close_market(db: AsyncSession, actor: User, customer_id: int, note: str) -> dict:
+    """Xato belgilangan bozorni bekor qilish — faqat ichida tashkilot qolmagan bo'lsa."""
+    text = _note(note)
+    own = await sites.owned(db, customer_id)
+    site = await db.get(Site, own.id, with_for_update=True) if own else None
+    c = await _customer(db, actor, customer_id)
+    if site is None:
+        raise conflict("not_market", "Korxona bozor deb belgilanmagan")
+    if (await db.execute(select(Customer.id).where(Customer.site_id == site.id, Customer.id != c.id).limit(1))).first():
+        raise conflict("market_has_members", "Avval ichidagi tashkilotlarni bozordan chiqaring")
+    c.site_id = None
+    if c.location_source == "site":
+        c.location_source = "gps"  # GPS aynan shu joyni tasdiqlagan
+    site.customer_id = None
+    _log(db, actor, c, "market_off", f"Bozor belgisi olib tashlandi: «{c.name}»", text, {"site": site.name})
+    await db.flush()
+    await db.delete(site)
+    await situation.commit(db)
+    return {"id": c.id}
+
+
+class MemberIn(BaseModel):
+    site_id: int
+    name: str = Field(min_length=2, max_length=200)
+    stir: str | None = Field(None, pattern=r"^\d{9}$")
+    phone: str | None = Field(None, max_length=30)
+    note: str = Field(max_length=500)
+
+
+async def add_member(db: AsyncSession, actor: User, body: MemberIn) -> dict:
+    """Bozor ichidagi, CRM'da hali yo'q tashkilot (o'z shartnomasi yo'q — bozor shartnomasi ichida): yaratiladi va biriktiriladi."""
+    from app.schemas import CustomerIn
+    from app.services import customer_service
+    _note(body.note)
+    site = await db.get(Site, body.site_id)
+    if site is None:
+        raise not_found("site")
+    access.check_scope(actor, site.district_id)
+    c = await customer_service.create(db, CustomerIn(name=body.name, district_id=site.district_id, stir=body.stir, phone=body.phone), actor)
+    return await set_site(db, actor, c.id, site.id, body.note)
 
 
 class ParentLinkIn(BaseModel):

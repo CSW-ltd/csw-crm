@@ -1,4 +1,4 @@
-"""D3b: umumiy nuqtalar (bozor): ko'rish — customers.view (legal tanlaydi); yaratish / ko'chirish — customers.location_confirm (GPS)."""
+"""D3b: umumiy nuqtalar (bozor): ko'rish — customers.view (legal tanlaydi); yaratish / tasdiqlash / ko'chirish — customers.location_confirm (GPS)."""
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,5 +27,6 @@ async def create_site(body: svc.SiteIn, user: User = Locator, db: AsyncSession =
 
 
 @router.put("/{site_id}")
-async def update_site(site_id: int, body: svc.SiteIn, user: User = Locator, db: AsyncSession = DB) -> dict:
+async def update_site(site_id: int, body: svc.SiteUpdateIn, user: User = Locator, db: AsyncSession = DB) -> dict:
+    """Bozorni tasdiqlash / ko'chirish — ichidagi tashkilotlar ro'yxati va ikkinchi tasdiq bilan (T1c)."""
     return await svc.update(db, user, site_id, body)

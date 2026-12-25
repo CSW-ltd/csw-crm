@@ -305,7 +305,7 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
   const onSite = form.requisites.site_id != null;
   const pickSite = (x: Site | null) => {
     setForm((f) => ({ ...f, requisites: { ...f.requisites, site_id: x?.id ?? null,
-      ...(x ? { lat: x.lat, lng: x.lng, geofence: x.geofence } : {}) } }));
+      ...(x?.status === "confirmed" ? { lat: x.lat, lng: x.lng, geofence: x.geofence } : {}) } }));
     setChecked(null);
   };
   const setReq = (k: ReqText, v: string) => { setForm({ ...form, requisites: { ...form.requisites, [k]: v } }); setChecked(null); };
@@ -401,11 +401,13 @@ export function ContractWizard({ districts, contractId, appeal, onClose, onDone 
                 ? <TextField select size="small" name="site_id" label={t("site_pick")} value={form.requisites.site_id ?? ""} sx={{ minWidth: 280 }}
                   error={!!errOf("site_id")} helperText={errOf("site_id") ? helper("site_id") : undefined}
                   onChange={(e) => pickSite(sites.find((x) => x.id === Number(e.target.value)) ?? null)}>
-                  {sites.map((x) => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
+                  {sites.map((x) => <MenuItem key={x.id} value={x.id}>{x.name}{x.status === "pending" ? ` (${t("mk_pending")})` : ""}</MenuItem>)}
                 </TextField>
                 : <Typography variant="body2" color="warning.main" id="site-none">{t("site_pick_none")}</Typography>)}
             </Stack>
-            {onSite ? <Alert severity="success" variant="outlined" sx={{ gridColumn: "1 / -1" }} id="ctr-site-loc">{t("site_loc_from")}</Alert>
+            {onSite ? (sites.find((x) => x.id === form.requisites.site_id)?.status === "pending"
+              ? <Alert severity="info" variant="outlined" sx={{ gridColumn: "1 / -1" }} id="ctr-site-loc">{t("mk_loc_later")}</Alert>
+              : <Alert severity="success" variant="outlined" sx={{ gridColumn: "1 / -1" }} id="ctr-site-loc">{t("site_loc_from")}</Alert>)
               : <CoordFields lat={form.requisites.lat} lng={form.requisites.lng} error={errOf("coords") ? helper("coords") : undefined}
               status={coordStatus()}
               onChange={(lat, lng) => { setForm((f) => ({ ...f, requisites: { ...f.requisites, lat, lng, geofence: null } })); setChecked(null); }} />}

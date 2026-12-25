@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import forbidden, invalid
 from app.models import (Appeal, Contract, ContractEvent, ContractRequest, Customer, CustomerContact, CustomerPhoto, District, Invoice,
-                        Payment, RegistryEntity, Request, RoleJournal, User)
+                        Payment, RegistryEntity, Request, RoleJournal, Site, User)
 from app.models.enums import Role, SituationLevel
 from app.services import access, notifications, situation
 from app.services.registry_sync import CONTRACT
@@ -52,7 +52,7 @@ async def plan(db: AsyncSession, district_ids: list[int]) -> dict:
     busy = set()
     for model, col in ((Invoice, Invoice.customer_id), (Payment, Payment.customer_id), (Request, Request.customer_id),
                        (Appeal, Appeal.customer_id), (ContractRequest, ContractRequest.customer_id), (CustomerPhoto, CustomerPhoto.customer_id),
-                       (Customer, Customer.parent_id)):
+                       (Customer, Customer.parent_id), (Site, Site.customer_id)):
         busy |= await _ids(db, model, col, cust_ids)
     custs = {c.id: c for c in (await db.execute(select(Customer).where(Customer.id.in_(cust_ids or [-1])))).scalars()}
     del_cust = [cid for cid in cust_ids if cid not in busy and custs[cid].source == "import" and not custs[cid].parent_id

@@ -47,7 +47,9 @@ async def test_site_lifecycle(world, client_factory, sessionmaker):
     assert d["customers"] == 1 and [x["id"] for x in d["customers_list"]] == [cid] and d["customers_list"][0]["contract"]["number"]
 
     # GPS nuqtani ko'chiradi — bog'langan korxona ham
-    r = await gps.put(f"/api/v1/sites/{sid}", json={**site, "lat": 40.65, "geofence": {"type": "circle", "radius": 200}})
+    move = {**site, "lat": 40.65, "geofence": {"type": "circle", "radius": 200}}
+    assert (await gps.put(f"/api/v1/sites/{sid}", json=move)).json()["error"]["code"] == "site_members_changed"  # tarkib ko'rilmagan
+    r = await gps.put(f"/api/v1/sites/{sid}", json={**move, "member_ids": [cid], "members_ok": True})
     assert r.status_code == 200, r.text
     async with sessionmaker() as s:
         c = await s.get(Customer, cid)

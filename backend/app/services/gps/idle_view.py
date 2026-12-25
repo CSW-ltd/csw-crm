@@ -151,6 +151,7 @@ async def _write(db: AsyncSession, user: User, vehicle_id: int, stopped: date | 
         rec = VehicleIdle(vehicle_id=vehicle_id)
         db.add(rec)
     rec.manual_date, rec.manual_place, rec.manual_set = stopped, place, schedule.today() if stopped else None
+    rec.manual_by_id = user.id if stopped or place else None
     text = f"To'xtagan sana kiritildi: {stopped:%d.%m.%Y}" if stopped else "To'xtagan sanasi noma'lum" if place \
         else "Qo'lda kiritilgan to'xtagan sana olib tashlandi"
     db.add(VehicleEvent(vehicle_id=vehicle_id, actor_id=user.id, action="idle", summary=text + (f", joyi: {place}" if place else "")))

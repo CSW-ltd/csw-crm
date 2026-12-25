@@ -252,3 +252,52 @@ async def test_no_gps_survives_sync(world, client_factory, sessionmaker):
         await fleet.sync_vehicles(db, sid, a, {1: "60 101 AB", 5: "40 555 CA"})
         await db.flush()
         assert v.is_active and not v.no_gps
+
+
+async def test_t1c_idle_rules(world, client_factory, sessionmaker, monkeypatch):
+    """Kiritilgan kundagi yurish hisobga olinadi; rahbar kiritganini dispetcher o'zgartirmaydi; dispetcher kiritgani tarixda."""
+    from app.services.gps.texnika_view import idle_since
+    a, v1 = world["districts"]["a"], world["vehicles"]["v1"]
+    today = schedule.today()
+    async with sessionmaker() as db:
+        db.add(VehicleIdle(vehicle_id=v1, manual_date=today - timedelta(days=50), manual_set=today - timedelta(days=3), last_move=today - timedelta(days=4), checked=True))
+        await db.commit()
+        assert (await idle_since(db, [v1], today))[v1] == (today - timedelta(days=50), False, True)
+        (await db.get(VehicleIdle, v1)).last_move = today - timedelta(days=3)  # kiritilgan kuni yurgan
+        await db.commit()
+        assert (await idle_since(db, [v1], today))[v1] == (today - timedelta(days=2), False, False)
+    gps, url = await client_factory("gps"), f"{G}/texnika/idle/{v1}"
+    day = str(today - timedelta(days=10))
+    assert (await gps.put(url, json={"stopped": day}, params={"district_id": a})).status_code == 200
+    async with sessionmaker() as db:
+        assert [e.action for e in (await db.execute(select(VehicleEvent).where(VehicleEvent.vehicle_id == v1))).scalars()] == ["idle"]
+        await db.commit()
+    admin = await client_factory("admin")
+    assert (await admin.put(f"{G}/idle/{v1}", json={"stopped": day, "place": "Garaj"})).status_code == 200
+    r = await gps.put(url, json={"stopped": None}, params={"district_id": a})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "idle_head_only"
+
+
+async def test_idle_search_is_split(world, client_factory, sessionmaker, monkeypatch):
+    """Oxirgi harakat qidiruvi run_day'dan alohida: bir chaqiruvda ko'pi `limit` mashina, xato bergani shu kuni qayta so'ralmaydi."""
+    a, v1 = await _setup(await client_factory("admin"), sessionmaker, world), world["vehicles"]["v1"]
+    mock_server.STATE["messages"][9002] = msgs(drive(date(2025, 1, 6), 7, 9))
+    runner, calls = texnika.Runner(LivePoller(transport=T)), []
+    real = texnika.last_move_date
+
+    async def spy(c, uid, *x):
+        calls.append(uid)
+        return await real(c, uid, *x)
+    monkeypatch.setattr(texnika, "last_move_date", spy)
+    async with sessionmaker() as db:
+        await runner.run_day(db, a, MON, utc(MON, 19))
+        assert calls == []  # hisob paytida tarix so'ralmaydi
+        assert await runner.find_idle(db, a, utc(MON, 19), limit=0) == 0
+        assert await runner.find_idle(db, a, utc(MON, 19)) >= 1
+        rec = await db.get(VehicleIdle, v1, populate_existing=True)
+        assert (rec.last_move, rec.checked) == (date(2025, 1, 6), True)
+        n = len(calls)
+        while await runner.find_idle(db, a, utc(MON, 20)):
+            pass
+        assert len(calls) == len(set(calls)) >= n
+    await runner.poller.close()

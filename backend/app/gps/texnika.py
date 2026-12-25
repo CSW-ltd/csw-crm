@@ -32,6 +32,7 @@ TZ = timezone(timedelta(hours=5))
 MOVE_KMH = 5   # shundan tez — harakatda
 STOP_KMH = 3   # shundan sekin — to'xtab turibdi
 IDLE_MAX_DAYS = 1200  # oxirgi xabardan orqaga qarab
+IDLE_PER_TICK = 2  # bir aylanishda (5 daqiqa) nechta mashinaning oxirgi harakati tarixdan qidiriladi
 MAX_KMH = 200  # undan tez «yurish» — GPS sakrashi
 
 
@@ -505,6 +506,7 @@ class Runner:
         self.trace_errors = 0  # oxirgi trace_day'da SmartGPS javob bermagan mashinalar
         self.retry: dict[tuple[int, date, bool], tuple[int, datetime]] = {}  # xato kun: (urinishlar, keyingi urinish vaqti)
         self.refit: set[tuple[int, date]] = set()  # T1: masofasi qayta tekshirilgan o'tgan kunlar
+        self.idle_tried: set[tuple[int, date]] = set()  # T1c: bugun oxirgi harakati qidirilgan mashinalar
         self.tried: set[tuple[int, date]] = set()  # G2: avtomatik to'ldirishda olingan o'tgan kunlar
 
     async def run_day(self, db: AsyncSession, district_id: int, day: date, now: datetime | None = None) -> dict:
@@ -520,8 +522,7 @@ class Runner:
         own = await feeds.own_source(db, district_id)  # hisobot shablonlari nomlari — tumanning o'z ulanishidan
         old = {r.vehicle_id: r for r in (await db.execute(select(VehicleDay).where(
             VehicleDay.vehicle_id.in_([v.id for v in vehicles] or [-1]), VehicleDay.day == day))).scalars()}
-        idle = {r.vehicle_id: r for r in (await db.execute(select(VehicleIdle).where(
-            VehicleIdle.vehicle_id.in_([v.id for v in vehicles] or [-1])))).scalars()}
+        moved: list[int] = []
         tpl_cache: dict[int, tuple] = {}
         trace: Trace | None = None
         d0 = day_start(day)
@@ -562,9 +563,7 @@ class Runner:
                     km = vals.get("probeg")
                     if sh and km is None:  # hisobotda masofa yo'q — bitta GPS sakrashi «yurgan kun» bo'lib qolmasin
                         km = vals["izkm"] = track_km(msgs, sh[0], sh[1])
-                    row.went = bool(sh) and km >= min_km
-                    if not row.went:
-                        await self._idle(db, c, uid, v.id, idle, day, now_ts, min_km)
+                    row.went = bool(sh) and km >= min_km  # yurmaganining oxirgi harakati — alohida, `find_idle`
                 except GpsError as e:
                     await self.poller._drop(src.id)
                     row.error = str(e)[:300]
@@ -575,15 +574,21 @@ class Runner:
             row.report = json.dumps(vals, separators=(",", ":"))
             row.timeline = json.dumps(segs, separators=(",", ":"))
             if row.went:
-                rec = idle.get(v.id)
-                if rec is None:
-                    rec = idle[v.id] = VehicleIdle(vehicle_id=v.id, checked=True)
-                    db.add(rec)
-                if rec.last_move is None or rec.last_move < day:
-                    rec.last_move, rec.checked, rec.updated_at = day, True, now
+                moved.append(v.id)
                 stats["went"] += 1
             db.add(row)
             stats["vehicles"] += 1
+        await db.flush()
+        # vehicle_idle faqat oxirida: SmartGPS javobini kutayotganda qatorlar qulflanib, xodimning saqlashini to'xtatmasin
+        idle = {r.vehicle_id: r for r in (await db.execute(select(VehicleIdle).where(VehicleIdle.vehicle_id.in_(moved or [-1]))
+                                                           .execution_options(populate_existing=True))).scalars()}
+        for vid in moved:
+            rec = idle.get(vid)
+            if rec is None:
+                rec = VehicleIdle(vehicle_id=vid, checked=True)
+                db.add(rec)
+            if rec.last_move is None or rec.last_move < day:
+                rec.last_move, rec.checked, rec.updated_at = day, True, now
         await db.flush()
         await yearly.refresh(db, [v.id for v in vehicles], day)  # oylik yig'indi («Mening mashinalarim» yillik hisobi)
         await db.commit()
@@ -623,16 +628,48 @@ class Runner:
         await db.commit()
         return n
 
-    async def _idle(self, db, c: WialonClient, uid: int, vehicle_id: int, idle: dict, day: date, now_ts: int, min_km: float):
-        """Oxirgi harakat sanasi bir marta GPS tarixidan topiladi; keyin har kuni yuritiladi (yurgan kun — run_day'da)."""
-        rec = idle.get(vehicle_id)
-        if rec is not None and rec.checked:
-            return
-        found, oldest = await last_move_date(c, uid, min(now_ts, day_start(day)), min_km)
-        if rec is None:
-            rec = idle[vehicle_id] = VehicleIdle(vehicle_id=vehicle_id)
-            db.add(rec)
-        rec.last_move, rec.min_since, rec.checked, rec.updated_at = found, None if found else oldest, True, utcnow()
+    async def find_idle(self, db: AsyncSession, district_id: int, now: datetime | None = None, limit: int = IDLE_PER_TICK) -> int:
+        """Yurmagan mashinalarning oxirgi harakat sanasini GPS tarixidan bir marta topadi (keyin run_day yuritadi). Uzoq turgan bittasiga
+        o'nlab so'rov ketadi — shuning uchun bir aylanishda ko'pi `limit` mashina, har biri alohida commit: birinchi kunda SmartGPS'ga
+        yuklama bo'linadi, uzilsa topilgani saqlanadi. Xato bergani shu kuni qayta so'ralmaydi. Qaytaradi: topilganlar."""
+        now = now or utcnow()
+        now_ts = int(now.replace(tzinfo=timezone.utc).timestamp())
+        today = now.replace(tzinfo=timezone.utc).astimezone(TZ).date()
+        self.idle_tried = {k for k in self.idle_tried if k[1] == today}
+        min_km = float((await cov_settings.get(db))["tex_min_km"])
+        top = select(VehicleDay.vehicle_id, func.max(VehicleDay.day).label("d")).where(VehicleDay.district_id == district_id).group_by(
+            VehicleDay.vehicle_id).subquery()
+        ids = list((await db.execute(select(VehicleDay.vehicle_id).join(top, (top.c.vehicle_id == VehicleDay.vehicle_id) & (top.c.d == VehicleDay.day))
+                                     .join(Vehicle, Vehicle.id == VehicleDay.vehicle_id)
+                                     .outerjoin(VehicleIdle, VehicleIdle.vehicle_id == VehicleDay.vehicle_id)
+                                     .where(Vehicle.is_active.is_(True), Vehicle.district_id == district_id, VehicleDay.has_gps.is_(True),
+                                            VehicleDay.went.is_(False), VehicleDay.error.is_(None),
+                                            VehicleIdle.vehicle_id.is_(None) | VehicleIdle.checked.is_(False))
+                                     .order_by(VehicleDay.vehicle_id))).scalars())
+        ids = [i for i in ids if (i, today) not in self.idle_tried][:limit]
+        links, n = await feeds.links(db, district_id, ids), 0
+        for vid in ids:
+            self.idle_tried.add((vid, today))
+            if vid not in links:
+                continue
+            src, uid = links[vid]
+            try:
+                c = await self.poller._client(db, src)
+                await db.commit()  # qidiruv uzoq — bu vaqtda tranzaksiya ochiq turmaydi
+                found, oldest = await last_move_date(c, uid, min(now_ts, day_start(today)), min_km)
+            except GpsError as e:
+                await self.poller._drop(src.id)
+                log.warning("oxirgi harakat: mashina %s: %s", vid, e)
+                continue
+            rec = await db.get(VehicleIdle, vid, populate_existing=True)
+            if rec is None:
+                rec = VehicleIdle(vehicle_id=vid)
+                db.add(rec)
+            if not (rec.checked and rec.last_move):  # qidiruv paytida yurgan bo'lsa — o'shanisi yangiroq
+                rec.last_move, rec.min_since, rec.checked, rec.updated_at = found, None if found else oldest, True, now
+            await db.commit()
+            n += 1
+        return n
 
     async def refit_day(self, db: AsyncSession, district_id: int, day: date) -> int:
         """T1: SmartGPS hisobotida masofasi bo'lmagan «yurgan» kunlar — masofa GPS izidan (`izkm`); min km'dan kam bo'lsa «yurmagan»ga
@@ -809,6 +846,12 @@ async def tick(sessionmaker: async_sessionmaker, runner: Runner, now: datetime |
                 runner.retry[key] = (tries, now + TRACE_RETRY * tries)
             else:
                 runner.traced.add(key)
+        async with sessionmaker() as db:  # yangi yurmaganlar va 0081'dan keyingi qayta qidiruv — oz-ozdan
+            try:
+                await runner.find_idle(db, did, now)
+            except Exception as e:  # noqa: BLE001
+                log.warning("oxirgi harakat, tuman %s: %s", did, e)
+                await db.rollback()
         for day, mark in jobs:
             async with sessionmaker() as db:
                 try:

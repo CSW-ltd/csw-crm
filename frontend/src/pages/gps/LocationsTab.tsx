@@ -20,6 +20,7 @@ import { CustomerPhotos } from "@/components/CustomerPhotos";
 import { useClosed } from "@/hooks/useClosed";
 import { CrmZones } from "@/components/gps/CrmZones";
 import { Bento } from "@/components/map/MapFrame";
+import { SitesTab } from "./SitesTab";
 
 const MapEditor = lazy(() => import("@/components/MapEditor"));
 type Filter = "all" | "missing" | "pending";
@@ -32,23 +33,30 @@ const distM = (a: [number, number], b: [number, number]) => {
 };
 
 /** districtId — dispatch oynasida tanlangan tuman; berilmasa — xodimning barcha tumanlari.
- *  Yuqorida: «Tasdiqlash navbati» yoki «SmartGPS geozonalari» (2026-12-21, CrmZones). */
-export function LocationsTab({ onCount, districtId }: { onCount?: (n: number) => void; districtId?: number }) {
+ *  Yuqorida: «Tasdiqlash navbati» yoki «SmartGPS geozonalari» (2026-12-21, CrmZones).
+ *  «Bozorlar» (T1c, 2026-12-25) — alohida menyu o'rnida: bozor chegarasi va tarkibi bir marta tasdiqlanadi. */
+export function LocationsTab({ onCount, districtId, districts, canSites }: { onCount?: (n: number) => void; districtId?: number;
+  districts: { id: number; name: string }[]; canSites: boolean }) {
   const { t } = useI18n();
-  const [view, setView] = useState<"queue" | "auto" | "smartgps">("queue");
+  const [view, setView] = useState<"queue" | "markets" | "auto" | "smartgps">("queue");
+  const [markets, setMarkets] = useState(0);  // tasdiq kutayotgan bozorlar
   const closed = useClosed();
   const shutZones = closed("gps_loc_smartgps", districtId);
-  const label = { queue: "loc_view_queue", auto: "loc_view_auto", smartgps: "loc_view_smartgps" } as const;
+  const label = { queue: "loc_view_queue", markets: "loc_view_markets", auto: "loc_view_auto", smartgps: "loc_view_smartgps" } as const;
   const tabs = <Stack direction="row" spacing={0.75}>
-    {(["queue", "auto", "smartgps"] as const).map((v) => <Chip key={v} data-loc-view={v} clickable onClick={() => setView(v)} color={view === v ? "primary" : "default"}
-      variant={view === v ? "filled" : "outlined"} label={t(label[v])} />)}
+    {(["queue", "markets", "auto", "smartgps"] as const).map((v) => <Chip key={v} data-loc-view={v} clickable onClick={() => setView(v)} color={view === v ? "primary" : "default"}
+      variant={view === v ? "filled" : "outlined"} label={v === "markets" && markets ? `${t(label[v])} · ${markets}` : t(label[v])} />)}
   </Stack>;
+  if (view === "markets") return <Stack spacing={1.5}>{tabs}<SitesTab districtId={districtId} districts={districts} canEdit={canSites}
+    onLoaded={(s) => { setMarkets(s.filter((x) => x.status === "pending").length);
+      locationsApi.queue(districtId).then((r) => onCount?.(r.items.length + r.markets_pending)).catch(() => undefined); }} /></Stack>;
   if (view === "smartgps") return <Stack spacing={1.5}>{tabs}<CrmZones districtId={districtId} /></Stack>;
   if (view === "auto") return <Stack spacing={1.5}>{tabs}<AutoMatchView districtId={districtId} shut={closed("gps_loc_confirm", districtId)} /></Stack>;
-  return <Stack spacing={1.5}>{tabs}<Queue onCount={onCount} districtId={districtId} smartgps={!shutZones} /></Stack>;
+  return <Stack spacing={1.5}>{tabs}<Queue onCount={onCount} districtId={districtId} smartgps={!shutZones} onMarkets={setMarkets} openMarkets={() => setView("markets")} /></Stack>;
 }
 
-function Queue({ onCount, districtId, smartgps }: { onCount?: (n: number) => void; districtId?: number; smartgps: boolean }) {
+function Queue({ onCount, districtId, smartgps, onMarkets, openMarkets }: { onCount?: (n: number) => void; districtId?: number; smartgps: boolean;
+  onMarkets: (n: number) => void; openMarkets: () => void }) {
   const { t } = useI18n();
   const [data, setData] = useState<LocationQueue | null>(null);
   const [sel, setSel] = useState<number | null>(null);
@@ -57,10 +65,10 @@ function Queue({ onCount, districtId, smartgps }: { onCount?: (n: number) => voi
   const [full, setFull] = useState(false);  // to'liq ekran ish joyi (2026-12-22) — shartnoma almashsa ham saqlanadi
   const load = useCallback(async () => {
     const r = await locationsApi.queue(districtId);
-    setData(r); onCount?.(r.items.length);
+    setData(r); onCount?.(r.items.length + r.markets_pending); onMarkets(r.markets_pending);
     return r;
-  }, [onCount, districtId]);
-  useEffect(() => { load().then((r) => setSel(r.items[0]?.customer.id ?? null)).catch(() => setData({ items: [], confirmed_today: 0 })); }, [load]);
+  }, [onCount, districtId, onMarkets]);
+  useEffect(() => { load().then((r) => setSel(r.items[0]?.customer.id ?? null)).catch(() => setData({ items: [], confirmed_today: 0, markets_pending: 0 })); }, [load]);
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const shown = useMemo(() => {
@@ -97,6 +105,8 @@ function Queue({ onCount, districtId, smartgps }: { onCount?: (n: number) => voi
         {kpi(t("loc_k_oldest"), oldest ? t("loc_days", { n: daysSince(oldest.since) ?? 0 }) : "—", undefined,
           oldest?.contract ? t("loc_k_oldest_d", { n: oldest.contract.number }) : undefined, "oldest")}
       </Stack>
+      {data.markets_pending > 0 && <Alert severity="warning" id="loc-markets" action={<Button color="inherit" size="small" onClick={openMarkets}>{t("mk_open")}</Button>}>
+        {t("mk_pending_n", { n: data.markets_pending })}</Alert>}
       {!items.length ? <Alert severity="success">{t("loc_empty")}</Alert> :
       <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", lg: "430px minmax(0, 1fr)" }, alignItems: "start" }}>
         <Paper variant="outlined" sx={{ p: 1.5 }}>

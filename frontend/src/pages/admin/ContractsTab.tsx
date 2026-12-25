@@ -21,6 +21,7 @@ import { CONTRACTS_CHANGED, ContractWizard, DeleteContractDialog, saveBlob, Stat
 import DeleteIcon from "@mui/icons-material/DeleteOutline";
 import { usePersisted } from "@/hooks/usePersisted";
 import { Pager, usePageSize } from "@/components/Pager";
+import { SiteDialog } from "@/pages/gps/SitesTab";
 import { DropZone } from "@/components/DropZone";
 import { PeriodFilter, usePeriod } from "@/components/PeriodFilter";
 import { XTable, XTd, XTh } from "@/components/XTable";
@@ -300,7 +301,7 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
             {row("signed_on", c.signed_on)}{row("ctr_period", `${c.valid_from} — ${c.valid_to}`)}
           </Box>
           <UsageBar c={c} />
-          {isLegal && cu && !fnShut("legal_links", cu.district_id) && <LinksBlock c={c} reload={() => contractsApi.get(c.id).then(setC).catch(fail)} />}
+          {isLegal && cu && !fnShut("legal_links", cu.district_id) && <LinksBlock c={c} districts={districts} reload={() => contractsApi.get(c.id).then(setC).catch(fail)} />}
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button size="small" variant="outlined" onClick={() => openDoc(contractsApi.document(c.id, "pdf"))}>{t("ctr_open_pdf")}</Button>
             <Button size="small" variant="outlined" onClick={() => contractsApi.document(c.id, "docx").then((b) => saveBlob(b, `shartnoma_${(c.number ?? "loyiha").replace(/\W+/g, "_")}.docx`)).catch(fail)}>{t("ctr_word")}</Button>
@@ -383,7 +384,7 @@ function ContractView({ id, isLegal, isAcc, districts, startReturn, onClose, onC
 const LINK_NOTE_MIN = 10;
 /** Mavjud shartnomalar uchun filial va bozor (2026-12-21): shartnoma har qanday holatda — o'zgarmaydi, faqat korxona bozori /
  * bosh tashkiloti; har amalda izoh ≥10. Bozordan chiqarilsa joylashuv «kutilmoqda» (GPS qayta tasdiqlaydi). */
-function LinksBlock({ c, reload }: { c: ContractItem; reload: () => void }) {
+function LinksBlock({ c, districts, reload }: { c: ContractItem; districts: RefData["districts"]; reload: () => void }) {
   const { t, tErr } = useI18n();
   const cu = c.customer!;
   const [sites, setSites] = useState<Site[]>([]);
@@ -400,6 +401,16 @@ function LinksBlock({ c, reload }: { c: ContractItem; reload: () => void }) {
     contractsApi.head(stir).then((h) => setHead(h)).catch(() => setHead("none"));
   }, [stir]);
   const site = sites.find((x) => x.id === cu.site_id);
+  const isMarket = !!site && site.customer_id === cu.id;  // T1c: shartnoma bozorning o'zi bilan
+  const free = sites.filter((x) => x.customer_id == null);  // GPS chizgan, shartnomasi hali ko'rsatilmagan bozorlar
+  const [openSite, setOpenSite] = useState(false);
+  const [marketId, setMarketId] = useState<number | "new">("new");
+  const loadSites = () => sitesApi.list(cu.district_id).then(setSites).catch(() => setSites([]));
+  const openMarket = async () => {
+    setBusy(true);
+    try { await contractsApi.openMarket(cu.id, marketId === "new" ? null : marketId); toast(t("mk_opened"), "success"); await loadSites(); reload(); }
+    catch (e) { toast(tErr(errorCode(e), errorMessage(e)), "error"); } finally { setBusy(false); }
+  };
   const canParent = !cu.parent_id && !cu.stir && !cu.pinfl;  // o'z STIRi bor korxona — alohida kontragent
   const close = () => { setMode(null); setNote(""); setSiteId(""); setStir(""); };
   const ok = note.trim().length >= LINK_NOTE_MIN && (mode !== "site" || siteId !== "")
@@ -419,7 +430,8 @@ function LinksBlock({ c, reload }: { c: ContractItem; reload: () => void }) {
           <Typography variant="caption" color="text.secondary">{t("site_pick")}</Typography>
           <Typography variant="body2" id="lnk-site">{site?.name ?? (cu.site_id ? `#${cu.site_id}` : t("lnk_no_site"))}</Typography>
         </Box>
-        {cu.site_id ? <Button size="small" color="warning" id="lnk-site-out" onClick={() => setMode("site_out")}>{t("lnk_site_out")}</Button>
+        {isMarket ? <Button size="small" variant="outlined" id="mk-members" onClick={() => setOpenSite(true)}>{t("mk_members_btn", { n: site.customers })}</Button>
+          : cu.site_id ? <Button size="small" color="warning" id="lnk-site-out" onClick={() => setMode("site_out")}>{t("lnk_site_out")}</Button>
           : <Button size="small" id="lnk-site-in" disabled={!sites.length} onClick={() => setMode("site")}>{t(sites.length ? "lnk_site_in" : "site_pick_none")}</Button>}
         <Box sx={{ flex: 1, minWidth: 200 }}>
           <Typography variant="caption" color="text.secondary">{t("lnk_head")}</Typography>
@@ -428,6 +440,19 @@ function LinksBlock({ c, reload }: { c: ContractItem; reload: () => void }) {
         {cu.parent_id ? <Button size="small" color="warning" id="lnk-parent-out" onClick={() => setMode("parent_out")}>{t("lnk_parent_out")}</Button>
           : canParent && <Button size="small" id="lnk-parent-in" onClick={() => setMode("parent")}>{t("lnk_parent_in")}</Button>}
       </Stack>
+      {isMarket && <Alert severity={site.status === "pending" ? "warning" : "success"} variant="outlined" sx={{ mt: 1.5 }} id="mk-state">
+        {t(site.status === "pending" ? "mk_state_pending" : "mk_state_ok")}</Alert>}
+      {!cu.site_id && !mode && <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }} sx={{ mt: 1.5 }} id="mk-open">
+        <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>{t("mk_open_hint")}</Typography>
+        {free.length > 0 && <TextField select size="small" label={t("site_pick")} value={marketId} sx={{ minWidth: 200 }}
+          onChange={(e) => setMarketId(e.target.value === "new" ? "new" : Number(e.target.value))}>
+          <MenuItem value="new">{t("mk_new")}</MenuItem>
+          {free.map((x) => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
+        </TextField>}
+        <Button size="small" variant="outlined" id="mk-open-btn" disabled={busy} onClick={openMarket}>{t("mk_open_btn")}</Button>
+      </Stack>}
+      {openSite && site && <SiteDialog site={site} districtId={cu.district_id} districts={districts} canEdit={false} legal
+        onClose={() => { setOpenSite(false); loadSites(); reload(); }} onSaved={() => undefined} />}
       {mode && <Stack spacing={1.5} sx={{ mt: 1.5 }} id="lnk-form">
         <Typography variant="subtitle2">{t(`lnk_title_${mode}` as MessageKey)}</Typography>
         {mode === "site" && <TextField select size="small" id="lnk-site-pick" label={t("site_pick")} value={siteId}

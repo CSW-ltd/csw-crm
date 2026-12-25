@@ -8,11 +8,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import invalid, not_found
+from app.core.errors import conflict, invalid, not_found
 from app.db.base import utcnow
-from app.models import Contract, Customer, SituationEvent, User
+from app.models import Contract, Customer, Site, SituationEvent, User
 from app.models.enums import LocationStatus, SituationLevel
-from app.services import access, notifications, schedule, situation
+from app.services import access, notifications, schedule, sites, situation
 from app.services.geo import SMARTGPS_POINTS, SMARTGPS_RADIUS, coords_error, distance_m, geofence_error
 
 QUEUE_STATUSES = ("signed", "returned", "approved", "draft", "review", "ready", "sent")  # shartnomasi bor korxonalar (loyiha va B2 jarayoni ham)
@@ -35,7 +35,8 @@ async def queue(db: AsyncSession, actor: User, district_ids: list[int] | None = 
     """Tasdiqlanmagan joylashuvlar (o'z tumanlari): legal kiritgan (kutilmoqda) yoki umuman yo'q («to'ldirish kerak»).
     L: eng uzoq kutayotgani yuqorida (`since` — oxirgi shartnoma yaratilgan vaqt); `confirmed_today` — bugun tasdiqlanganlar."""
     has_contract = select(Contract.id).where(Contract.customer_id == Customer.id, Contract.status.in_(QUEUE_STATUSES)).exists()
-    q = select(Customer).where(Customer.location_status != LocationStatus.confirmed, has_contract).order_by(Customer.id.desc()).limit(500)
+    in_pending = select(Site.id).where(Site.id == Customer.site_id, Site.status == "pending").exists()  # bozor bilan birga tasdiqlanadi
+    q = select(Customer).where(Customer.location_status != LocationStatus.confirmed, has_contract, ~in_pending).order_by(Customer.id.desc()).limit(500)
     done = select(func.count()).select_from(Customer).where(Customer.location_status == LocationStatus.confirmed,
                                                             Customer.location_confirmed_at >= _today_start())
     s = access.scope(actor)
@@ -54,7 +55,8 @@ async def queue(db: AsyncSession, actor: User, district_ids: list[int] | None = 
                       "since": ct.created_at.isoformat(timespec="seconds") if ct and ct.created_at else None,
                       "state": "missing" if c.lat is None or c.lng is None else "pending"})
     items.sort(key=lambda x: (x["since"] is None, x["since"] or "", x["customer"]["id"]))
-    return {"items": items, "confirmed_today": (await db.execute(done)).scalar_one()}
+    return {"items": items, "confirmed_today": (await db.execute(done)).scalar_one(),
+            "markets_pending": await sites.pending_count(db, actor, district_ids)}
 
 
 def _today_start() -> datetime:
@@ -152,6 +154,8 @@ async def confirm(db: AsyncSession, actor: User, customer_id: int, body: Confirm
     if not c:
         raise not_found("customer")
     access.check_scope(actor, c.district_id)
+    if await sites.owned(db, c.id):  # aks holda bozor va ichidagilar eski joyda qolib ketardi
+        raise conflict("site_owner_location", "Bozor chegarasi «Bozorlar» ro'yxatida, tarkibi bilan birga o'zgartiriladi")
     from app.services.gps import zone_requests
     await zone_requests.contract_guard(db, actor, c.id)
     if body.geozone_id is not None:

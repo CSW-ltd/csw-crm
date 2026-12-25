@@ -12,7 +12,8 @@ export const sitesApi = {
   list: (district_id?: number) => api.get<Site[]>("/sites", { params: { district_id } }).then((r) => r.data),
   get: (id: number) => api.get<SiteDetail>(`/sites/${id}`).then((r) => r.data),
   create: (body: SiteBody) => api.post<Site>("/sites", body).then((r) => r.data),
-  update: (id: number, body: SiteBody) => api.put<Site>(`/sites/${id}`, body).then((r) => r.data),
+  /** T1c: tasdiqlash / ko'chirish — ko'rilgan tarkib va ikkinchi tasdiq bilan */
+  update: (id: number, body: SiteBody & { member_ids?: number[]; members_ok?: boolean; exclude?: number[]; comment?: string | null; smartgps?: boolean }) => api.put<Site>(`/sites/${id}`, body).then((r) => r.data),
 };
 export const geozonesApi = {
   tree: (district_id?: number) => api.get<GzTree>("/gps/geozones/tree", { params: { district_id } }).then((r) => r.data),
@@ -664,6 +665,11 @@ export const contractsApi = {
   /** Mavjud shartnomalar uchun filial va bozor (2026-12-21): shartnoma o'zgarmaydi, izoh ≥10 */
   linkSite: (customerId: number, site_id: number | null, note: string) =>
     api.post<{ id: number; site_id: number | null; location_status: string }>(`/contracts/customers/${customerId}/site`, { site_id, note }).then((r) => r.data),
+  /** T1c: bozor shartnomasi — belgilash / bekor qilish, CRM'da yo'q tashkilotni qo'shish */
+  openMarket: (customerId: number, site_id: number | null) => api.post<{ id: number; status: string }>(`/contracts/customers/${customerId}/market`, { site_id }).then((r) => r.data),
+  closeMarket: (customerId: number, note: string) => api.post(`/contracts/customers/${customerId}/market/undo`, { note }).then((r) => r.data),
+  addMarketMember: (body: { site_id: number; name: string; stir: string | null; phone: string | null; note: string }) =>
+    api.post<{ id: number }>("/contracts/customers/market-member", body).then((r) => r.data),
   linkParent: (customerId: number, stir: string | null, note: string) =>
     api.post<{ id: number; parent_id: number | null }>(`/contracts/customers/${customerId}/parent`, { stir, note }).then((r) => r.data),
   head: (stir: string) => api.get<{ id: number; name: string; district_id: number; is_branch: boolean }>("/contracts/head", { params: { stir } }).then((r) => r.data),

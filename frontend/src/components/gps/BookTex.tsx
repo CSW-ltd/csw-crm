@@ -7,7 +7,7 @@ import { type Drill, DrillNum } from "./TexDetail";
 import { todayIso } from "@/components/PeriodFilter";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
-import { IdleNote, idleDays, isInactive } from "./IdleNote";
+import { IdleNote, IdleShort, idleDays, isInactive } from "./IdleNote";
 import type { BookGroups, BookTex, BookTexDay, TexReport, TexRow, TexValues } from "@/types";
 
 const MV = "#2e7d32", ST = "#f9a825", IDLE = "#d32f2f";
@@ -73,7 +73,8 @@ export function TexJami({ d, onDrill }: { d: BookTex; onDrill?: (x: Drill) => vo
   const row = (r: BookTex["rows"][number], i: number) => <tr key={r.vehicle_id} data-veh={r.plate}>
     <XTd num>{i + 1}</XTd>
     <XTd><Typography sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, fontSize: 14 }}>{r.plate}</Typography>
-      {r.model && <Typography variant="caption" color="text.secondary">{r.model}</Typography>}</XTd>
+      {r.model && <Typography variant="caption" color="text.secondary">{r.model}</Typography>}
+      {!r.moved && isInactive(r.idle) && <IdleShort idle={r.idle!} p={r.place} />}</XTd>
     {JAMI.map(([key, u]) => <XTd key={key} num sx={(key === "stuck" || key === "sp3") && (r.values[key] ?? 0) > 0 ? { color: IDLE, fontWeight: 700 } : undefined}>
       {key === "stuck" ? (r.moved ? "" : r.idle ? idleDays(r.idle, t("tex_no_history")) : int(r.values.stuck)) : num(key, r.values[key], u, { id: r.vehicle_id, plate: r.plate })}</XTd>)}
     <XTd sx={{ fontSize: 13, minWidth: 220 }}>{r.moved ? t("tx_moved_to", { to: r.moved.to ?? "—", d: r.moved.day ? dmy(r.moved.day) : "—" }) : r.idle && <IdleNote idle={r.idle} p={r.place} />}</XTd>
@@ -121,7 +122,7 @@ export function TexDaySheet({ rep, sel, onSel, onDrill }: { rep: TexReport; sel:
       <XTd num sx={sel === x.vehicle_id ? { bgcolor: "action.selected" } : undefined}>{n}{x.flag && <Tooltip title={t(`tx_flag_${x.flag}` as MessageKey)}>
         <Box component="span" data-flag={x.flag} sx={{ ml: 0.5, fontWeight: 800, color: x.flag === "unplanned" ? "error.main" : "warning.main" }}>!</Box>
       </Tooltip>}</XTd>
-      <XTd sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap" }}>{x.plate}</XTd>
+      <XTd sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap" }}>{x.plate}{!x.went && isInactive(x.idle) && <IdleShort idle={x.idle!} p={x.place} />}</XTd>
       <XTd sx={{ fontFamily: "ui-monospace, monospace", fontWeight: 700, whiteSpace: "nowrap", color: MV }}>{x.went ? x.plate : ""}</XTd>
       <XTd sx={{ fontSize: 13 }}>{x.driver ?? ""}</XTd>
       <XTd sx={{ fontSize: 13, minWidth: 160 }}>{place}</XTd>

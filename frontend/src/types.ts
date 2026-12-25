@@ -125,13 +125,17 @@ export type LocationStatus = "none" | "pending" | "confirmed";
 
 export type CustomerKind = "legal" | "self_employed";
 /** D3b: umumiy nuqta (bozor) */
-export interface Site { id: number; district_id: number; kind: string; name: string; lat: number; lng: number; geofence: Geofence;
+export interface Site { id: number; district_id: number; kind: string; name: string; lat: number | null; lng: number | null; geofence: Geofence | null;
+  /** T1c: pending — GPS joylashuvini tarkibi bilan hali tasdiqlamagan; owner — bozor boshqaruvi va shartnomasi */
+  status: "pending" | "confirmed"; customer_id: number | null; confirmed_at: string | null;
+  owner: { id: number; name: string; contract: SiteContract | null } | null;
   created_at: string; customers: number; active_contracts: number; month_m3: number }
+export interface SiteContract { id: number; number: string; status: ContractStatus; active: boolean }
 /** Bozor kartasi: biriktirish uchun tumandagi korxona (site — hozir boshqa bozorda bo'lsa nomi) */
 export interface SiteCandidate { id: number; name: string; code: string | null; stir: string | null; site: string | null }
 export interface SiteDetail extends Site {
-  customers_list: { id: number; name: string; brand: string | null; code: string | null;
-    contract: { id: number; number: string; status: ContractStatus; active: boolean } | null }[] }
+  customers_list: { id: number; name: string; brand: string | null; code: string | null; stir: string | null; lat: number | null; lng: number | null;
+    location_status: LocationStatus; location_source: string | null; contract: SiteContract | null }[] }
 /** D2c: bino rasmi (JPEG, serverda o'tkazilgan) */
 export interface CustomerPhoto { id: number; width: number; height: number; size: number; created_at: string }
 export interface Customer {
@@ -536,7 +540,7 @@ export interface LocationQueueItem {
   since: string | null;
   state: "pending" | "missing";
 }
-export interface LocationQueue { items: LocationQueueItem[]; confirmed_today: number }
+export interface LocationQueue { items: LocationQueueItem[]; confirmed_today: number; markets_pending: number }
 /** SmartGPS'dagi mavjud geozona (2026-12-22): tanlansa — shakl CRM'ga, shartnoma o'sha geozonaga bog'lanadi. */
 export interface PickZone { id: number; name: string; kind: "polygon" | "circle"; groups: string[]; distance_m: number | null; match: "exact" | "part" | null;
   suggest: boolean; color: string | null; taken: { customer: string; contract: string | null } | null; mine: boolean;

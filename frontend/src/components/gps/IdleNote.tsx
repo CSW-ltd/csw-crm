@@ -10,6 +10,14 @@ export const isInactive = (i: IdleInfo | null | undefined) => !!i && (i.days == 
 /** Kunlar soni; tarix boshidan beri turgani — «≥ N». */
 export const idleDays = (i: IdleInfo, none: string) => (i.days == null ? none : `${i.unknown ? "≥ " : ""}${i.days}`);
 
+/** Raqam ostidagi qisqa qator: necha kundan beri va qayerda — o'ngdagi «Holati va joyi» ustunigacha surmasdan ko'rinadi. */
+export function IdleShort({ idle, p }: { idle: IdleInfo; p?: IdlePlace | null }) {
+  const { t } = useI18n();
+  const where = p?.note || [p?.mahalla, p?.district].filter(Boolean).join(", ");
+  return <Box component="span" data-idle-short sx={{ display: "block", fontFamily: "body1.fontFamily", fontWeight: 600, fontSize: 12, color: "error.main", whiteSpace: "normal", maxWidth: 200 }}>
+    {idle.days == null ? t("tx_since_unknown") : t("tex_idle_days", { n: idleDays(idle, "") })}{where ? ` · ${where}` : ""}</Box>;
+}
+
 export function IdleNote({ idle, p }: { idle: IdleInfo; p?: IdlePlace | null }) {
   const { t } = useI18n();
   const area = [p?.mahalla, p?.district].filter(Boolean).join(", ");

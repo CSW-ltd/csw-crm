@@ -30,9 +30,10 @@ def allowed() -> bool:
 
 
 def registry() -> dict:
-    from app.scenarios import district_boundary, geozone_requests, geozone_rules, geozone_writes, geozones, idle_vehicles, reports, trails, two_districts, write_no_resource, zone_pick, zones_gone
+    from app.scenarios import district_boundary, geozone_requests, geozone_rules, geozone_writes, geozones, idle_vehicles, market_contract, reports, trails, two_districts, write_no_resource, zone_pick, zones_gone
     return {"zone_pick": zone_pick, "zones_gone": zones_gone, "geozones": geozones, "geozone_rules": geozone_rules,
             "district_boundary": district_boundary, "two_districts": two_districts,
             "geozone_requests": geozone_requests,
             "geozone_writes": geozone_writes, "trails": trails, "reports": reports,
-            "write_no_resource": write_no_resource, "idle_vehicles": idle_vehicles}  # tartib muhim: zones_gone zone_pick olib kelgan geozonalardan
+            "write_no_resource": write_no_resource, "idle_vehicles": idle_vehicles,
+            "market_contract": market_contract}  # tartib muhim: zones_gone zone_pick olib kelgan geozonalardan

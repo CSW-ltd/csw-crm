@@ -111,6 +111,23 @@ async def link_site(customer_id: int, body: links.SiteLinkIn, user: User = Legal
     return await links.set_site(db, user, customer_id, body.site_id, body.note)
 
 
+@router.post("/customers/{customer_id}/market")
+async def open_market(customer_id: int, body: links.MarketIn, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """T1c: shartnoma bozor bilan — ichiga tashkilotlar biriktiriladi, GPS joylashuvini tarkibi bilan tasdiqlaydi."""
+    return await links.open_market(db, user, customer_id, body)
+
+
+@router.post("/customers/{customer_id}/market/undo")
+async def close_market(customer_id: int, body: links.SiteLinkIn, user: User = Legal, db: AsyncSession = DB) -> dict:
+    return await links.close_market(db, user, customer_id, body.note)
+
+
+@router.post("/customers/market-member", status_code=201)
+async def add_market_member(body: links.MemberIn, user: User = Legal, db: AsyncSession = DB) -> dict:
+    """Bozordagi, CRM'da hali yo'q tashkilot (shartnomasiz) — yaratib biriktirish."""
+    return await links.add_member(db, user, body)
+
+
 @router.post("/customers/{customer_id}/parent")
 async def link_parent(customer_id: int, body: links.ParentLinkIn, user: User = Legal, db: AsyncSession = DB) -> dict:
     """Bosh tashkilotga filial sifatida bog'lash (STIR / JSHSHIR) yoki uzish (stir = null); izoh ≥10."""

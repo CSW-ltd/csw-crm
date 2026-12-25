@@ -247,17 +247,22 @@ class Customer(TimestampMixin, Base):
 
 
 class Site(TimestampMixin, Base):
-    """D3b: umumiy nuqta (bozor) — bir nechta korxona bitta idish/maydondan foydalanadi. GPS yaratadi va joylashuvini belgilaydi;
-    legal korxonani shartnomada nuqtaga bog'laydi. Hajm korxonalarga taqsimlanmaydi (har korxona o'z shartnomasi bo'yicha)."""
+    """D3b: umumiy nuqta (bozor) — bir nechta korxona bitta idish/maydondan foydalanadi. T1c (2026-12-25): legal bozor shartnomasidan
+    ochadi (customer_id — bozor boshqaruvi) va tashkilotlarni biriktiradi → `pending`; GPS joylashuvini tarkibi bilan tasdiqlaydi
+    (`confirmed`) — ichidagi barcha korxonalar joylashuvi ham tasdiqlanadi. Hajm korxonalarga taqsimlanmaydi."""
     __tablename__ = "sites"
     id: Mapped[int] = mapped_column(primary_key=True)
     district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
     kind: Mapped[str] = mapped_column(String(20), default="market", server_default="market")
     name: Mapped[str] = mapped_column(String(200))
-    lat: Mapped[float] = mapped_column(Float)
-    lng: Mapped[float] = mapped_column(Float)
-    geofence: Mapped[str] = mapped_column(Text)
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    geofence: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id", name="fk_sites_customer", use_alter=True), unique=True)
+    status: Mapped[str] = mapped_column(String(10), default="confirmed", server_default="confirmed")  # pending | confirmed
+    confirmed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class CustomerPhoto(Base):
@@ -1233,6 +1238,7 @@ class VehicleIdle(Base):
     manual_date: Mapped[date | None] = mapped_column(Date)
     manual_set: Mapped[date | None] = mapped_column(Date)  # qo'lda kiritilgan kun: shu kungacha yozilgan yurishlardan ustun
     manual_place: Mapped[str | None] = mapped_column(String(200))
+    manual_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # kim kiritgan: rahbarnikini dispetcher o'zgartirmaydi
     min_since: Mapped[date | None] = mapped_column(Date)  # tarixda yurgani topilmadi — kamida shu kundan beri turibdi
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 

@@ -12,6 +12,8 @@
 #  3. api + web rasmlari, `up -d`, health; o'tmasa — oldingi rasm VA oldingi fayllar.
 #  4. edge o'zgargan bo'lsa — `up -d --force-recreate edge` (2–3 s) va `nginx -t`.
 # Migratsiyalar faqat oldinga ishlaydi: migratsiyali relizdan oldin csw-db'da `sudo systemctl start csw-backup`.
+# Eski versiyaga qaytish (T1c, 2026-12-25): eski rasm yangi migratsiyani bilmaydi va `alembic upgrade` da yiqiladi — shuning uchun
+# --rollback, eskiroq <sha> va avtomatik qaytishda api migratsiyasiz ishga tushadi (.no-migrate.yml). Baza yangi holatda qoladi.
 set -euo pipefail
 
 [[ -f compose.yml ]] || { echo "compose.yml topilmadi — deploy/app yoki deploy/test papkasida ishga tushiring" >&2; exit 2; }
@@ -27,7 +29,9 @@ case "$env_name" in
   test) branch=dev ;;
   *) echo "Faqat deploy/app (prod) yoki deploy/test papkasida ishga tushiring" >&2; exit 2 ;;
 esac
-repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
+repo=${CSW_DEPLOY_REPO:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)}
+NO_MIGRATE=.no-migrate.yml
+back=${CSW_DEPLOY_BACK:-0}  # 1 — eskiroq versiyaga qaytilyapti
 git_() { git -C "$repo" "$@"; }
 
 if [[ "${1:-}" == "--rollback" ]]; then
@@ -57,10 +61,18 @@ if [[ "${CSW_DEPLOY_SYNCED:-}" != "$new" ]]; then
     echo "✗ $new origin/$branch tarixida yo'q — $env_name serverga faqat $branch'dagi commit chiqadi" >&2; exit 2
   fi
   old_head=$(git_ rev-parse HEAD)
+  if [[ -n "$current" && "$current" != "$new" ]] && git_ merge-base --is-ancestor "$new" "$current" 2>/dev/null; then
+    back=1
+    self=$(mktemp)  # eski commitdagi deploy.sh migratsiyasiz qaytishni bilmaydi — shu nusxa davom etadi
+    cp "${BASH_SOURCE[0]}" "$self"
+  fi
   if [[ "$old_head" != "$new" ]]; then
     git_ -c advice.detachedHead=false checkout --quiet --detach "$new"
   fi
   echo "→ fayllar: ${old_head:0:7} → ${new:0:7}"
+  if [[ "$back" == 1 ]]; then
+    CSW_DEPLOY_SYNCED="$new" CSW_DEPLOY_OLD_HEAD="$old_head" CSW_DEPLOY_BACK=1 CSW_DEPLOY_REPO="$repo" exec bash "$self" "$new"
+  fi
   # yangi versiya (deploy.sh ham o'zgargan bo'lishi mumkin) — qolgan qadamlar shu bilan
   CSW_DEPLOY_SYNCED="$new" CSW_DEPLOY_OLD_HEAD="$old_head" exec bash "$repo/deploy/deploy.sh" "$new"
 fi
@@ -73,6 +85,15 @@ restore_files() {
 }
 
 compose() { IMAGE_TAG="$1" docker compose "${@:2}"; }
+# api faqat ilovani ishga tushiradi (backend/Dockerfile CMD'ning migratsiyasiz qismi)
+up_old() {
+  cat > "$NO_MIGRATE" <<'YML'
+services:
+  api:
+    command: ["uvicorn", "app.main:asgi_app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
+YML
+  IMAGE_TAG="$1" docker compose -f compose.yml -f "$NO_MIGRATE" up -d --remove-orphans
+}
 
 # ---------- 2. edge: sinov ----------
 edge_hash=""
@@ -107,7 +128,8 @@ health() {
 echo "→ $new rasmlari tortilmoqda"
 compose "$new" pull api web
 echo "→ ishga tushirilmoqda (eski: ${current:-—})"
-compose "$new" up -d --remove-orphans || echo "⚠ up to'liq tugamadi — health tekshirilmoqda" >&2
+up_new() { if [[ "$back" == 1 ]]; then echo "→ eskiroq versiya: api migratsiyasiz ishga tushadi"; up_old "$new"; else compose "$new" up -d --remove-orphans; fi; }
+up_new || echo "⚠ up to'liq tugamadi — health tekshirilmoqda" >&2
 
 if ! health "$new"; then
   echo "✗ health tekshiruvi o'tmadi. Loglar:" >&2
@@ -115,7 +137,8 @@ if ! health "$new"; then
   restore_files
   if [[ -n "$current" ]]; then
     echo "→ $current ga qaytarilmoqda (migratsiyalar qaytmaydi — kerak bo'lsa restore.sh)" >&2
-    compose "$current" up -d --remove-orphans
+    if [[ "$back" == 1 ]]; then compose "$current" up -d --remove-orphans; else up_old "$current"; fi || true
+    if health "$current"; then echo "✓ $current qaytarildi va ishlayapti" >&2; else echo "✗ $current ham ko'tarilmadi — ../dc logs api --tail 50" >&2; fi
   fi
   exit 1
 fi
