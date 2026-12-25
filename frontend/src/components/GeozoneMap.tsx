@@ -25,8 +25,10 @@ function pointsOf(z: Pick<GzShape, "kind" | "coords">): [number, number][] {
 function Fit({ zones, k }: { zones: GzShape[]; k: string }) {
   const map = useMap();
   useEffect(() => {
-    const pts = zones.flatMap(pointsOf);
-    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [24, 24], maxZoom: 17 });
+    // tuman / mahalla chegaralari bo'lsa — shularga: uzoqdagi bitta geozona butun xaritani kichraytirib yubormasin
+    const area = zones.filter((z) => z.node), base = area.length ? area : zones.filter((z) => z.layer === "boundary");
+    const pts = (base.length ? base : zones).flatMap(pointsOf);
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [24, 24], maxZoom: 17, animate: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, k]);
   return null;
@@ -48,7 +50,18 @@ function FitShapes({ zones, k, padRight = 0 }: { zones: GzShape[]; k: string; pa
   return null;
 }
 
-export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight, districts, live, ghosts, edit }: {
+/** Tanlangan mashinaga (bitta nuqta) yoki uning iziga yaqinlashish — k o'zgarganda (X1). */
+function Go({ pts, k }: { pts: [number, number][]; k: string }) {
+  const map = useMap();
+  useEffect(() => {
+    if (pts.length === 1) map.setView(pts[0], Math.max(map.getZoom(), 15), { animate: false });
+    else if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 17, animate: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, k]);
+  return null;
+}
+
+export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, focus, height = 640, full, onFull, overlay, padRight, districts, live, ghosts, edit, track, go }: {
   zones: GzShape[]; selected: number | null; onPick: (id: number) => void; fitKey: string;
   /** o'zgarganda xarita tanlangan geozonaga yaqinlashadi */
   focusKey?: string;
@@ -60,6 +73,8 @@ export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, 
   edit?: ZoneEditProps;
   /** jonli texnika qatlami (M2) */
   live?: LiveProps;
+  /** tanlangan mashinaning kunlik izi [lat, lng] va yaqinlashish nuqtalari (X1) */
+  track?: [number, number][]; go?: { pts: [number, number][]; k: string } | null;
   /** hudud (M): shu tumanlar chegarasidan tashqarida xarita yuklanmaydi; undefined — xodimning barcha tumanlari, null — cheklovsiz */
   districts?: number[] | null;
   /** o'ng tomonda karta ochiq bo'lsa — uning kengligi (px) */
@@ -69,9 +84,11 @@ export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, 
   const [vehBox, setVehBox] = useState("");
   const content = useMemo(() => {
     const p = [...zones, ...(focus?.zones ?? []), ...(ghosts ?? []).map((g) => g.shape)].flatMap(pointsOf);
+    if (track) p.push(...track);
+    if (go) p.push(...go.pts);
     if (vehBox) { const [s, w, n, e] = vehBox.split(",").map(Number); p.push([s, w], [n, e]); }
     return p;
-  }, [zones, focus, vehBox, ghosts]);
+  }, [zones, focus, vehBox, ghosts, track, go]);
   const pick = useRef(onPick);
   pick.current = edit ? () => undefined : onPick;
   const center = zones.length ? pointsOf(zones[0])[0] : ([41.3, 64.5] as [number, number]);
@@ -104,8 +121,10 @@ export default function GeozoneMap({ zones, selected, onPick, fitKey, focusKey, 
         return <Polygon key={k} positions={pointsOf(g.shape)} pathOptions={opt} eventHandlers={ev}>{tip}</Polygon>;
       })}
       {edit && <ZoneEdit key={edit.kind} {...edit} />}
+      {track && track.length > 1 && <Polyline positions={track} pathOptions={{ color: "#7b1fa2", weight: 4, opacity: 0.85, interactive: false }} />}
       {live && <LiveLayer {...live} onBox={setVehBox} />}
       {sel && focusKey && <FitShapes zones={[sel]} k={focusKey} padRight={padRight} />}
+      {go && <Go {...go} />}
       {focus && <FitShapes zones={focus.zones} k={focus.k} padRight={padRight} />}
     </MapContainer>
     </MapFrame>

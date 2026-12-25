@@ -1,6 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem,
-  Paper, Stack, TextField, Tooltip, Typography } from "@mui/material";
+  Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
 import ChevronIcon from "@mui/icons-material/ChevronRight";
 import FolderIcon from "@mui/icons-material/FolderOutlined";
 import TruckIcon from "@mui/icons-material/LocalShippingOutlined";
@@ -8,7 +8,7 @@ import LockIcon from "@mui/icons-material/LockOutlined";
 import MoreIcon from "@mui/icons-material/MoreVert";
 import CloseIcon from "@mui/icons-material/Close";
 import ShapeIcon from "@mui/icons-material/PentagonOutlined";
-import { geozonesApi, locationsApi } from "@/api/endpoints";
+import { geozonesApi, gpsApi, locationsApi } from "@/api/endpoints";
 import { errorCode, errorMessage } from "@/api/client";
 import { GZ_COLOR, type Ghost } from "@/components/GeozoneMap";
 import { ZoneForm, type ZoneFormState } from "@/components/gps/ZoneForm";
@@ -16,15 +16,14 @@ import { GeozoneRequests } from "./GeozoneRequests";
 import { WRITE_COLOR } from "./GeozoneWrites";
 import { ZoneRules } from "@/components/gps/ZoneRules";
 import { resetBoundaries } from "@/components/map/clip";
-import { STATE_COLOR, vehicleState } from "@/components/liveMapShared";
-import { useAgo } from "@/pages/gps/LiveTab";
+import { LiveStale, VehicleInfo, VehicleList, localDay } from "@/components/gps/MapVehicles";
 import { Bento } from "@/components/map/MapFrame";
 import { useCan } from "@/hooks/useCan";
 import { useClosed } from "@/hooks/useClosed";
 import { useI18n } from "@/i18n/I18nContext";
 import type { MessageKey } from "@/i18n/messages";
 import { toast } from "@/lib/alerts";
-import type { GpsScope, LiveVehicle, GzChanges, GzDraft, GzHit, GzLayer, GzNode, GzPlacement, GzShape, GzTree, GzZoneCard } from "@/types";
+import type { GpsScope, LiveVehicle, VehicleTrackDay, GzChanges, GzDraft, GzHit, GzLayer, GzNode, GzPlacement, GzShape, GzTree, GzZoneCard } from "@/types";
 
 const GeozoneMap = lazy(() => import("@/components/GeozoneMap"));
 const LAYERS: GzLayer[] = ["boundary", "stick", "msp", "kon", "contract", "poligon", "other"];
@@ -35,16 +34,26 @@ type Dlg = { kind: "create" | "rename"; node: GzNode; name: string } | { kind: "
   | { kind: "node"; zone: GzZoneCard; to: number | "" } | { kind: "shape"; node: GzNode; q: string; hits: GzHit[] | null }
   | { kind: "zdel"; zone: GzZoneCard; note: string } | { kind: "place"; data: GzPlacement | null; off: Set<number> };
 
+const LAYERS_KEY = "csw:map-layers", SIDE_KEY = "csw:map-side";
+/** Yoqilgan qatlamlar (null — hammasi); tanlov brauzerda saqlanadi. */
+const readLayers = (): Set<GzLayer> | null => {
+  try { const r = JSON.parse(localStorage.getItem(LAYERS_KEY) ?? "null"); const l = Array.isArray(r) ? LAYERS.filter((x) => r.includes(x)) : []; return l.length ? new Set(l) : null; } catch { return null; }
+};
+
 /**
- * Dispatch «Geozonalar» (G1a, 2026-12-22): chapda cheksiz guruh daraxti (Respublika › Viloyat › Tuman › …; SmartGPS guruhlari —
+ * Dispatch «Xarita» (X1, 2026-12-25): jonli xarita va geozonalar bitta oynada — chapda «Texnika» / «Geozonalar» tablari, xarita bitta
+ * (tab almashganda siljimaydi). «Geozonalar» yopilgan bo'lsa — GpsHome eski LiveTab'ni ko'rsatadi, «Jonli xarita» yopilsa — texnikasiz.
+ * Geozonalar (G1a, 2026-12-22): chapda cheksiz guruh daraxti (Respublika › Viloyat › Tuman › …; SmartGPS guruhlari —
  * avto papka), belgilanganlari xaritada; geozona / guruh kartasi. Guruh amallari — «⋮» menyusida (huquq bo'yicha).
  * G1b-3: geozonani chizish / o'zgartirish / o'chirish — tasdiq bilan (`GeozoneRequests`); SmartGPS'ga yozish — G1b-4.
  */
-export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle }: { districtId?: number; canGroups: boolean;
+export function GeozonesTab({ districtId, canGroups, canEdit, canLive, initialVehicle }: { districtId?: number; canGroups: boolean;
   /** geozonani chizish / o'zgartirish / o'chirish (G1b-3); shartnoma geozonasi — «Joylashuvni tasdiqlash» funksiyalari */
   canEdit?: boolean;
   /** jonli texnika (M2): «Jonli xarita» funksiyasi yopiq bo'lsa — ko'rsatilmaydi */
-  canLive?: boolean; onVehicle?: (id: number) => void }) {
+  canLive?: boolean;
+  /** boshqa bo'limdan kelganda tanlanadigan mashina */
+  initialVehicle?: number | null }) {
   const { t, tErr } = useI18n();
   const can = useCan();
   const closed = useClosed();
@@ -56,7 +65,16 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
   const [fitKey, setFitKey] = useState("");  // faqat belgilangan papkalar o'zgarganda — saqlash / o'chirishdan keyin xarita joyida qoladi
   const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [layer, setLayer] = useState<GzLayer | "all">("all");
+  const [layers, setLayersRaw] = useState<Set<GzLayer> | null>(readLayers);
+  const setLayers = (l: Set<GzLayer> | null) => { localStorage.setItem(LAYERS_KEY, JSON.stringify(l && [...l])); setLayersRaw(l); };
+  const toggleLayer = (l: GzLayer) => {
+    if (!layers) { setLayers(new Set([l])); return; }  // «Hammasi»dan — faqat shu qatlam, keyingilari qo'shiladi
+    const n = new Set(layers); if (n.has(l)) n.delete(l); else n.add(l);
+    setLayers(n.size && n.size < LAYERS.length ? n : null);
+  };
+  const [sideRaw, setSideRaw] = useState<"veh" | "zones">(() => (initialVehicle == null && localStorage.getItem(SIDE_KEY) === "zones" ? "zones" : "veh"));
+  const side = canLive ? sideRaw : "zones";
+  const setSide = (v: "veh" | "zones") => { localStorage.setItem(SIDE_KEY, v); setSideRaw(v); };
   const [selFolder, setSelFolder] = useState<number | null>(null);
   const [card, setCard] = useState<GzZoneCard | null>(null);
   const queued = card?.write?.state === "pending" && card.write.connected ? card.id : null;
@@ -71,11 +89,28 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
   const [menu, setMenu] = useState<{ el: HTMLElement; node: GzNode } | null>(null);
   const [dlg, setDlg] = useState<Dlg | null>(null);
   const [rules, setRules] = useState<{ folder_id?: number; geozone_id?: number } | null>(null);
-  const [showVeh, setShowVeh] = useState(() => localStorage.getItem("csw:gz-vehicles") !== "0");
-  const [veh, setVeh] = useState<{ list: LiveVehicle[]; staleMs: number }>({ list: [], staleMs: 300_000 });
-  const [vehId, setVehId] = useState<number | null>(null);
+  const [showVeh, setShowVeh] = useState(() => initialVehicle != null || localStorage.getItem("csw:gz-vehicles") !== "0");
+  const [veh, setVeh] = useState<{ list: LiveVehicle[]; staleMs: number; ready: boolean }>({ list: [], staleMs: 300_000, ready: false });
+  const [vehId, setVehId] = useState<number | null>(initialVehicle ?? null);
+  const [day, setDay] = useState(localDay());
+  const [track, setTrack] = useState<VehicleTrackDay | null>(null);
+  const [go, setGo] = useState<{ pts: [number, number][]; k: string } | null>(null);
+  const fitTrack = useRef(false);  // boshqa kun tanlanganda xarita izga yaqinlashadi
+  useEffect(() => {
+    setTrack(null);
+    if (vehId == null || !canLive) return;
+    let on = true;
+    gpsApi.track(vehId, day).then((r) => {
+      if (!on) return;
+      setTrack(r);
+      if (fitTrack.current && r.points.length > 1) setGo({ pts: r.points.map((p) => [p[0], p[1]]), k: `t${vehId}-${day}-${Date.now()}` });
+      fitTrack.current = false;
+    }).catch((e) => { if (on) fail(e); });
+    return () => { on = false; };
+  }, [vehId, day, canLive, fail]);
+  const trackPts = useMemo(() => track?.points.map((p) => [p[0], p[1]] as [number, number]), [track]);
   const liveScope = useMemo<GpsScope>(() => (districtId != null ? { district_id: districtId } : { all_districts: true }), [districtId]);
-  const onVehData = useCallback((list: LiveVehicle[], staleMs: number) => setVeh({ list, staleMs }), []);
+  const onVehData = useCallback((list: LiveVehicle[], staleMs: number) => setVeh({ list, staleMs, ready: true }), []);
   const [ed, setEd] = useState<{ zone: GzZoneCard | null; folder: GzNode | null; f: ZoneFormState } | null>(null);  // G1b-3: chizish / tahrir
   const [busy, setBusy] = useState(false);
   const [reqs, setReqs] = useState<GzChanges | null>(null);
@@ -91,7 +126,11 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
       return new Set(tr.nodes.filter((n) => n.level !== "district" && n.level !== "group").map((n) => n.id));
     });
     setShown((s) => {
-      if (s.size || districtId == null) return s;
+      if (s.size) return s;
+      if (districtId == null) {  // «Barcha tumanlarim»: 3 tagacha tuman — hammasi yoqiq, ko'p bo'lsa (rahbar) papkadan tanlanadi
+        const ds = tr.nodes.filter((n) => n.level === "district" && n.district_id);
+        return ds.length <= 3 ? new Set(ds.flatMap((n) => [n.id, U(n.district_id!)])) : s;
+      }
       const d = tr.nodes.find((n) => n.level === "district" && n.district_id === districtId);
       return d ? new Set([d.id, U(districtId)]) : s;
     });
@@ -126,19 +165,28 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
     geozonesApi.shapes(folders, ung).then((r) => { setZones(r.zones); setTruncated(r.truncated); setFitKey([...shown].sort().join(",")); }).catch(fail).finally(() => setLoading(false));
   }, [shown, tree, fail]);
 
+  const firstVeh = useRef(initialVehicle ?? null);
+  useEffect(() => {  // boshqa bo'limdan kelgan mashinaga bir marta yaqinlashish
+    if (!tree || (shown.size > 0 && !fitKey)) return;  // geozonalar yuklangach — aks holda ularning Fit'i xaritani uzoqlashtiradi
+    const v = firstVeh.current != null ? veh.list.find((x) => x.id === firstVeh.current) : null;
+    if (!v) return;
+    firstVeh.current = null;
+    if (v.position) setGo({ pts: [[v.position.lat, v.position.lng]], k: `i${v.id}` });
+  }, [veh, tree, shown, fitKey]);
+
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: zones.length };
     for (const z of zones) c[z.layer] = (c[z.layer] ?? 0) + 1;
     return c;
   }, [zones]);
   const visible = useMemo(() => {
-    if (ed?.zone) return zones.filter((z) => z.id !== ed.zone!.id && (layer === "all" || z.layer === layer));  // tahrirda eski shakl — alohida (uzuq chiziq)
-    const base = layer === "all" ? zones : zones.filter((z) => z.layer === layer);
+    if (ed?.zone) return zones.filter((z) => z.id !== ed.zone!.id && (!layers || layers.has(z.layer)));  // tahrirda eski shakl — alohida (uzuq chiziq)
+    const base = !layers ? zones : zones.filter((z) => layers.has(z.layer));
     if (card && !base.some((z) => z.id === card.id))  // qidiruvdan tanlangani — belgilanmagan guruhda bo'lsa ham ko'rinadi
       return [...base, { id: card.id, name: card.name, kind: card.kind, coords: card.coords, radius: card.radius_m, width: card.width_m,
         color: card.color, layer: card.layer, gone: !!card.gone_at, district_id: card.district_id }];
     return base;
-  }, [zones, layer, card, ed?.zone]);
+  }, [zones, layers, card, ed?.zone]);
   const ghosts = useMemo<Ghost[]>(() => {
     if (ed) return ed.zone ? [{ id: "old", shape: draftOf(ed.zone), color: "#6b7280", dashed: true, label: t("gzq_l_old") }] : [];
     return (reqs?.items ?? []).filter((r) => shown.size > 0 || r.geozone_id === card?.id).map((r) => ({ id: r.id, shape: (r.new ?? r.old)!, color: r.kind === "delete" ? "#dc2626" : "#ea580c", dashed: true,
@@ -202,6 +250,7 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
     setShown((s) => (s.has(n.id) ? s : new Set([...s, n.id])));
     geozonesApi.shapes([n.id], n.level === "district" && n.district_id ? [n.district_id] : []).then((r) => {
       const own = r.zones.filter((z) => z.node === n.id);
+      if (layers && r.zones.length && !r.zones.some((z) => layers.has(z.layer))) setLayers(new Set([...layers, ...r.zones.map((z) => z.layer)]));  // papka tanlandi, lekin qatlami o'chiq
       if (r.zones.length) setFocusShapes({ zones: own.length ? own : r.zones, k: `f${n.id}-${Date.now()}` });
     }).catch(fail);
   };
@@ -282,7 +331,6 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
   const header = (
       <Stack direction={{ xs: "column", sm: "row" }} alignItems={{ sm: "flex-end" }} spacing={1}>
         <Box sx={{ flex: 1 }}>
-          <Typography variant="h6" fontWeight={700}>{t("gz_title")}</Typography>
           <Typography variant="body2" color="text.secondary">
             {district ? t("gz_sub", { d: district.name, n: fmt(district.total) }) : t("gz_sub_all", { n: fmt(tree?.zones ?? 0) })}</Typography>
         </Box>
@@ -293,8 +341,8 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
   );
   const layersBar = (
       <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" data-gz-layers>
-        {(["all", ...LAYERS] as const).map((l) => <Chip key={l} clickable onClick={() => setLayer(l)} variant={layer === l ? "filled" : "outlined"}
-          color={layer === l ? "primary" : "default"} data-layer={l}
+        {(["all", ...LAYERS] as const).map((l) => <Chip key={l} clickable onClick={() => (l === "all" ? setLayers(null) : toggleLayer(l))}
+          variant={(l === "all" ? !layers : layers?.has(l)) ? "filled" : "outlined"} color={(l === "all" ? !layers : layers?.has(l)) ? "primary" : "default"} data-layer={l}
           icon={l === "all" ? undefined : <Box component="span" sx={{ width: 10, height: 10, borderRadius: "3px", bgcolor: GZ_COLOR[l], ml: "8px !important" }} />}
           label={`${t(`gz_layer_${l}` as MessageKey)} ${counts[l] ?? 0}`} />)}
         {canLive && <Tooltip title={t("gz_veh_hint", { n: veh.list.length - onMap })}><Chip clickable data-gz-vehicles icon={<TruckIcon />}
@@ -302,6 +350,12 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
           onClick={() => { localStorage.setItem("csw:gz-vehicles", showVeh ? "0" : "1"); setShowVeh(!showVeh); setVehId(null); }} /></Tooltip>}
       </Stack>
   );
+  const districtName = (id: number) => tree?.nodes.find((n) => n.level === "district" && n.district_id === id)?.name;
+  const pickVehicle = (v: LiveVehicle) => {
+    if (vehId === v.id) { setVehId(null); return; }
+    setCard(null); setSelFolder(null); setShowVeh(true); setVehId(v.id); setDay(localDay());
+    if (v.position) setGo({ pts: [[v.position.lat, v.position.lng]], k: `v${v.id}-${Date.now()}` });
+  };
   const treeBody = <>
           <Box sx={{ p: 1.25, borderBottom: 1, borderColor: "divider" }}>
             <TextField size="small" fullWidth label={t("gz_search")} value={q} onChange={(e) => setQ(e.target.value)} id="gz-search" />
@@ -316,6 +370,14 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
             </Box>) : <Typography color="text.secondary" sx={{ p: 2 }}>{t("gz_nothing")}</Typography>) : rows}
           </Box>
   </>;
+  const sideBody = <>
+    {canLive && <Tabs value={side} onChange={(_, v) => setSide(v)} variant="fullWidth" sx={{ borderBottom: 1, borderColor: "divider", minHeight: 42, flexShrink: 0 }}>
+      <Tab value="veh" label={`${t("map_side_veh")} · ${veh.list.length}`} data-map-side="veh" sx={{ minHeight: 42 }} />
+      <Tab value="zones" label={t("gz_nav")} data-map-side="zones" sx={{ minHeight: 42 }} />
+    </Tabs>}
+    {side === "veh" ? <VehicleList list={veh.list} ready={veh.ready} staleMs={veh.staleMs} selected={vehId} onPick={pickVehicle}
+      districtName={districtId == null ? districtName : undefined} /> : treeBody}
+  </>;
   const vehicle = showVeh && vehId != null ? veh.list.find((v) => v.id === vehId) ?? null : null;
   const oldDraft = useMemo(() => (ed?.zone ? draftOf(ed.zone) : null), [ed?.zone]);
   const canContract = can("customers.location_confirm") && !closed("gps_locations", card?.district_id ?? undefined);
@@ -325,8 +387,8 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
     withType={!ed.zone && !stick(ed.folder, ed.f)} busy={busy} onSave={saveEdit} onCancel={() => setEd(null)}
     saveLabel={t(tree?.can_rules || ed.zone?.layer === "contract" || (ed.zone ? ed.zone.rights.auto && !ed.zone.once : false) ? "save" : "gze_send")}
     hint={ed.zone?.layer === "contract" ? t("gze_contract_hint") : ed.zone && (ed.zone.layer === "msp" || ed.zone.layer === "kon") ? t("gze_visits_hint") : ed.zone?.once ? t("gze_once_hint")
-      : ed.folder?.kind === "mahalla" && ed.f.kind === "line" ? t("gze_stick_hint") : undefined} /> : vehicle ? <VehicleInfo v={vehicle} staleMs={veh.staleMs} district={tree?.nodes.find((n) => n.level === "district" && n.district_id === vehicle.district_id)?.name}
-    onClose={() => setVehId(null)} onOpen={onVehicle && (() => onVehicle(vehicle.id))} /> : (card || folder) ? <>
+      : ed.folder?.kind === "mahalla" && ed.f.kind === "line" ? t("gze_stick_hint") : undefined} /> : vehicle ? <VehicleInfo v={vehicle} staleMs={veh.staleMs} district={districtName(vehicle.district_id)}
+    onClose={() => setVehId(null)} day={day} onDay={(d) => { fitTrack.current = true; setDay(d); }} track={track} /> : (card || folder) ? <>
             <Stack direction="row" alignItems="flex-start">
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography variant="caption" color="text.secondary">
@@ -421,19 +483,19 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
   const map = (
     <Suspense fallback={<Box sx={{ height: 640, display: "grid", placeItems: "center" }}><CircularProgress /></Box>}>
       <GeozoneMap key={mapV} live={canLive ? { scope: liveScope, show: showVeh, selected: vehId, onData: onVehData,
-        onPick: (id) => { if (ed) return; setCard(null); setSelFolder(null); setVehId(id); } } : undefined} districts={districtId != null ? [districtId] : undefined} ghosts={ghosts}
+        onPick: (id) => { if (ed) return; setCard(null); setSelFolder(null); setDay(localDay()); setVehId(id); } } : undefined} districts={districtId != null ? [districtId] : undefined} ghosts={ghosts} track={vehicle ? trackPts : undefined} go={go}
         edit={ed ? { kind: ed.f.kind, value: ed.f.draft, width: ed.f.width, onChange: (draft) => setEd((x) => x && { ...x, f: { ...x.f, draft } }) } : undefined} zones={visible} selected={card?.id ?? null} onPick={(id) => pickZone(id, true)} focusKey={focus} focus={focusShapes}
         fitKey={fitKey} full={full} onFull={setFull} padRight={full ? 440 : ed ? 0 : 400}
         overlay={<>
           <Bento id="gz-bento" sx={{ top: 12, left: 56, width: 380, maxHeight: "calc(100% - 24px)", display: "flex", flexDirection: "column" }}>
             <Box sx={{ p: 1.25, pb: 0.75 }}>
               <Stack direction="row" alignItems="center" spacing={1}>
-                <Typography fontWeight={700} sx={{ flex: 1 }}>{district?.name ?? t("gz_title")}</Typography>
+                <Typography fontWeight={700} sx={{ flex: 1 }}>{district?.name ?? t("map_nav")}</Typography>
                 {canGroups && districtId != null && <Button size="small" variant="outlined" onClick={openPlace}>{t("gz_place")}</Button>}
               </Stack>
               <Box sx={{ mt: 1, "& .MuiChip-root": { height: 24 } }}>{layersBar}</Box>
             </Box>
-            {treeBody}
+            {sideBody}
           </Bento>
           {cardBody && <Paper elevation={8} sx={{ position: "absolute", top: 12, right: 56, width: 360, zIndex: 1100, p: 2, maxHeight: "calc(100% - 24px)", overflow: "auto" }}
             data-gz-card={vehicle ? "vehicle" : card ? "zone" : "folder"}>{cardBody}</Paper>}
@@ -450,6 +512,7 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
   );
   return (
     <Stack spacing={1.5} id="geozones">
+      {canLive && veh.ready && <LiveStale list={veh.list} staleMs={veh.staleMs} />}
       {header}
       {tree?.can_rules && noBorder.length > 0 && <Alert severity="warning" data-gz-noborder action={noBorder.length === 1 && canGroups && noBorder[0].can_shape
         ? <Button size="small" onClick={() => setDlg({ kind: "shape", node: noBorder[0], q: "", hits: null })}>{t("gz_shape_set")}</Button> : undefined}>
@@ -457,7 +520,7 @@ export function GeozonesTab({ districtId, canGroups, canEdit, canLive, onVehicle
       {layersBar}
       <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems="stretch">
         <Paper variant="outlined" sx={{ width: { md: 400 }, flexShrink: 0, display: "flex", flexDirection: "column", maxHeight: 720 }}>
-          {ed && !full ? <Box sx={{ p: 2 }}>{cardBody}</Box> : treeBody}
+          {ed && !full ? <Box sx={{ p: 2 }}>{cardBody}</Box> : sideBody}
         </Paper>
         <Box sx={{ flex: 1, minWidth: 0, position: "relative" }}>
           {truncated && <Alert severity="info" sx={{ mb: 1 }}>{t("gz_truncated")}</Alert>}
@@ -606,28 +669,3 @@ function inRing([y, x]: [number, number], ring: [number, number][]) {
 }
 
 /** Xaritada bosilgan mashina: holati, tezligi, haydovchisi, oxirgi signal (M2). */
-function VehicleInfo({ v, staleMs, district, onClose, onOpen }: { v: LiveVehicle; staleMs: number; district?: string; onClose: () => void; onOpen?: () => void }) {
-  const { t } = useI18n();
-  const ago = useAgo();
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const h = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(h); }, []);
-  const st = vehicleState(v, now, staleMs), p = v.position;
-  const rows: [string, string][] = [[t("gz_kind"), v.model ?? "—"],
-    [t("gz_veh_state"), t(`live_${st}`) + (st === "moving" && p?.speed != null ? ` · ${t("live_speed", { n: Math.round(p.speed) })}` : "")],
-    [t("gz_veh_signal"), p ? t("gz_veh_ago", { ago: ago(now - Date.parse(p.at)) }) : "—"],
-    [t("live_driver"), v.driver_name ? `${v.driver_name}${v.driver_phone ? ` · ${v.driver_phone}` : ""}` : "—"], [t("gz_mahalla"), v.mahallas || "—"]];
-  return <>
-    <Stack direction="row" alignItems="flex-start">
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="caption" color="text.secondary">{district}</Typography>
-        <Stack direction="row" spacing={1} alignItems="center"><Box sx={{ width: 12, height: 12, borderRadius: "50%", bgcolor: STATE_COLOR[st] }} />
-          <Typography variant="subtitle1" fontWeight={700} sx={{ fontFamily: "ui-monospace, monospace" }}>{v.plate}</Typography></Stack>
-      </Box>
-      <IconButton size="small" aria-label={t("close")} onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
-    </Stack>
-    <Box sx={{ display: "grid", gridTemplateColumns: "120px 1fr", gap: "4px 10px", mt: 1 }}>
-      {rows.map(([k, x]) => [<Typography key={k} variant="body2" color="text.secondary">{k}</Typography>, <Typography key={`${k}v`} variant="body2">{x}</Typography>])}
-    </Box>
-    {onOpen && <Button size="small" variant="outlined" sx={{ mt: 1.5 }} onClick={onOpen} data-action="gz-veh-live">{t("gz_veh_open")}</Button>}
-  </>;
-}

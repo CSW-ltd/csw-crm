@@ -1,7 +1,7 @@
 """Barcha modellar shu yerdan import qilinadi (Alembic autogenerate ham shuni ishlatadi)."""
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Enum as SAEnum, Float, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, false as sa_false, true as sa_true
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Enum as SAEnum, Double, Float, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, false as sa_false, true as sa_true
 from sqlalchemy.dialects.mysql import MEDIUMBLOB, MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -172,8 +172,8 @@ class Shift(TimestampMixin, Base):
     fuel_start: Mapped[float | None] = mapped_column(Numeric(6, 1))
     fuel_end: Mapped[float | None] = mapped_column(Numeric(6, 1))
     vehicle_photo_key: Mapped[str | None] = mapped_column(String(255))
-    last_lat: Mapped[float | None] = mapped_column(Float)
-    last_lng: Mapped[float | None] = mapped_column(Float)
+    last_lat: Mapped[float | None] = mapped_column(Double)
+    last_lng: Mapped[float | None] = mapped_column(Double)
     last_location_at: Mapped[datetime | None] = mapped_column(DateTime)
     driver: Mapped[User] = relationship(foreign_keys=[driver_id])
     vehicle: Mapped[Vehicle] = relationship()
@@ -213,8 +213,8 @@ class Customer(TimestampMixin, Base):
     oked: Mapped[str | None] = mapped_column(String(10))
     cadastre: Mapped[str | None] = mapped_column(String(40))
     is_rented: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())  # obyekt ijarada
-    lat: Mapped[float | None] = mapped_column(Float)
-    lng: Mapped[float | None] = mapped_column(Float)
+    lat: Mapped[float | None] = mapped_column(Double)
+    lng: Mapped[float | None] = mapped_column(Double)
     location_status: Mapped[LocationStatus] = mapped_column(enum_col(LocationStatus), default=LocationStatus.none, server_default="none")
     # Koordinata kim tomonidan: legal (shartnomada) | driver (birinchi tashrif) | manager (tasdiq/qo'lda)
     location_source: Mapped[str | None] = mapped_column(String(10))
@@ -255,8 +255,8 @@ class Site(TimestampMixin, Base):
     district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
     kind: Mapped[str] = mapped_column(String(20), default="market", server_default="market")
     name: Mapped[str] = mapped_column(String(200))
-    lat: Mapped[float | None] = mapped_column(Float)
-    lng: Mapped[float | None] = mapped_column(Float)
+    lat: Mapped[float | None] = mapped_column(Double)
+    lng: Mapped[float | None] = mapped_column(Double)
     geofence: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id", name="fk_sites_customer", use_alter=True), unique=True)
@@ -750,8 +750,8 @@ class VehiclePosition(Base):
     """Mashinaning oxirgi joylashuvi: tashqi GPS-monitoring tizimi (API kalit bilan) yoki haydovchi plansheti yuboradi."""
     __tablename__ = "vehicle_positions"
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), primary_key=True)
-    lat: Mapped[float] = mapped_column(Float)
-    lng: Mapped[float] = mapped_column(Float)
+    lat: Mapped[float] = mapped_column(Double)
+    lng: Mapped[float] = mapped_column(Double)
     at: Mapped[datetime] = mapped_column(DateTime)
     source: Mapped[str] = mapped_column(String(20), default="monitoring")
     speed: Mapped[float | None] = mapped_column(Float)    # km/soat (GPS)
@@ -765,8 +765,8 @@ class VehicleTrack(Base):
     id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
     at: Mapped[datetime] = mapped_column(DateTime, index=True)
-    lat: Mapped[float] = mapped_column(Float)
-    lng: Mapped[float] = mapped_column(Float)
+    lat: Mapped[float] = mapped_column(Double)
+    lng: Mapped[float] = mapped_column(Double)
     speed: Mapped[float | None] = mapped_column(Float)
     course: Mapped[int | None] = mapped_column(Integer)
 
@@ -899,10 +899,10 @@ class Geozone(Base):
     width_m: Mapped[float | None] = mapped_column(Float)
     radius_m: Mapped[float | None] = mapped_column(Float)
     coords: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
-    min_lat: Mapped[float] = mapped_column(Float)
-    max_lat: Mapped[float] = mapped_column(Float)
-    min_lng: Mapped[float] = mapped_column(Float)
-    max_lng: Mapped[float] = mapped_column(Float)
+    min_lat: Mapped[float] = mapped_column(Double)
+    max_lat: Mapped[float] = mapped_column(Double)
+    min_lng: Mapped[float] = mapped_column(Double)
+    max_lng: Mapped[float] = mapped_column(Double)
     color: Mapped[str | None] = mapped_column(String(9))
     hash: Mapped[str] = mapped_column(String(64))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
@@ -1386,8 +1386,8 @@ class Act(Base):
     containers: Mapped[int] = mapped_column(Integer)
     volume_m3: Mapped[float] = mapped_column(Numeric(8, 2))
     note: Mapped[str] = mapped_column(Text)
-    lat: Mapped[float] = mapped_column(Float)
-    lng: Mapped[float] = mapped_column(Float)
+    lat: Mapped[float] = mapped_column(Double)
+    lng: Mapped[float] = mapped_column(Double)
     distance_m: Mapped[int | None] = mapped_column(Integer)
     radius_m: Mapped[int] = mapped_column(Integer)
     in_radius: Mapped[bool | None] = mapped_column(Boolean)  # None — koordinatasiz korxona, radius tekshirilmadi
@@ -1404,8 +1404,8 @@ class ActFile(TimestampMixin, Base):
     storage_key: Mapped[str] = mapped_column(String(255))
     content_type: Mapped[str] = mapped_column(String(50))
     size_bytes: Mapped[int] = mapped_column(Integer)
-    lat: Mapped[float | None] = mapped_column(Float)
-    lng: Mapped[float | None] = mapped_column(Float)
+    lat: Mapped[float | None] = mapped_column(Double)
+    lng: Mapped[float | None] = mapped_column(Double)
     accuracy_m: Mapped[int | None] = mapped_column(Integer)  # rasm olingan paytdagi GPS aniqligi (planshet)
     uploaded_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
 

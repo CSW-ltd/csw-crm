@@ -66,7 +66,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "headfirms" | "headidle" | "headzones" | "drivers" | "tex" | "reports" | "red" | "yellow" | "schedule" | "hashar" | "live" | "trails" | "locations" | "geozones";
+type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "headfirms" | "headidle" | "headzones" | "drivers" | "tex" | "reports" | "red" | "yellow" | "schedule" | "hashar" | "live" | "trails" | "locations";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); ogohlantirishlarga hudud manageri javob beradi
@@ -82,11 +82,10 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   // SmartGPS «Мониторинг» ro'yxatidan avtomatik kelgan mashinalar (doira bo'yicha)
   { id: "vehicles", label: "mv_nav", icon: <FleetIcon fontSize="small" />, group: "nav_g_plans" },
   { id: "drivers", label: "drv_nav", icon: <DriversIcon fontSize="small" />, group: "nav_g_plans" },
-  { id: "live", label: "gps_tab_live", icon: <MapIcon fontSize="small" />, group: "nav_g_map" },
+  // X1 (2026-12-25): jonli xarita va geozonalar — bitta «Xarita»
+  { id: "live", label: "map_nav", icon: <MapIcon fontSize="small" />, group: "nav_g_map" },
   { id: "trails", label: "trl_title", icon: <TrailsIcon fontSize="small" />, group: "nav_g_map" },  // G2: yurgan yo'li
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
-  // G1a (2026-12-22): SmartGPS «Geofences» o'rnida — cheksiz guruh daraxti, xarita, karta
-  { id: "geozones", label: "gz_nav", icon: <GeozonesIcon fontSize="small" />, group: "nav_g_map" },
   // R2a: faqat rol rahbarida — «Boshqaruv»
   { id: "headfirms", label: "fm_title", icon: <FirmsIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headidle", label: "iv_title", icon: <IdleIcon fontSize="small" />, group: "nav_g_head" },  // T1: to'xtab qolgan texnika
@@ -99,7 +98,7 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
 const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal", "headalerts", "headfirms", "headidle", "headzones"]);
 // R2b: menyu bo'limi → rahbar yopa oladigan funksiya
 const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", red: "gps_requests",
-  yellow: "gps_requests", schedule: "gps_schedule", hashar: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", drivers: "gps_drivers", live: "gps_live", trails: "gps_trails", reports: "gps_reports", locations: "gps_locations", geozones: "gps_geozones" };
+  yellow: "gps_requests", schedule: "gps_schedule", hashar: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", drivers: "gps_drivers", trails: "gps_trails", reports: "gps_reports", locations: "gps_locations" };
 const km = (m: number | null) => (m == null ? "—" : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
 /**
@@ -187,8 +186,11 @@ export function GpsHome() {
   const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { today: [alertOpen, "error"], red: [red.length, "error"],
     yellow: [yellow.length, "warning"], locations: [locCount, "warning"], headzones: [zoneReqs, "warning"] };
   // R2b: rahbar yopgan bo'lim — butun rolda / barcha tumanlarida yopiq bo'lsa menyuda yo'q; tanlangan tumanda yopiq bo'lsa — izoh
-  const shownNav = NAV.filter((n) => (user?.is_head || !HEAD_ONLY.has(n.id)) && !(SECTION_FN[n.id] && closed(SECTION_FN[n.id]!)));
-  const hereClosed = SECTION_FN[tab] ? closed(SECTION_FN[tab]!, one ?? null) : null;
+  // «Xarita» ikki funksiyadan iborat — faqat ikkalasi ham yopiq bo'lsa yopiladi
+  const shut = (id: GpsSection, d?: number | null) => (id === "live" ? closed("gps_geozones", d) && closed("gps_live", d)
+    : SECTION_FN[id] ? closed(SECTION_FN[id]!, d) : null);
+  const shownNav = NAV.filter((n) => (user?.is_head || !HEAD_ONLY.has(n.id)) && !shut(n.id));
+  const hereClosed = shut(tab, one ?? null);
   const items: SideNavItem<GpsSection>[] = shownNav.map((n) => ({ id: n.id, label: t(n.label), icon: n.icon, group: t(n.group), badge: badge[n.id],
     testId: `gps-tab-${n.id}` }));
 
@@ -307,15 +309,15 @@ export function GpsHome() {
               <Chip key={d.id} label={d.name} clickable onClick={() => setPicked(d.id)} />)}</Stack></Paper>
           : <Drivers key={String(sel)} districts={districts} sel={sel} canEdit={(d) => user?.role === "gps" && !closed("gps_drivers_edit", d)} />}
       </Box>}
-      {tab === "live" && scope && <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined}
-        initialSelected={liveVehicle} />}
+      {/* «Geozonalar» yopilgan tumanda — faqat jonli xarita; «Jonli xarita» yopilganda — texnikasiz geozonalar */}
+      {tab === "live" && scope && (closed("gps_geozones", one)
+        ? <LiveTab key={`${sel}-${liveVehicle ?? ""}`} scope={scope} districtName={many ? dName : undefined} initialSelected={liveVehicle} />
+        : <Box data-wide sx={{ maxWidth: 1680 }}><GeozonesTab key={`${sel}-${liveVehicle ?? ""}`} districtId={one} initialVehicle={liveVehicle}
+          canGroups={canAck && !closed("gps_geozones_groups", one)} canEdit={canAck && !closed("gps_geozones_edit", one)} canLive={!closed("gps_live", one)} /></Box>)}
       {tab === "trails" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><TrailsTab key={String(sel)} districtId={one} canZones={!closed("gps_geozones", one)} /></Box>}
       {tab === "reports" && sel != null && districts && <Box data-wide sx={{ maxWidth: 1680 }}><ReportsTab key={String(sel)} districtId={one} districts={districts} canZones={!closed("gps_geozones", one)} /></Box>}
       {tab === "locations" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><LocationsTab key={String(sel)} districtId={one} onCount={setLocCount}
         districts={districts ?? []} canSites={canAck && !closed("gps_sites", one)} /></Box>}
-      {tab === "geozones" && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><GeozonesTab key={String(sel)} districtId={one}
-        canGroups={(user?.role === "gps" || user?.role === "admin") && !closed("gps_geozones_groups", one)}
-        canEdit={(user?.role === "gps" || user?.role === "admin") && !closed("gps_geozones_edit", one)} canLive={!closed("gps_live", one)} onVehicle={(id) => { setLiveVehicle(id); setTab("live"); }} /></Box>}
       </>}
       {paper && <OrderPaperDialog formId={paper} onClose={() => setPaper(null)} onChanged={() => load().catch(() => undefined)} />}
     </Stack>
