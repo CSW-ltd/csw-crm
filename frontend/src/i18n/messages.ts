@@ -4142,7 +4142,6 @@ export const MESSAGES = {
   rp_map_hint: ["Jadvalda qator bosilsa, o'sha paytdagi izi ko'rinadi", "Нажмите строку в таблице, чтобы увидеть трек за это время", "Click a table row to see its track"],
   crash_text: ["Bu bo'limda kutilmagan xato yuz berdi. Sahifani qayta yuklang yoki boshqa bo'limga o'ting", "В этом разделе произошла непредвиденная ошибка. Перезагрузите страницу или откройте другой раздел", "Something went wrong in this section. Reload the page or open another section"],
   crash_reload: ["Qayta yuklash", "Перезагрузить", "Reload"],
-  iv_title: ["To'xtab qolgan texnika", "Простаивающая техника", "Stopped vehicles"],
   iv_hint: ["Oxirgi hisoblangan kunida yurmagan mashinalar. {n} kundan beri yurmagani yoki yurgani haqida ma'lumoti yo'g'i — «Nofaol».", "Машины без движения в последний рассчитанный день. {n} дней и более или без данных — «Неактивные».", "Vehicles that did not move on the last computed day. {n}+ days or no data — «Inactive»."],
   iv_off: ["Nofaol", "Неактивные", "Inactive"],
   iv_signal: ["GPS signali yo'q", "Нет сигнала GPS", "No GPS signal"],
@@ -4224,6 +4223,9 @@ export const MESSAGES = {
   fn_gps_geozones_groups: ["Geozona guruhlarini boshqarish", "Управление группами геозон", "Manage geofence groups"],
   fn_gps_geozones_edit: ["Geozonani chizish, o'zgartirish, o'chirish", "Рисование, изменение, удаление геозон", "Draw, edit, delete geofences"],
   fn_gps_loc_smartgps: ["Geozonani SmartGPS'ga yuborish / o'chirish", "Отправка / удаление геозоны в SmartGPS", "Send / delete geofence in SmartGPS"],
+  iv_tab: ["To'xtab qolgan", "Простаивающие", "Stopped"],
+  iv_card: ["{n} ta texnika to'xtab qolgan", "Простаивает техники: {n}", "{n} vehicles stopped"],
+  iv_open: ["Ko'rish", "Показать", "View"],
   // backend xato kodlari
   err_site_members_changed: ["Bozor tarkibi o'zgargan — ro'yxatni qayta ko'ring", "Состав рынка изменился — проверьте список снова", "Market members changed — review the list again"],
   err_site_members_confirm: ["Tashkilotlar ham shu yerda ekanini tasdiqlang", "Подтвердите, что организации тоже находятся здесь", "Confirm that the organizations are here too"],

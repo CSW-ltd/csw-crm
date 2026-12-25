@@ -15,8 +15,7 @@ import FirmsIcon from "@mui/icons-material/Business";
 import DriversIcon from "@mui/icons-material/Badge";
 import { Drivers } from "@/components/gps/Drivers";
 import { Firms } from "@/components/gps/Firms";
-import { IdleVehicles } from "@/components/gps/IdleVehicles";
-import IdleIcon from "@mui/icons-material/CarCrash";
+import { idleGroups } from "@/components/gps/IdleVehicles";
 import { MyFleet } from "@/components/gps/MyFleet";
 import LocationIcon from "@mui/icons-material/EditLocationAlt";
 import MapIcon from "@mui/icons-material/Map";
@@ -66,7 +65,7 @@ const MATCH: Record<GpsFilter, (r: DriverTask) => boolean> = {
   new: (r) => r.seen === false, today: (r) => isToday(r.created_at), repeat: (r) => !!r.is_repeat, overdue: (r) => !!r.overdue,
   all: () => true,
 };
-type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "headfirms" | "headidle" | "headzones" | "drivers" | "tex" | "reports" | "red" | "yellow" | "schedule" | "hashar" | "live" | "trails" | "locations";
+type GpsSection = "today" | "book" | "vehicles" | "headstaff" | "headfunctions" | "headjournal" | "headalerts" | "headfirms" | "headzones" | "drivers" | "tex" | "reports" | "red" | "yellow" | "schedule" | "hashar" | "live" | "trails" | "locations";
 /** Chap menyu tartibi (wireframe v3): qamrov va ogohlantirishlar → murojaatlar → jadval va hisoblar → xarita, joylashuvlar. */
 const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: MessageKey }[] = [
   // W4: «Bugun» — GPS nazorat (KPI, ogohlantirishlar, «Соатлик» lentasi, jonli xarita); ogohlantirishlarga hudud manageri javob beradi
@@ -88,14 +87,13 @@ const NAV: { id: GpsSection; label: MessageKey; icon: JSX.Element; group: Messag
   { id: "locations", label: "gps_tab_locations", icon: <LocationIcon fontSize="small" />, group: "nav_g_map" },
   // R2a: faqat rol rahbarida — «Boshqaruv»
   { id: "headfirms", label: "fm_title", icon: <FirmsIcon fontSize="small" />, group: "nav_g_head" },
-  { id: "headidle", label: "iv_title", icon: <IdleIcon fontSize="small" />, group: "nav_g_head" },  // T1: to'xtab qolgan texnika
   { id: "headzones", label: "gzq_title", icon: <GeozonesIcon fontSize="small" />, group: "nav_g_head" },  // G1b-3: tasdiq
   { id: "headstaff", label: "hd_nav_staff", icon: <HeadStaffIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headfunctions", label: "hd_nav_functions", icon: <FunctionsIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headjournal", label: "hd_nav_journal", icon: <JournalIcon fontSize="small" />, group: "nav_g_head" },
   { id: "headalerts", label: "alr_nav", icon: <AlertsIcon fontSize="small" />, group: "nav_g_head" },
 ];
-const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal", "headalerts", "headfirms", "headidle", "headzones"]);
+const HEAD_ONLY = new Set<GpsSection>(["headstaff", "headfunctions", "headjournal", "headalerts", "headfirms", "headzones"]);
 // R2b: menyu bo'limi → rahbar yopa oladigan funksiya
 const SECTION_FN: Partial<Record<GpsSection, string>> = { today: "gps_today", book: "gps_book", red: "gps_requests",
   yellow: "gps_requests", schedule: "gps_schedule", hashar: "gps_schedule", tex: "gps_tex", vehicles: "gps_vehicles", drivers: "gps_drivers", trails: "gps_trails", reports: "gps_reports", locations: "gps_locations" };
@@ -152,6 +150,8 @@ export function GpsHome() {
   const loadZoneReqs = useCallback(() => { if (user?.is_head && sel != null) Promise.all([geozonesApi.changes("pending", one), geozonesApi.writes(one)])
     .then(([r, w]) => setZoneReqs(r.counts.create + r.counts.update + r.counts.delete + w.counts.drift + w.counts.error)).catch(() => undefined); }, [user?.is_head, sel, one]);
   useEffect(() => { loadZoneReqs(); }, [loadZoneReqs, tab]);
+  const [idleCount, setIdleCount] = useState(0);  // to'xtab qolgan texnika — faqat rol rahbarida
+  useEffect(() => { if (user?.is_head && sel != null) gpsApi.idleList(one).then((d) => setIdleCount(idleGroups(d).off.length)).catch(() => undefined); }, [user?.is_head, sel, one]);
   useEffect(() => { if (one !== undefined || sel === "all") locationsApi.queue(one).then((r) => setLocCount(r.items.length + r.markets_pending)).catch(() => undefined); }, [sel, one]);
 
   useEffect(() => {
@@ -184,7 +184,7 @@ export function GpsHome() {
   };
 
   const badge: Partial<Record<GpsSection, [number, "error" | "warning"]>> = { today: [alertOpen, "error"], red: [red.length, "error"],
-    yellow: [yellow.length, "warning"], locations: [locCount, "warning"], headzones: [zoneReqs, "warning"] };
+    yellow: [yellow.length, "warning"], locations: [locCount, "warning"], headzones: [zoneReqs, "warning"], vehicles: [idleCount, "error"] };
   // R2b: rahbar yopgan bo'lim — butun rolda / barcha tumanlarida yopiq bo'lsa menyuda yo'q; tanlangan tumanda yopiq bo'lsa — izoh
   // «Xarita» ikki funksiyadan iborat — faqat ikkalasi ham yopiq bo'lsa yopiladi
   const shut = (id: GpsSection, d?: number | null) => (id === "live" ? closed("gps_geozones", d) && closed("gps_live", d)
@@ -283,7 +283,6 @@ export function GpsHome() {
       {tab === "headstaff" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadStaff /></Box>}
       {tab === "headfunctions" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadFunctions /></Box>}
       {tab === "headjournal" && user?.is_head && <Box sx={{ maxWidth: 1200 }}><HeadJournalView /></Box>}
-      {tab === "headidle" && user?.is_head && <Box sx={{ maxWidth: 1400 }}><IdleVehicles key={String(sel)} district={one} /></Box>}
       {tab === "headfirms" && user?.is_head && <Box sx={{ maxWidth: 1400 }}><Firms key={String(sel)} district={one} /></Box>}
       {tab === "headzones" && user?.is_head && sel != null && <Box data-wide sx={{ maxWidth: 1680 }}><GeozoneRequests key={String(sel)} districtId={one} onChanged={loadZoneReqs} /></Box>}
       {tab === "headalerts" && user?.is_head && <AlertReport />}
@@ -299,7 +298,7 @@ export function GpsHome() {
       {tab === "hashar" && sel != null && <Hashar key={String(sel)} district={one}
         canEdit={user?.role === "gps" && !closed("gps_schedule_edit", one) && !closed("gps_hashar", one)} />}
       {tab === "vehicles" && sel != null && <Box sx={{ maxWidth: 1400 }}>
-        <MyFleet key={String(sel)} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
+        <MyFleet key={String(sel)} onIdle={setIdleCount} district={typeof sel === "number" ? sel : undefined} onMap={(id) => { setLiveVehicle(id); setTab("live"); }}
           canNoGps={user?.role === "gps" && !closed("gps_vehicles_edit")} canPassport={(d) => user?.role === "gps" && !closed("gps_passport_edit", d)} />
       </Box>}
       {tab === "drivers" && sel != null && districts && <Box sx={{ maxWidth: 1400 }}>

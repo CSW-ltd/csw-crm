@@ -69,4 +69,4 @@ async def apply(db, reset: bool = False, *, transport=None) -> list[str]:
         out.append("  TEST TURIB 4: ikkinchi tumanga ko'chirildi" + ("" if day else " (shu oyda hisoblangan kun yo'q — eski tuman «Жами»sida ko'rinmaydi)"))
     await db.commit()
     return [*out, "  TEST TURIB 1 — 400 kun; 2 — ≥ 900 kun; 3 — sanasi noma'lum; 5 — GPS o'rnatilmagan",
-            "  ko'rish: dispatch › «Texnika» (keyingi soatlik hisobdan keyin) va GPS rahbari › «To'xtab qolgan texnika» (darhol)"]
+            "  ko'rish: dispatch › «Texnika» (keyingi soatlik hisobdan keyin) va GPS rahbari › «Mening mashinalarim» › «To'xtab qolgan» (darhol)"]
