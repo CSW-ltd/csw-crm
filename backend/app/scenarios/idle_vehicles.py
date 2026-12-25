@@ -2,7 +2,8 @@
 
 gps-mock tumanida TEST TURIB 1–3 (GPS obyektisiz, worker ularni «yurmagan» deb yozadi): 1 — 400 kundan beri, signali 380 kun yo'q, joyi va
 firmasi bor; 2 — tarix boshidan beri («≥ 900»); 3 — sanasi noma'lum (rahbar kiritadi). TEST TURIB 4 — ikkinchi tumanga (two_districts) bugun
-ko'chirilgan, eski tumanda shu oyda bitta ish kuni bor (faqat Texnika allaqachon hisoblangan kunga yoziladi). FAQAT SUN'IY MA'LUMOT."""
+ko'chirilgan, eski tumanda shu oyda bitta ish kuni bor (faqat Texnika allaqachon hisoblangan kunga yoziladi). TEST TURIB 5 —
+GPS o'rnatilmagan (SmartGPS'da yo'q), joyi yozilgan, sanasi noma'lum. FAQAT SUN'IY MA'LUMOT."""
 from __future__ import annotations
 
 import json
@@ -17,7 +18,7 @@ from app.scenarios.zone_pick import _center, _mock_source
 from app.services import schedule
 
 TITLE = "To'xtab qolgan texnika: necha kun, joyi, firmasi, ko'chirilgan"
-PLATES = [f"TEST TURIB {i}" for i in (1, 2, 3, 4)]
+PLATES = [f"TEST TURIB {i}" for i in (1, 2, 3, 4, 5)]
 
 
 async def apply(db, reset: bool = False, *, transport=None) -> list[str]:
@@ -37,15 +38,17 @@ async def apply(db, reset: bool = False, *, transport=None) -> list[str]:
         firm = VehicleFirm(name="[TEST] Turib qolgan texnika MChJ", stir="300999001")
         db.add(firm)
     await db.flush()
-    v1, v2, v3, v4 = (vs[p] for p in PLATES)
-    v1.firm_id = firm.id
-    for v, last, since in ((v1, today - timedelta(days=400), None), (v2, None, today - timedelta(days=899)), (v3, None, None)):
+    v1, v2, v3, v4, v5 = (vs[p] for p in PLATES)
+    v1.firm_id = v5.firm_id = firm.id
+    v5.no_gps = v5.is_active = True
+    for v, last, since in ((v1, today - timedelta(days=400), None), (v2, None, today - timedelta(days=899)), (v3, None, None), (v5, None, None)):
         rec = await db.get(VehicleIdle, v.id)
         if rec is None:
             rec = VehicleIdle(vehicle_id=v.id)
             db.add(rec)
         rec.last_move, rec.min_since, rec.checked = last, since, True
-        rec.manual_date = rec.manual_set = rec.manual_place = None
+        rec.manual_date = rec.manual_set = None
+        rec.manual_place = "[TEST] Tuman garaji" if v is v5 else None
     lat, lng = _center()
     for v, dy, ago in ((v1, 0.004, 380), (v2, -0.004, 0)):
         pos = await db.get(VehiclePosition, v.id)
@@ -65,5 +68,5 @@ async def apply(db, reset: bool = False, *, transport=None) -> list[str]:
         v4.district_id = other
         out.append("  TEST TURIB 4: ikkinchi tumanga ko'chirildi" + ("" if day else " (shu oyda hisoblangan kun yo'q — eski tuman «Жами»sida ko'rinmaydi)"))
     await db.commit()
-    return [*out, "  TEST TURIB 1 — 400 kun; 2 — ≥ 900 kun; 3 — sanasi noma'lum",
+    return [*out, "  TEST TURIB 1 — 400 kun; 2 — ≥ 900 kun; 3 — sanasi noma'lum; 5 — GPS o'rnatilmagan",
             "  ko'rish: dispatch › «Texnika» (keyingi soatlik hisobdan keyin) va GPS rahbari › «To'xtab qolgan texnika» (darhol)"]

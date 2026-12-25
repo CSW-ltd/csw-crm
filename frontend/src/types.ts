@@ -717,7 +717,7 @@ export interface BookObjects { district_id: number; kind: "msp" | "kon"; from: s
 /** W2b: tuman kitobi › Texnika — mashina × kun. */
 export type BookTexCell = { s: "go"; km: number } | { s: "idle"; days: number | null } | { s: "nogps" } | null;
 /** T1: yurmagan mashina joyi (oxirgi GPS nuqtasi), signali va firmasi (firm — faqat GPS rahbari / admin javobida). */
-export interface IdlePlace { lat: number | null; lng: number | null; at: string | null; no_signal: number | null; mahalla: string | null;
+export interface IdlePlace { lat: number | null; lng: number | null; at: string | null; no_signal: number | null; mahalla: string | null; no_gps?: boolean;
   district: string | null; away: boolean; note: string | null; firm?: string | null }
 export interface IdleInfo { since: string | null; days: number | null; unknown: boolean; manual: boolean }
 export interface IdleRow extends IdleInfo { vehicle_id: number; plate: string; model: string | null; district_id: number; district: string | null; no_gps: boolean; place: IdlePlace }

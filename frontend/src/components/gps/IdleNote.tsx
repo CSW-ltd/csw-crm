@@ -15,7 +15,8 @@ export function IdleNote({ idle, p }: { idle: IdleInfo; p?: IdlePlace | null }) 
   const area = [p?.mahalla, p?.district].filter(Boolean).join(", ");
   return <Stack spacing={0.25} alignItems="flex-start" data-idle-note>
     <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap">
-      {p?.no_signal ? <Chip size="small" color="error" variant="outlined" label={t("tx_no_signal", { n: p.no_signal })} />
+      {p?.no_gps ? <Chip size="small" color="warning" variant="outlined" label={t("iv_nogps")} />
+        : p?.no_signal ? <Chip size="small" color="error" variant="outlined" label={t("tx_no_signal", { n: p.no_signal })} />
         : <Chip size="small" variant="outlined" label={t("tx_still")} />}
       {idle.manual && <Chip size="small" variant="outlined" label={t("tex_manual")} />}
       {p?.away && <Chip size="small" color="warning" variant="outlined" label={t("tx_away")} />}

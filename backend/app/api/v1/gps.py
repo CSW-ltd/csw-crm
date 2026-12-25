@@ -496,6 +496,18 @@ async def idle_list(district_id: int | None = Query(None), user: User = Gps, db:
     return await idle_view.listing(db, user, district_id)
 
 
+@router.post("/idle", status_code=201)
+async def idle_create(body: idle_view.NewIdleBody, user: User = Gps, db: AsyncSession = DB) -> dict:
+    """SmartGPS'da yo'q texnikani nofaol sifatida qo'shish (T1b)."""
+    return await idle_view.create(db, user, body)
+
+
+@router.post("/idle/{vehicle_id}/remove")
+async def idle_remove(vehicle_id: int, body: idle_view.RemoveBody, user: User = Gps, db: AsyncSession = DB) -> dict:
+    await idle_view.remove(db, user, vehicle_id, body)
+    return {"ok": True}
+
+
 @router.put("/idle/{vehicle_id}")
 async def idle_save(vehicle_id: int, body: idle_view.IdleBody, user: User = Gps, db: AsyncSession = DB) -> dict:
     """To'xtagan sana va joyini qo'lda kiritish (stopped: null — olib tashlash)."""

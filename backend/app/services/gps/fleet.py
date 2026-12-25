@@ -212,7 +212,8 @@ async def sync_vehicles(db: AsyncSession, source_id: int, district_id: int, unit
                     st["vehicles_moved"] += 1
                 continue
             if v.origin != "gps":  # admin qo'shgani faolsizlantirilmaydi — SmartGPS'dan chiqqani haqida ogohlantirish
-                st["left_manual"].append(v.plate)
+                if not v.no_gps:
+                    st["left_manual"].append(v.plate)
                 continue
             v.is_active = False
             st["vehicles_deactivated"] += 1

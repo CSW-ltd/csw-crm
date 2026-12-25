@@ -179,4 +179,76 @@ async def test_scenario(world, client_factory, sessionmaker):
         assert len((await db.execute(select(VehicleTransfer))).all()) == 1
     rows = {x["plate"]: x for x in (await (await _head(sessionmaker, client_factory)).get(f"{G}/idle")).json()["rows"]}
     got = [(rows[p]["days"], rows[p]["unknown"], bool(rows[p]["place"]["no_signal"])) for p in sc.PLATES[:3]]
+    assert rows[sc.PLATES[4]]["no_gps"] and rows[sc.PLATES[4]]["place"]["note"]
     assert got == [(400, False, True), (900, True, False), (None, True, False)] and "TEST" in rows[sc.PLATES[0]]["place"]["firm"]
+
+
+async def test_vehicle_not_in_smartgps(world, client_factory, sessionmaker, monkeypatch):
+    """T1b: SmartGPS'da yo'q texnika — nofaol qilib qo'shiladi, jadvallarda ko'rinadi, dublikat bo'lmaydi, olib tashlansa tarixi bilan qaytadi."""
+    monkeypatch.setattr(schedule, "today", lambda: TUE)
+    a, b, v1 = world["districts"]["a"], world["districts"]["b"], world["vehicles"]["v1"]
+    async with sessionmaker() as db:
+        f = VehicleFirm(name="Test firma", stir="300000001")
+        db.add(f)
+        await db.commit()
+        fid = f.id
+    gps, head = await client_factory("gps"), await _head(sessionmaker, client_factory)
+    body = {"plate": "60 777 XYZ", "district_id": a, "model": "Traktor", "firm_id": fid, "place": "Garaj"}
+    assert (await gps.post(f"{G}/idle", json=body)).status_code == 403
+    assert (await head.post(f"{G}/idle", json=body | {"place": " "})).json()["error"]["code"] == "idle_place_required"
+    r = await head.post(f"{G}/idle", json=body)
+    assert r.status_code == 201, r.text
+    vid = r.json()["id"]
+
+    async def row():
+        return next((x for x in (await head.get(f"{G}/idle")).json()["rows"] if x["vehicle_id"] == vid), None)
+    x = await row()
+    assert (x["no_gps"], x["days"], x["place"]["note"], x["place"]["firm"], x["place"]["no_gps"]) == (True, None, "Garaj", "Test firma", True)
+    # hali hech narsa hisoblanmagan tumanda ham: kun varag'i, «Жами», Excel
+    q = {"district_id": a, "day": TUE.isoformat()}
+    d = next(i for i in (await gps.get(f"{G}/texnika", params=q)).json()["rows"] if i["vehicle_id"] == vid)
+    assert d["idle"]["days"] is None and d["place"]["note"] == "Garaj" and "firm" not in d["place"]
+    jami = {i["vehicle_id"]: i for i in (await gps.get(f"{G}/book/{a}/tex", params={"period": "month", "from": "2026-03-01"})).json()["rows"]}
+    assert jami[vid]["idle"]["unknown"] is True and jami[v1]["idle"] is None
+    assert (await head.get(f"{G}/texnika/export", params=q)).status_code == 200
+    # sana keyin; joysiz bo'lmaydi
+    assert (await head.put(f"{G}/idle/{vid}", json={"stopped": "2020-01-01"})).status_code == 422
+    assert (await head.put(f"{G}/idle/{vid}", json={"stopped": "2020-01-01", "place": "Garaj"})).status_code == 200
+    assert (await row())["since"] == "2020-01-01"
+    # CRM'da bor raqam — dublikat emas
+    e = (await head.post(f"{G}/idle", json=body | {"plate": "60777xyz", "district_id": b})).json()["error"]
+    assert e["code"] == "idle_plate_exists" and e["details"]["vehicle_id"] == vid and e["details"]["active"] is True
+    # olib tashlash
+    assert (await head.post(f"{G}/idle/{v1}/remove", json={"note": "hisobdan chiqarildi"})).json()["error"]["code"] == "idle_has_gps"
+    assert (await head.post(f"{G}/idle/{vid}/remove", json={"note": "qisqa"})).json()["error"]["code"] == "idle_note_required"
+    assert (await head.post(f"{G}/idle/{vid}/remove", json={"note": "hisobdan chiqarildi"})).status_code == 200
+    assert await row() is None
+    # qayta kiritilsa — o'sha mashina, boshqa tumanda ham
+    r = (await head.post(f"{G}/idle", json=body | {"district_id": b, "stopped": "2021-05-01"})).json()
+    assert (r["id"], r["restored"]) == (vid, True) and (await row())["district_id"] == b
+
+
+async def test_no_gps_survives_sync(world, client_factory, sessionmaker):
+    """SmartGPS'dan chiqib faolsizlangan mashina GPS'siz qilib kiritilsa — sinxron uni qayta faolsizlantirmaydi; obyekti qaytsa GPS'li bo'ladi."""
+    a = world["districts"]["a"]
+    async with sessionmaker() as db:
+        s1 = GpsSource(system="smartgps", server="s", account="a", district_id=a, token_enc="x", token_status="ok")
+        db.add(s1)
+        await db.flush()
+        sid = s1.id
+        await fleet.sync_vehicles(db, sid, a, {1: "60 101 AB", 5: "40 555 CA"})
+        await fleet.sync_vehicles(db, sid, a, {1: "60 101 AB"})
+        v = (await db.execute(select(Vehicle).where(Vehicle.plate.like("%555%")))).scalar_one()
+        assert (v.origin, v.is_active) == ("gps", False)
+        await db.commit()
+        vid, plate = v.id, v.plate
+    head = await _head(sessionmaker, client_factory)
+    r = await head.post(f"{G}/idle", json={"plate": plate, "district_id": a, "place": "Garaj"})
+    assert r.status_code == 201 and r.json() == {"id": vid, "plate": plate, "restored": True}
+    async with sessionmaker() as db:
+        st = await fleet.sync_vehicles(db, sid, a, {1: "60 101 AB"})
+        v = await db.get(Vehicle, vid)
+        assert v.is_active and v.no_gps and plate not in st["left_manual"]
+        await fleet.sync_vehicles(db, sid, a, {1: "60 101 AB", 5: "40 555 CA"})
+        await db.flush()
+        assert v.is_active and not v.no_gps

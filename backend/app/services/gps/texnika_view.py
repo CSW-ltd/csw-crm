@@ -151,7 +151,7 @@ async def set_idle(db: AsyncSession, district_id: int, vehicle_id: int, manual: 
         rec = VehicleIdle(vehicle_id=vehicle_id)
         db.add(rec)
     rec.manual_date, rec.manual_set = manual, datetime.now(TZ).date() if manual else None
-    if manual is None:
+    if manual is None and not v.no_gps:  # GPS'siz mashinaning joyi faqat shu yozuvda
         rec.manual_place = None
     await db.commit()
 
@@ -218,7 +218,7 @@ async def export_month(db: AsyncSession, districts: list[tuple[int, str]], day: 
     first = day.replace(day=1)
     ids = [d for d, _ in districts]
     days = sorted({d for (d,) in (await db.execute(select(VehicleDay.day).where(
-        VehicleDay.district_id.in_(ids or [-1]), VehicleDay.day >= first, VehicleDay.day <= day))).all()})
+        VehicleDay.district_id.in_(ids or [-1]), VehicleDay.day >= first, VehicleDay.day <= day))).all()}) or [day]  # GPS hisobi yo'q tuman — GPS'siz mashinalar bilan bitta varaq
     tp = {}
     if len(districts) == 1:
         src = (await db.execute(select(GpsSource).where(GpsSource.district_id == ids[0]))).scalars().first()

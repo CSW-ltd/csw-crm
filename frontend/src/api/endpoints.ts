@@ -231,6 +231,9 @@ export const gpsApi = {
     api.put(`/gps/texnika/idle/${vehicle_id}`, { stopped }, { params: { district_id } }).then((r) => r.data),
   // T1: to'xtab qolgan texnika — GPS rol rahbari
   idleList: (district_id?: number) => api.get<IdleList>("/gps/idle", { params: { district_id } }).then((r) => r.data),
+  idleCreate: (body: { plate: string; district_id: number; model: string | null; firm_id: number | null; stopped: string | null; place: string }) =>
+    api.post<{ id: number; plate: string; restored: boolean }>("/gps/idle", body).then((r) => r.data),
+  idleRemove: (vehicle_id: number, note: string) => api.post(`/gps/idle/${vehicle_id}/remove`, { note }).then((r) => r.data),
   idleSave: (vehicle_id: number, stopped: string | null, place: string | null) => api.put(`/gps/idle/${vehicle_id}`, { stopped, place }).then((r) => r.data),
   // ogohlantirishlar (PR-G1)
   alerts: (day: string, district_id: number) => api.get<GpsAlertList>("/gps/alerts", { params: { day, district_id } }).then((r) => r.data),

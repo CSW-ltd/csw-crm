@@ -192,11 +192,9 @@ async def _tex_state(db: AsyncSession, user: User, district_id: int, vids: list[
         VehicleTransfer.vehicle_id.in_(gone or [-1]), VehicleTransfer.from_district_id == district_id, VehicleTransfer.day <= end)
         .order_by(VehicleTransfer.day, VehicleTransfer.id))).scalars()}
     moved = {i: {"to": names.get(where[i]), "day": left[i].isoformat() if i in left else None} if i in had else None for i in gone}
-    if not rows:
-        return moved, {}, {}
-    last = max(r.day for r in rows)
+    last = max((r.day for r in rows), default=end)
     went = {r.vehicle_id for r in rows if r.day == last and r.went}
-    still = [v for v in vs if v.id not in moved and v.id not in went]
+    still = [v for v in vs if v.id not in moved and v.id not in went and (rows or v.no_gps)]  # hisobsiz tumanda — faqat GPS'siz
     idles = {i: {"since": s.isoformat() if s else None, "days": (last - s).days + 1 if s else None, "unknown": u, "manual": m}
              for i, (s, u, m) in (await idle_since(db, [v.id for v in still], last)).items()}
     return moved, idles, await idle_view.places(db, still, last, user)
@@ -247,7 +245,7 @@ async def tex(db: AsyncSession, user: User, district_id: int, period: str, d_fro
                 cells.append({"s": "idle", "days": (d - since).days + 1 if since else None})
         it = idles.get(vid)
         out.append({"vehicle_id": vid, "plate": v["name"], "model": v["model"], "cells": cells, "moved": moved.get(vid), "idle": it, "place": place.get(vid),
-                    "values": v["values"] | {"stuck": None if vid in moved or not rows else it["days"] if it else 0}})
+                    "values": v["values"] | {"stuck": None if vid in moved or not (rows or it) else it["days"] if it else 0}})
     computed, final = defaultdict(bool), defaultdict(lambda: True)
     for r in rows:
         computed[r.day] = True
